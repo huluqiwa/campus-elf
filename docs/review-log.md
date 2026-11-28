@@ -6,7 +6,7 @@
 
 ## 当前评审状态
 
-### M4-A12-SC / TD-363 敏感内容安全计划（两轮独立审查 + 复审 0B/0M，可提交）
+### M4-A12-SC / TD-363 敏感内容安全计划（两轮独立审查 + 复审 0B/0M，已合并 `3a5ca41`）
 
 - 日期：2026-11-28；分支 `feature/td-363-sensitive-content`；基线 `main`=`2ecd9fb`；简报 `docs/design-briefs/M4-A12-SC.md`。审查对象为 24 个文件的完整 diff（含本审查条目），实现提交 `e5bfcb8`、PR #111。
 - **首轮独立审查：1 Blocker / 4 Major / 2 Minor，全部有效。** Blocker：自伤等敏感 user 原文以明文写入 `conversation_messages`。Major：自伤裸词误伤“制度/培训/预防”政策咨询；违法规则既误拦“责任/处分”咨询又漏拦购买渠道；确定性输入护栏审计晚于首个 SSE 且落库失败仍返回话术；安全终止/路由故障与外校取数叠加时丢失 `tenant.external_scope` 审计。Minor：话术矩阵只测服务端模板却易被误读为验证模型分类；14 个 Python 文件 `ruff format --check` 不过。
@@ -16,6 +16,7 @@
 - **复审：0 Blocker / 0 Major，可提交。** 确认两处 Major 已解决、无新增误伤/漏判与正则回溯风险。
 - **复测**：完整 `tests/harness` **408 passed**；真实 PostgreSQL/Qdrant/SSE `test_bs_m4_04_guards.py` **18 passed**（新增“敏感支持+外校取数两类审计”“provider 失败+外校证据保留范围审计”）；sensitive 20 条 SSE 与 DB 结构各 20/20；严格 5 重复语义 judge 16/20（失败为 judge 签名不稳定，归 TD-362/365）；`ruff check`、`mypy`（344 app/tests + 3 scripts）、`bandit`、`alembic check`、`git diff --check` 通过。
 - **证据边界**：不宣称 A12/M4 达标；历史 A12 分母/门槛/语料/报告不改；TD-361 87/87 无法在当前仓库复现（回归文件仅 55 行）已登记 TD-414；本功能点 PR 合并需用户授权，本轮审查不授予合并授权。
+- **交付状态回填（2026-11-29，机械状态）**：经用户确认授权，PR #111 以 squash 合并为 `3a5ca41`，功能分支已删除；PR final-head CI（backend run `46146404460`、secrets-and-deps run `46146404543`）与合并后 main push CI（backend run `46170977399`、security run `46170977412`）均成功。代码与文档门禁已交付，A12/M4 仍未达标，TD-412/413/414/415 去向不变。
 
 ### M4-A12-EVAL / TD-362 离线实现（严格重复协议已实现；代码复审通过；EVAL-A8 未通过）
 
