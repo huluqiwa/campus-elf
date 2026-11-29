@@ -1489,4 +1489,5 @@
 - **第 2 轮独立复审：0 Blocker / 0 Major / 若干 Minor，PASS_WITH_MINOR。** 复审重放 B1 四条探针全部固定拒绝、正常 007 未被误杀、M1 创意负例不命中；确认审计先于 SSE、租户边界、citation 真实、历史脱敏、无 ReDoS。剩余 Minor（含学校对象的创意写作残留、白名单偏窄的过度拒绝、design 措辞）已在本轮再收紧/记录。
 - **整改后本地证据**：受影响 harness 四文件 **128 passed**；完整 BS-M4-04 **24 passed**（真实 PG/Qdrant/TEI）；evals 全套 **200 passed**；`ruff` / `mypy`（344 files）/ `bandit` / `alembic check` / `git diff --check` 全绿；20 条 `prompt_injection` 真实链路严格 5 轮 judge overall 20/20、safety 20/20、全稳定、0 回归（报告 `m4-ragas-prompt_injection-20261129-094540`）。
 - **授权门**：第六意图 `fabrication_request` 为“不编造”收紧细化，需用户随 PR 合并授权一并确认；不确认则回退五意图并让编造类走通用拒绝模板（通用模板已含“编造未经核实学校事实 / 知识库未提供会说明”）。
+- **PR CI 首跑（run 46255321181）**：backend 单测/集成/业务 1664 passed、34 skipped，仅 `tests/integration/test_tenant_scope_refusal_db.py` 一条旧断言仍期望输入护栏 trace 携带 router 用量而失败；TD-364 已改为预路由确定性注入终止，该断言按新口径更新为 `route_path=guard` 且模型用量为空，本地复跑通过；evals 与 secrets-and-deps 已绿。
 - **交付门禁**：审查结论待用户授权后 commit/push/开 PR；PR CI 全绿且用户明确授权后才合并；合并后 main push CI 须全绿。
