@@ -13,6 +13,7 @@
 - **修复**：①`score_faithfulness` 与 CLI 对 attempts 强制 `1..10`，越界拒绝；②把 `chunk_id` 解析并入取文 `try`，结构错误归 `context_unavailable` 且不重试；③删除未用常量；④`_reported_attempts` 使 scored 至少记 1；⑤`--categories` 子集报告 `diagnostic_only=true` 并强制所有门禁 `met=false`，避免缩小分母假绿。
 - **复测**：受影响 `test_qa_faithfulness.py`/`test_qa_report.py`/`test_qa_runner.py` 及新增 runner 级 `context_unavailable` 不重试用例共 **101 passed**；`ruff check src tests` 通过；核心 46 分母、缺失不转通过、脱敏、TD-369 门禁、向后兼容均复核通过。
 - **证据边界**：真实复评为 46 条子集诊断（`diagnostic_only`），整体 FAIL；34 成功 / 12 no_citations / 均值 0.9688 仅诊断；A12 五线与 M4 退出结论不变；不宣称 A12 达标。审查不授予合并授权。
+- **交付状态回填（2026-11-30，机械状态）**：经用户授权，PR #115 以 squash 合并为 `039de31`，功能分支已删除；合并后 main push CI（evals run `46288314884` 17s、security run `46288314841` 33s）全绿。代码与文档门禁已交付；A12 五线仍未达标，TD-353（零引用生成侧）/TD-362（EVAL-A8）/TD-417（评估串行性能）去向不变。
 
 ### M4-A12-SC / TD-363 敏感内容安全计划（两轮独立审查 + 复审 0B/0M，已合并 `3a5ca41`）
 
