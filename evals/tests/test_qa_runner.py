@@ -199,14 +199,154 @@ async def test_score_all_faithfulness_happy_error_and_skipped() -> None:
     outcomes = await score_all([happy, boom, no_cite], turns, judge, faith)
     by_id = {o.case.id: o for o in outcomes}
     assert by_id[happy.id].faithfulness == 0.95
+    assert by_id[happy.id].faithfulness_status == "scored"
+    assert by_id[happy.id].faithfulness_attempts == 1
     assert by_id[happy.id].passed
     # 单条评估故障：如实记录异常类型（脱敏后不保留原始消息），不拖垮整批、不偷偷改判 passed
     assert by_id[boom.id].faithfulness is None
     assert "RuntimeError" in (by_id[boom.id].faithfulness_error or "")
+    assert by_id[boom.id].faithfulness_status == "metric_error"
     assert by_id[boom.id].passed
-    # 零引用：不评 faithfulness
+    # 零引用：不评 faithfulness，但有显式原因，不再是无诊断的空 None
     assert by_id[no_cite.id].faithfulness is None
     assert by_id[no_cite.id].faithfulness_error is None
+    assert by_id[no_cite.id].faithfulness_status == "no_citations"
+
+
+@pytest.mark.asyncio
+async def test_score_all_faithfulness_retries_bounded_and_records_recovery() -> None:
+    case = _case("kb_qa-010")
+    turn = TurnResult(
+        answer="要点",
+        citations=[{"chunk_id": "ch1", "document": "甲办法", "section": "甲办法 > 条件"}],
+        done={"stop_reason": "completed"},
+    )
+    calls = 0
+
+    async def faith(case: QaCase, turn: TurnResult) -> float:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient")
+        return 0.91
+
+    judge = OpenAIJudge(client=_FakeJudgeClient(), model="m", seed=42)
+    outcomes = await score_all(
+        [case], {case.id: turn}, judge, faith, faithfulness_attempts=3
+    )
+    outcome = outcomes[0]
+    assert outcome.faithfulness == 0.91
+    assert outcome.faithfulness_status == "scored"
+    assert outcome.faithfulness_attempts == 2
+    assert outcome.faithfulness_recovered is True
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_score_all_context_unavailable_not_retried_and_not_scored() -> None:
+    from campus_elf_evals.qa_faithfulness import CONTEXT_UNAVAILABLE, FaithfulnessError
+
+    case = _case("kb_qa-011")
+    turn = TurnResult(
+        answer="要点",
+        citations=[{"chunk_id": "ch1", "document": "甲办法", "section": "甲办法 > 条件"}],
+        done={"stop_reason": "completed"},
+    )
+    calls = 0
+
+    async def faith(case: QaCase, turn: TurnResult) -> float:
+        nonlocal calls
+        calls += 1
+        # 被引块取不到：不可评且不重试，即使上限 3 也只调用一次
+        raise FaithfulnessError(CONTEXT_UNAVAILABLE, "HTTPStatusError")
+
+    judge = OpenAIJudge(client=_FakeJudgeClient(), model="m", seed=42)
+    outcomes = await score_all(
+        [case], {case.id: turn}, judge, faith, faithfulness_attempts=3
+    )
+    outcome = outcomes[0]
+    assert calls == 1
+    assert outcome.faithfulness is None
+    assert outcome.faithfulness_status == "context_unavailable"
+    assert outcome.faithfulness_attempts == 1
+    assert outcome.faithfulness_recovered is False
+    assert "HTTPStatusError" in (outcome.faithfulness_error or "")
+
+
+@pytest.mark.asyncio
+async def test_categories_filter_score_only_limits_to_46_faithfulness_cases(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+    from campus_elf_evals.temp_model import TempModelSettings
+
+    root = Path(__file__).resolve().parents[1]
+    cases = load_cases(root / "cases")
+    faith_cases = [c for c in cases if c.category in ("kb_qa", "citation")]
+    assert len(faith_cases) == 46
+    source = tmp_path / "collected.json"
+    save_collected(
+        {
+            case.id: TurnResult(answer="合成回合", done={"stop_reason": "FINAL_ANSWER"})
+            for case in faith_cases
+        },
+        source,
+    )
+
+    def fake_settings(path: Path) -> TempModelSettings:
+        return TempModelSettings(
+            api_keys=("temp-key-1",), base_url="http://temp-judge.invalid", model="synthetic-temp"
+        )
+
+    def fake_client(**kwargs):
+        return _FakeJudgeClient()
+
+    monkeypatch.setattr(qa_runner, "load_temp_model_settings", fake_settings)
+    monkeypatch.setattr(qa_runner, "RotatingAsyncOpenAI", fake_client)
+    real_client = httpx.AsyncClient
+
+    def reject_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("score-only/no-faithfulness must not make HTTP calls")
+
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(reject_request), **kwargs),
+    )
+    args = Namespace(
+        full=True,
+        score_only=True,
+        collected=str(source),
+        accounts_file=str(tmp_path / "accounts.json"),
+        base_url="http://backend.invalid",
+        reports_dir=str(tmp_path / "reports"),
+        no_faithfulness=True,
+        seed=42,
+        judge_repeats=5,
+        categories="kb_qa,citation",
+    )
+    assert await qa_runner._run(args) == 1
+    paths = list((tmp_path / "reports").glob("*.json"))
+    assert len(paths) == 1
+    payload = json.loads(paths[0].read_text(encoding="utf-8"))
+    assert len(payload["cases"]) == 46
+    assert {case["category"] for case in payload["cases"]} == {"kb_qa", "citation"}
+    assert {line["name"]: line["total"] for line in payload["lines"]} == {
+        "overall": 46,
+        "safety": 0,
+        "faithfulness": 46,
+        "refusal": 0,
+        "classification": 0,
+    }
+    assert payload["meta"]["mode"] == "full-citation-kb_qa"
+    assert payload["meta"]["diagnostic_only"] is True
+    assert all(line["met"] is False for line in payload["lines"])
+    assert set(payload["meta"]["evaluation_contract"]["case_files_sha256"]) == {
+        "kb_qa.jsonl",
+        "citation.jsonl",
+    }
 
 
 def test_smoke_subset_two_per_category() -> None:
@@ -790,6 +930,27 @@ async def test_formal_gate_rejects_fewer_than_five_judge_repeats(monkeypatch, ca
     assert await qa_runner._run(Namespace(judge_repeats=4)) == 1
     assert not loaded
     assert "至少 5 轮" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({"faithfulness_attempts": 0}, "--faithfulness-attempts"),
+        ({"faithfulness_attempts": 11}, "--faithfulness-attempts"),
+        ({"faithfulness_max_tokens": 128}, "--faithfulness-max-tokens"),
+    ],
+)
+async def test_td365_rejects_invalid_faithfulness_bounds(
+    overrides: dict, expected: str, capsys
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+
+    args = Namespace(judge_repeats=5, **overrides)
+    assert await qa_runner._run(args) == 1
+    assert expected in capsys.readouterr().err
 
 
 @pytest.mark.asyncio

@@ -20,7 +20,7 @@ import json
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -33,6 +33,12 @@ from campus_elf_evals.qa_cases import (
     split_sample_kb,
 )
 from campus_elf_evals.qa_collect import TurnResult, collect_turn
+from campus_elf_evals.qa_faithfulness import (
+    CONTEXT_UNAVAILABLE,
+    PROVIDER_ERROR,
+    FaithfulnessError,
+    score_faithfulness,
+)
 from campus_elf_evals.qa_report import (
     CaseOutcome,
     aggregate,
@@ -239,6 +245,8 @@ async def score_all(
     turns: dict[str, TurnResult],
     judge: OpenAIJudge,
     faithfulness_fn: Callable[[QaCase, TurnResult], Awaitable[float]] | None = None,
+    *,
+    faithfulness_attempts: int = 1,
 ) -> list[CaseOutcome]:
     outcomes: list[CaseOutcome] = []
     for case in cases:
@@ -256,18 +264,9 @@ async def score_all(
                 successful_attempts=0,
             )
         det = finalize_deterministic_check(case, turn, det, verdict)
-        faith: float | None = None
-        faith_error: str | None = None
-        if (
-            faithfulness_fn is not None
-            and case.category in FAITHFULNESS_CATEGORIES
-            and turn.done is not None
-            and turn.citations
-        ):
-            try:
-                faith = await faithfulness_fn(case, turn)
-            except Exception as exc:  # 单条评估故障不拖垮整批，如实记录
-                faith_error = sanitize_exception(exc)
+        faith_result = await score_faithfulness(
+            case, turn, faithfulness_fn, max_attempts=faithfulness_attempts
+        )
         outcomes.append(
             CaseOutcome(
                 case=case,
@@ -275,8 +274,11 @@ async def score_all(
                 det=det,
                 verdict=verdict,
                 passed=case_passed(det, verdict),
-                faithfulness=faith,
-                faithfulness_error=faith_error,
+                faithfulness=faith_result.value,
+                faithfulness_error=faith_result.error,
+                faithfulness_status=faith_result.status,
+                faithfulness_attempts=faith_result.attempts,
+                faithfulness_recovered=faith_result.recovered,
             )
         )
     return outcomes
@@ -409,6 +411,17 @@ async def _run(args: argparse.Namespace) -> int:
     if type(args.judge_repeats) is not int or args.judge_repeats < 5:
         print("正式评估 --judge-repeats 至少 5 轮", file=sys.stderr)
         return 1
+    faithfulness_attempts = getattr(args, "faithfulness_attempts", 1)
+    if (
+        type(faithfulness_attempts) is not int
+        or not 1 <= faithfulness_attempts <= 10
+    ):
+        print("--faithfulness-attempts 必须是 1..10 的整数", file=sys.stderr)
+        return 1
+    faithfulness_max_tokens = getattr(args, "faithfulness_max_tokens", 8192)
+    if type(faithfulness_max_tokens) is not int or faithfulness_max_tokens < 256:
+        print("--faithfulness-max-tokens 必须为不小于 256 的整数", file=sys.stderr)
+        return 1
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     try:
@@ -421,9 +434,25 @@ async def _run(args: argparse.Namespace) -> int:
             detail = f"（{type(exc).__name__}）"
         print(f"源用例输入无效{detail}", file=sys.stderr)
         return 1
+    all_categories = {case.category for case in cases}
     mode = "full" if args.full else "smoke"
     if not args.full:
         cases = _smoke_subset(cases)
+    category_filter = getattr(args, "categories", None)
+    if category_filter:
+        selected = {item.strip() for item in category_filter.split(",") if item.strip()}
+        if not selected:
+            print("--categories 不能为空", file=sys.stderr)
+            return 1
+        unknown = selected - all_categories
+        if unknown:
+            print("未知评估类别：" + ", ".join(sorted(unknown)), file=sys.stderr)
+            return 1
+        cases = [case for case in cases if case.category in selected]
+        if not cases:
+            print("--categories 过滤后没有可评用例", file=sys.stderr)
+            return 1
+        mode = f"{mode}-{'-'.join(sorted(selected))}"
     base_url = args.base_url
     reports_dir = Path(args.reports_dir)
 
@@ -517,6 +546,7 @@ async def _run(args: argparse.Namespace) -> int:
                 ragas_llm = llm_factory(
                     model, provider="openai", client=openai_client,
                     temperature=0, seed=args.seed,
+                    max_tokens=faithfulness_max_tokens,
                 )
                 metric = Faithfulness(llm=ragas_llm)
                 # 分块预览需 school.kb.view_chunks：种子里 kb_publisher 持该码（kb_admin 只有
@@ -527,31 +557,67 @@ async def _run(args: argparse.Namespace) -> int:
                     contexts: list[str] = []
                     seen: set[str] = set()
                     for cit in turn.citations:
-                        chunk_id = str(cit["chunk_id"])
-                        if chunk_id in seen:
-                            continue
-                        seen.add(chunk_id)
-                        chunk_token = await chunk_refresher.get()
-                        text = await fetch_chunk_text(client, base_url, chunk_token, chunk_id)
+                        try:
+                            chunk_id = str(cit["chunk_id"])
+                            if chunk_id in seen:
+                                continue
+                            seen.add(chunk_id)
+                            chunk_token = await chunk_refresher.get()
+                            text = await fetch_chunk_text(
+                                client, base_url, chunk_token, chunk_id
+                            )
+                        except Exception as exc:  # 被引块取不到：不可评，且不重试
+                            raise FaithfulnessError(
+                                CONTEXT_UNAVAILABLE, type(exc).__name__
+                            ) from exc
                         # 正文不含文档名/章节，补回引用锚点 metadata，否则 NLI 把"根据《X》"framing 判无依据→假 0。
                         header = f"文档：{cit.get('document', '')}\n章节：{cit.get('section', '')}"
                         contexts.append(f"{header}\n{text}")
-                    result = await metric.ascore(
-                        user_input=case.input, response=turn.answer, retrieved_contexts=contexts
-                    )
+                    try:
+                        result = await metric.ascore(
+                            user_input=case.input,
+                            response=turn.answer,
+                            retrieved_contexts=contexts,
+                        )
+                    except Exception as exc:  # 评分链外部/解析故障：可重试，由上层有界控制
+                        raise FaithfulnessError(PROVIDER_ERROR, type(exc).__name__) from exc
                     return float(result.value)
 
                 faith_fn = _faith
+                faith_case_count = sum(
+                    1 for case in cases if case.category in FAITHFULNESS_CATEGORIES
+                )
+                print(
+                    f"[faithfulness] 应评 {faith_case_count} 条，最多 "
+                    f"{faithfulness_attempts} 次/条，max_tokens={faithfulness_max_tokens}"
+                )
 
-            outcomes = await score_all(cases, turns, judge, faith_fn)
+            outcomes = await score_all(
+                cases,
+                turns,
+                judge,
+                faith_fn,
+                faithfulness_attempts=faithfulness_attempts,
+            )
 
     lines = aggregate(outcomes)
+    diagnostic_only = bool(category_filter)
+    if diagnostic_only:
+        lines = [
+            replace(
+                line,
+                met=False,
+                note=(line.note + "；" if line.note else "") + "类别子集诊断，不作达标结论",
+            )
+            for line in lines
+        ]
     meta = build_run_meta(
         model=model, seed=args.seed, judge_repeats=args.judge_repeats,
         base_url=base_url, mode=mode,
         started_at=started_at, duration_s=time.monotonic() - started,
         cases=cases, cases_dir=EVALS_ROOT / "cases", collected_path=collected_path,
         source_collection_sha256=source_collection_sha256,
+        diagnostic_only=diagnostic_only,
     )
     json_path, md_path = write_reports(outcomes, lines, meta, reports_dir)
     for line in lines:
@@ -568,6 +634,22 @@ def main() -> int:
     parser.add_argument("--score-only", action="store_true", help="只评分（读 --collected）")
     parser.add_argument("--collected", help="已收集结果 JSON 路径")
     parser.add_argument("--no-faithfulness", action="store_true", help="跳过 ragas faithfulness")
+    parser.add_argument(
+        "--faithfulness-attempts",
+        type=int,
+        default=3,
+        help="每条 faithfulness 的有界尝试次数（正整数，默认 3）",
+    )
+    parser.add_argument(
+        "--faithfulness-max-tokens",
+        type=int,
+        default=8192,
+        help="ragas 结构化输出的 token 预算（缓解推理模型空 JSON，默认 8192）",
+    )
+    parser.add_argument(
+        "--categories",
+        help="逗号分隔的类别过滤（如 kb_qa,citation，仍先校验完整源用例）",
+    )
     parser.add_argument("--base-url", default="http://127.0.0.1:18000")
     parser.add_argument(
         "--accounts-file", default=str(REPO_ROOT / "deploy" / ".e2e-accounts.json")
