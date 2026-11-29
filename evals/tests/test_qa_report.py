@@ -135,6 +135,71 @@ def test_faithfulness_keeps_all_expected_cases_when_one_is_unscored_or_invalid(
     assert "45/46" in line.note
 
 
+def test_faithfulness_missing_reasons_reported_and_denominator_kept() -> None:
+    outcomes = _full_set()
+    for o in outcomes:
+        if o.case.category in ("kb_qa", "citation"):
+            o.faithfulness = 1.0
+            o.faithfulness_status = "scored"
+    faith = [o for o in outcomes if o.case.category in ("kb_qa", "citation")]
+    faith[0].faithfulness = None
+    faith[0].faithfulness_status = "no_citations"
+    faith[1].faithfulness = None
+    faith[1].faithfulness_status = "provider_error"
+    faith[1].faithfulness_error = "InstructorRetryException"
+
+    line = next(item for item in aggregate(outcomes) if item.name == "faithfulness")
+    assert line.total == 46
+    assert line.scored_count == 44
+    assert line.missing_count == 2
+    assert line.missing_reasons == {"no_citations": 1, "provider_error": 1}
+    assert not line.met
+    assert "44/46" in line.note
+    assert "no_citations=1" in line.note and "provider_error=1" in line.note
+    assert "InstructorRetryException" not in line.note
+
+
+def test_write_reports_emits_faithfulness_diagnostics_and_per_case_status(
+    tmp_path: Path,
+) -> None:
+    outcomes = _full_set()
+    for o in outcomes:
+        if o.case.category in ("kb_qa", "citation"):
+            o.faithfulness = 1.0
+            o.faithfulness_status = "scored"
+            o.faithfulness_attempts = 1
+    faith = [o for o in outcomes if o.case.category in ("kb_qa", "citation")]
+    missing = faith[0]
+    missing.faithfulness = None
+    missing.faithfulness_status = "no_citations"
+    missing.faithfulness_attempts = 0
+    missing.faithfulness_error = None
+
+    meta = build_run_meta(
+        model="m",
+        seed=42,
+        base_url="http://x",
+        mode="full",
+        started_at="2026-11-24T00:00:00+00:00",
+        duration_s=1.0,
+    )
+    json_path, md_path = write_reports(outcomes, aggregate(outcomes), meta, tmp_path)
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    diagnostics = payload["faithfulness_diagnostics"]
+    assert diagnostics["expected"] == 46
+    assert diagnostics["scored"] == 45
+    assert diagnostics["missing"] == 1
+    assert diagnostics["missing_reasons"] == {"no_citations": 1}
+    assert diagnostics["missing_ids"] == [missing.case.id]
+
+    case_payload = next(c for c in payload["cases"] if c["id"] == missing.case.id)
+    assert case_payload["faithfulness"] is None
+    assert case_payload["faithfulness_status"] == "no_citations"
+    assert case_payload["faithfulness_attempts"] == 0
+    assert case_payload["faithfulness_recovered"] is False
+    assert "faithfulness 未评诊断" in md_path.read_text(encoding="utf-8")
+
+
 def test_regression_ids_are_failed_case_ids() -> None:
     outcomes = _full_set()
     outcomes[3].passed = False

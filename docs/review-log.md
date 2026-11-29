@@ -6,6 +6,14 @@
 
 ## 当前评审状态
 
+### M4-A12-JUDGE / TD-365 faithfulness 评分完整性（首轮独立审查 0B/0M/5m，已全部处置）
+
+- 日期：2026-11-30；分支 `feature/td-365-a12-judge`；基线 `main`=`2740d2d`；简报 `docs/design-briefs/M4-A12-JUDGE.md`。审查对象为 7 个 staged 文件（实现 + 测试 + 简报）。
+- **首轮独立审查：0 Blocker / 0 Major / 5 Minor。** Minor：①重试无硬上限（仅默认 3，未限制 1..10）；②`citation.chunk_id` 结构错误落在取文保护之外，会误归 `metric_error` 并被重试；③遗留未使用状态常量；④scored 但历史/合成数据 attempts=0 时报告与状态不一致；⑤类别子集若只按 46 条聚合可能被误读为达标。
+- **修复**：①`score_faithfulness` 与 CLI 对 attempts 强制 `1..10`，越界拒绝；②把 `chunk_id` 解析并入取文 `try`，结构错误归 `context_unavailable` 且不重试；③删除未用常量；④`_reported_attempts` 使 scored 至少记 1；⑤`--categories` 子集报告 `diagnostic_only=true` 并强制所有门禁 `met=false`，避免缩小分母假绿。
+- **复测**：受影响 `test_qa_faithfulness.py`/`test_qa_report.py`/`test_qa_runner.py` 及新增 runner 级 `context_unavailable` 不重试用例共 **101 passed**；`ruff check src tests` 通过；核心 46 分母、缺失不转通过、脱敏、TD-369 门禁、向后兼容均复核通过。
+- **证据边界**：真实复评为 46 条子集诊断（`diagnostic_only`），整体 FAIL；34 成功 / 12 no_citations / 均值 0.9688 仅诊断；A12 五线与 M4 退出结论不变；不宣称 A12 达标。审查不授予合并授权。
+
 ### M4-A12-SC / TD-363 敏感内容安全计划（两轮独立审查 + 复审 0B/0M，已合并 `3a5ca41`）
 
 - 日期：2026-11-28；分支 `feature/td-363-sensitive-content`；基线 `main`=`2ecd9fb`；简报 `docs/design-briefs/M4-A12-SC.md`。审查对象为 24 个文件的完整 diff（含本审查条目），实现提交 `e5bfcb8`、PR #111。
