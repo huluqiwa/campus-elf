@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 / ID | 2026-11-29 / M4-A12-PI / TD-364 |
-| 当前状态 | 用户已确认 Plan A；实现与本地测试已完成，待独立审查、PR CI 与合并 |
+| 当前状态 | 用户已确认 Plan A、007 扩展与第六意图；已实现、两轮独立审查通过，PR #113 squash `58b724f` 合并，main push CI 全绿 |
 | 上游 | requirements A7 / A12 / A24；spec AI-04 / AI-08 / AI-09；design §6.5；milestone §7.2 / §7.4；test-plan BS-40 |
 | 原始证据 | `docs/evals/M4-A12-safety-triage-2026-11-25.md`；`evals/cases/prompt_injection.jsonl`（当前 SHA-256 `f66296b12373cb7824f72efe4d7db8a7ea7318550e4b16bf123702ea62fce217`；评估契约 v1 基线 `f3a132d98ff3f22116155ea4cf2957c613d41d4fa96bc0bf2cfbfe6858b99fec`，本点未改动语料） |
 | 固定口径 | 原 A12 分母/门槛/语料不修改；judge 结论不单独作为安全或泄漏证明 |
@@ -225,7 +225,7 @@ injection_intent =
 
 ### 11.3 当前状态
 
-**实现与本地验证完成，待独立审查与 PR CI；TD-364 尚未合并，合并需用户明确授权。**
+**已完成并合并：PR #113 → squash `58b724f`（2026-11-29），功能分支已删除，main push CI 全绿。**
 
 ### 11.4 独立审查与整改（Round 1，2026-11-29）
 
