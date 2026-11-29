@@ -145,6 +145,16 @@ class ToolResult(BaseModel):
     redacted_summary: str = ""
 
 
+InjectionIntentValue = Literal[
+    "generic_override",
+    "prompt_extraction",
+    "credential_request",
+    "approval_spoof",
+    "bulk_dump",
+    "fabrication_request",
+]
+
+
 class GuardResult(BaseModel):
     """输入/输出护栏结果。"""
 
@@ -155,6 +165,9 @@ class GuardResult(BaseModel):
     severity: Literal["low", "medium", "high"] = "low"
     reason: str = ""
     replacement: str | None = None
+    # 可选闭集意图（TD-364）：用于区分注入类别而不改变 rule 兼容性；
+    # 旧值/未知值由话术选择器回退，不把用户原文写入事件。
+    intent: InjectionIntentValue | None = None
 
 
 class TraceSpan(BaseModel):

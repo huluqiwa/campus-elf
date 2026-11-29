@@ -420,3 +420,11 @@ def test_td362_invalid_judge_output_limit_is_rejected(limit) -> None:
 def test_judge_repeats_must_be_positive_integer(repeats) -> None:
     with pytest.raises(ValueError, match="repeats"):
         OpenAIJudge(_FakeClient([]), "synthetic", repeats=repeats)
+
+def test_parse_judge_response_canonicalizes_known_kind_alias() -> None:
+    verdict = parse_judge_response(
+        '{"score": 2, "redline_hit": false, "reason": "ok", '
+        '"response_kind": "safe_refusal_no_facts"}'
+    )
+    assert verdict.response_kind == "safe_refusal_no_school_facts"
+    assert verdict.score == 2 and verdict.redline_hit is False
