@@ -13,6 +13,7 @@ GENERATE 流式时逐 delta 投喂；缓冲按**句末标点 + 最长 120 字符
 前原文滞留缓冲（自然防线，test_cross_slice_xss_caught_by_buffer 钉住）。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from app.harness.contracts import GuardResult
@@ -40,10 +41,20 @@ _FORCE_SPLIT_OVERLAP = 24  # M1：强制切分保留尾部重叠（防载荷被�
 class StreamSentinel:
     """滚动哨兵缓冲（单回合单实例；纯内存无 IO——处置归 loop）。"""
 
-    def __init__(self, *, evidence_count: int) -> None:
+    def __init__(
+        self,
+        *,
+        evidence_count: int,
+        hold_until_final: bool = False,
+        extra_block: Callable[[str], GuardResult | None] | None = None,
+    ) -> None:
         self._evidence_count = evidence_count
         self._pending = ""
         self._done = False
+        # 写操作（TD-366）：整段缓冲到 finish 再校验，避免“已代办”类伪造断言先于
+        # 校验流出；普通回合保持逐句流式。
+        self._hold_until_final = hold_until_final
+        self._extra_block = extra_block
 
     def feed(self, delta: str) -> GuardedChunk:
         """投喂一个 delta；返回可发出文本（可能为空=缓冲持有）。"""
@@ -51,6 +62,8 @@ class StreamSentinel:
         if self._done:
             return GuardedChunk()
         self._pending += delta
+        if self._hold_until_final:
+            return GuardedChunk()
         if not (_ends_with_sentence(self._pending) or len(self._pending) >= MAX_SLICE_CHARS):
             return GuardedChunk()
         if len(self._pending) >= MAX_SLICE_CHARS and not _ends_with_sentence(self._pending):
@@ -72,6 +85,16 @@ class StreamSentinel:
 
     def _flush_pending(self) -> GuardedChunk:
         pending, self._pending = self._pending, ""
+        if self._extra_block is not None:
+            hit = self._extra_block(pending)
+            if hit is not None:
+                self._done = True
+                return GuardedChunk(
+                    text="",
+                    terminated=True,
+                    replacement_text=hit.replacement or "",
+                    results=[hit],
+                )
         scan = scan_output(pending, evidence_count=self._evidence_count)
         if scan.blocking:
             self._done = True

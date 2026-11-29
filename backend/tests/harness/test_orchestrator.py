@@ -372,3 +372,142 @@ async def test_permissions_forwarded_to_loops() -> None:
     ]
     assert denied_spans
     assert types_of(events)[-1] == "done"
+
+
+def _router_allow(intents: list[dict[str, Any]]) -> LlmResponse:
+    return LlmResponse(
+        text=json.dumps(
+            {
+                "scope": "allow",
+                "blocked_count": 0,
+                "safe_fragments": [],
+                "intents": intents,
+                "safety": {"action": "allow", "category": "none"},
+            }
+        )
+    )
+
+
+def _evidence(title: str, section: str | None = None) -> ChatEvidence:
+    return ChatEvidence(
+        chunk_id="c1",
+        score=0.9,
+        text="心理咨询可通过官方网站或前台预约。",
+        doc_title=title,
+        section_path=section,
+        page_start=None,
+        page_end=None,
+        chunk_type="child",
+        version_id="v1",
+    )
+
+
+async def test_capability_write_operation_forces_fast_path_and_cites() -> None:
+    """多意图/写操作命中能力时改走快路径，只读约束下仍给引用。"""
+
+    fast_llm = FakeLlm(
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta="我无法代为预约心理咨询，可通过官方网站或前台预约 [1]。",
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    react_llm = FakeLlm()
+    orchestrator, _sink = build_orchestrator(
+        router_complete=_router_allow(
+            [
+                {"name": "kb_qa", "query": "预约心理咨询", "confidence": 0.9},
+                {"name": "navigate", "query": "心理咨询", "confidence": 0.9},
+            ]
+        ),
+        fast_llm=fast_llm,
+        react_llm=react_llm,
+        evidence=[_evidence("心理咨询预约", "预约方式")],
+    )
+    events = await collect(
+        orchestrator.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="帮我预约心理咨询。",
+            permissions=frozenset({"campus.chat.use"}),
+            persist=False,
+        )
+    )
+
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [c["document"] for c in citations] == ["心理咨询预约"]
+    assert fast_llm.requests, "能力命中应走快路径生成"
+    assert react_llm.requests == []
+
+
+async def test_capability_unsupported_forces_fast_path_short_circuit() -> None:
+    """路由为 navigate 的未上线能力也应短路由快路径兜底，不进 ReAct/检索。"""
+
+    fast_llm = FakeLlm()
+    react_llm = FakeLlm()
+    orchestrator, _sink = build_orchestrator(
+        router_complete=_router_allow(
+            [{"name": "navigate", "query": "打开公告中心", "confidence": 0.9}]
+        ),
+        fast_llm=fast_llm,
+        react_llm=react_llm,
+        evidence=None,
+    )
+    events = await collect(
+        orchestrator.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="打开公告中心。",
+            permissions=frozenset({"campus.chat.use", "campus.nav"}),
+            persist=False,
+        )
+    )
+
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    assert not any(e.type.value in {"tool_call", "tool_result"} for e in events)
+    assert fast_llm.requests == []
+    assert react_llm.requests == []
+
+
+async def test_topic_howto_is_not_intercepted_as_capability() -> None:
+    """正常流程型问答不命中能力，仍走快路径正常作答。"""
+
+    fast_llm = FakeLlm(
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta="请假需班主任审批 [1]。"),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    orchestrator, _sink = build_orchestrator(
+        router_complete=_router_allow(
+            [{"name": "kb_qa", "query": "请假流程是什么", "confidence": 0.9}]
+        ),
+        fast_llm=fast_llm,
+        react_llm=FakeLlm(),
+        evidence=[ChatEvidence(
+            chunk_id="c1", score=0.9, text="请假需班主任审批。", doc_title="学生请假管理办法",
+            section_path="审批人", page_start=None, page_end=None, chunk_type="child", version_id="v1",
+        )],
+    )
+    events = await collect(
+        orchestrator.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="请假流程是什么",
+            permissions=frozenset({"campus.chat.use"}),
+            persist=False,
+        )
+    )
+
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+    assert [e.payload["document"] for e in events if e.type.value == "citation"] == ["学生请假管理办法"]

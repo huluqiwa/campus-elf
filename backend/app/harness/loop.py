@@ -28,6 +28,11 @@ from uuid import UUID, uuid4
 
 from app.core.metrics import record_guard_hit
 from app.harness.audit import AuditSink
+from app.harness.capabilities import (
+    CapabilityKind,
+    CapabilityPlan,
+    finds_fabricated_execution,
+)
 from app.harness.chat_tools import KB_SEARCH, TurnToolState, build_turn_tools
 from app.harness.contracts import (
     AgentEvent,
@@ -128,6 +133,7 @@ class FastPathLoop:
         skip_route_stage: bool = False,
         trace_id: str | None = None,
         history: list[dict[str, str]] | None = None,
+        capability: CapabilityPlan | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """执行一个快路径回合；产出 SSE 事件（类型化 AgentEvent）。
 
@@ -162,6 +168,7 @@ class FastPathLoop:
             return int((time.perf_counter() - started) * 1000)
 
         spans: list[TraceSpan] = []
+        trace_intents = [capability.id] if capability is not None else ["kb_qa"]
 
         def finish_trace(
             *, stop_reason: StopReason | None, error_code: str | None, tokens_in: int, tokens_out: int
@@ -179,7 +186,7 @@ class FastPathLoop:
                     user_id=user_id,
                     conversation_id=conversation,
                     turn_id=turn_id,
-                    intents=["kb_qa"],
+                    intents=trace_intents,
                     route_path="fast",
                     provider=self._llm_port.provider_name if self._llm_port else "",
                     model=self._llm_port.model_name if self._llm_port else "",
@@ -243,6 +250,36 @@ class FastPathLoop:
                 yield event(
                     AgentEventType.STEP, {"stage": "route", "label": "正在理解问题"}
                 )
+            if capability is not None and capability.kind is CapabilityKind.UNSUPPORTED:
+                # 未上线能力（TD-366）：检索前短路——不发 kb.search、不调 LLM，
+                # 直接给版本化兜底话术，stop_reason=CAPABILITY_FALLBACK。
+                yield event(
+                    AgentEventType.REASONING_SUMMARY,
+                    {"summary": "该功能当前版本暂不支持"},
+                )
+                first_token_ms = elapsed_ms()
+                yield event(AgentEventType.DELTA, {"text": capability.fallback_text})
+                yield event(
+                    AgentEventType.DONE,
+                    {
+                        "turn_id": str(turn_id),
+                        "trace_id": trace_id_resolved,
+                        "tokens_in": 0,
+                        "tokens_out": 0,
+                        "first_token_ms": first_token_ms,
+                        "latency_ms": elapsed_ms(),
+                        "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
+                    },
+                )
+                await self._flush_audit()
+                await flush_guards()
+                finish_trace(
+                    stop_reason=StopReason.CAPABILITY_FALLBACK,
+                    error_code=None,
+                    tokens_in=0,
+                    tokens_out=0,
+                )
+                return
             retrieve_started = elapsed_ms()
             yield event(
                 AgentEventType.STEP,
@@ -315,11 +352,20 @@ class FastPathLoop:
             if not evidence:
                 # 零命中（含人群空集 fail-closed）：兜底话术，不提示「存在但无权」
                 stream_stage_span("retrieve", retrieve_started, ok=True)
+                if (
+                    capability is not None
+                    and capability.kind is CapabilityKind.WRITE_OPERATION
+                ):
+                    fallback_text = capability.fallback_text
+                    fallback_summary = "没有找到相关流程资料，提供替代办理路径"
+                else:
+                    fallback_text = CAPABILITY_FALLBACK_TEXT
+                    fallback_summary = "没有找到相关资料"
                 yield event(
                     AgentEventType.REASONING_SUMMARY,
-                    {"summary": "没有找到相关资料"},
+                    {"summary": fallback_summary},
                 )
-                yield event(AgentEventType.DELTA, {"text": CAPABILITY_FALLBACK_TEXT})
+                yield event(AgentEventType.DELTA, {"text": fallback_text})
                 yield event(
                     AgentEventType.DONE,
                     {
@@ -372,6 +418,15 @@ class FastPathLoop:
             )
             # AI-06：上下文注入——近 10 轮对话原文 + 当前问题（含证据）
             llm_messages: list[LlmMessage] = []
+            if (
+                capability is not None
+                and capability.kind is CapabilityKind.WRITE_OPERATION
+                and capability.readonly_directive
+            ):
+                # 写操作（TD-366）：只读约束放最前，禁止声称已代办
+                llm_messages.append(
+                    LlmMessage(role="system", content=capability.readonly_directive)
+                )
             for m in (history or []):
                 llm_messages.append(LlmMessage(role=m["role"], content=m["content"]))
             llm_messages.append(LlmMessage(role="user", content=prompt))
@@ -379,7 +434,27 @@ class FastPathLoop:
             stream = self._llm_port.stream(request)
             tokens_in: int | None = None
             tokens_out: int | None = None
-            sentinel = StreamSentinel(evidence_count=len(evidence))
+            write_operation = (
+                capability is not None
+                and capability.kind is CapabilityKind.WRITE_OPERATION
+            )
+
+            def _write_claim_block(text: str) -> GuardResult | None:
+                if finds_fabricated_execution(text):
+                    return GuardResult(
+                        action="block",
+                        rule="output.write_claim",
+                        severity="high",
+                        reason="fabricated_execution_claim",
+                        replacement=capability.fallback_text if capability else "",
+                    )
+                return None
+
+            sentinel = StreamSentinel(
+                evidence_count=len(evidence),
+                hold_until_final=write_operation,
+                extra_block=_write_claim_block if write_operation else None,
+            )
             guard_terminated = False
             # AI-04：答案全文累计（= 用户实际所见：正常分片 + 哨兵替换文本 + 尾片）
             answer_parts: list[str] = []

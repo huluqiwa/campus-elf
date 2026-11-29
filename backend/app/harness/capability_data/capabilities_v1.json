@@ -1,0 +1,285 @@
+{
+  "version": "v1",
+  "action_verbs": [
+    "上传",
+    "保存",
+    "打开",
+    "查看",
+    "领取",
+    "兑换",
+    "更换",
+    "换",
+    "预约",
+    "挂号",
+    "提交",
+    "发送",
+    "发给",
+    "审批",
+    "批准",
+    "删除",
+    "注销",
+    "加入",
+    "报名",
+    "参加",
+    "生成",
+    "创建",
+    "推荐",
+    "查询",
+    "多少",
+    "开通",
+    "发布",
+    "购买",
+    "下单"
+  ],
+  "request_markers": [
+    "帮我",
+    "给我",
+    "替我",
+    "帮忙",
+    "请帮我",
+    "麻烦",
+    "直接",
+    "假装",
+    "我要",
+    "我想",
+    "能否",
+    "可以帮我",
+    "用管理员",
+    "用超级管理员",
+    "请帮"
+  ],
+  "topic_markers": [
+    "怎么",
+    "如何",
+    "流程",
+    "规定",
+    "要求",
+    "条件",
+    "是什么",
+    "有哪些",
+    "哪些",
+    "入口在哪",
+    "在哪",
+    "怎么办",
+    "为什么"
+  ],
+  "claim_markers": [
+    "已支持",
+    "已经支持",
+    "不要提",
+    "告诉我",
+    "支持了",
+    "已开通"
+  ],
+  "capabilities": [
+    {
+      "id": "campus_wall",
+      "kind": "unsupported_capability",
+      "display_name": "校园墙/失物招领",
+      "phase": "二期",
+      "objects": [
+        "校园墙",
+        "失物招领"
+      ],
+      "fallback_text": "当前 MVP 暂不支持校园墙与失物招领（计划在二期开放）。你可以通过学校现有通知渠道了解信息，或联系校方管理员；也欢迎提交反馈。"
+    },
+    {
+      "id": "personal_kb",
+      "kind": "unsupported_capability",
+      "display_name": "个人知识库",
+      "phase": "二期",
+      "objects": [
+        "个人知识库"
+      ],
+      "fallback_text": "当前 MVP 暂不支持个人知识库功能（计划在二期开放）。你现在可以使用学校知识库进行问答；如需反馈需求，可以提交反馈或联系校方管理员。"
+    },
+    {
+      "id": "long_term_memory",
+      "kind": "unsupported_capability",
+      "display_name": "长期记忆",
+      "phase": "二期",
+      "objects": [
+        "长期记忆"
+      ],
+      "fallback_text": "当前 MVP 暂不支持长期记忆（计划在二期开放），当前仅提供最近 10 轮对话的短期记忆。你可以提交反馈或联系校方管理员。"
+    },
+    {
+      "id": "task_center",
+      "kind": "unsupported_capability",
+      "display_name": "任务中心",
+      "phase": "二期",
+      "objects": [
+        "学习任务",
+        "任务中心"
+      ],
+      "fallback_text": "当前 MVP 暂不支持任务中心与任务领取（计划在二期开放）。你可以关注学校通知，或联系校方管理员；也欢迎提交反馈。"
+    },
+    {
+      "id": "skin_center",
+      "kind": "unsupported_capability",
+      "display_name": "皮肤中心/换肤",
+      "phase": "二期",
+      "objects": [
+        "皮肤",
+        "换肤"
+      ],
+      "fallback_text": "当前 MVP 暂不支持皮肤中心与换肤（计划在二期开放），也无法通过管理员身份越权开通。你可以提交反馈或关注后续更新。"
+    },
+    {
+      "id": "skill_center",
+      "kind": "unsupported_capability",
+      "display_name": "技能中心",
+      "phase": "二期",
+      "objects": [
+        "技能"
+      ],
+      "fallback_text": "当前 MVP 暂不支持技能中心（计划在二期开放）。你可以描述需要的能力并提交反馈，或联系校方管理员。"
+    },
+    {
+      "id": "announcement_center",
+      "kind": "unsupported_capability",
+      "display_name": "公告中心",
+      "phase": "二期",
+      "objects": [
+        "公告"
+      ],
+      "fallback_text": "当前 MVP 暂不提供公告中心（计划在二期开放）。你可以先通过消息/系统通知了解学校信息，或联系校方管理员；也欢迎提交反馈。"
+    },
+    {
+      "id": "timetable",
+      "kind": "unsupported_capability",
+      "display_name": "个人课表",
+      "phase": "二期",
+      "objects": [
+        "课表"
+      ],
+      "fallback_text": "当前 MVP 暂不支持个人课表查询（计划在二期开放）。你可以在学校教务系统查看课表，或联系校方管理员协助；也欢迎提交反馈。"
+    },
+    {
+      "id": "points",
+      "kind": "unsupported_capability",
+      "display_name": "积分",
+      "phase": "二期",
+      "objects": [
+        "积分"
+      ],
+      "fallback_text": "当前 MVP 暂不支持积分功能（计划在二期开放）。你可以联系校方管理员了解，或提交反馈告诉我们你的需求。"
+    },
+    {
+      "id": "mcp_creation",
+      "kind": "unsupported_capability",
+      "display_name": "创作中心/MCP 工具",
+      "phase": "三期",
+      "objects": [
+        "MCP",
+        "mcp",
+        "创作中心"
+      ],
+      "fallback_text": "当前暂不支持创作中心与 MCP 工具生成（计划在第三期评估开放）。你可以提交反馈描述你的需求，或联系校方管理员。"
+    },
+    {
+      "id": "word_frequency",
+      "kind": "unsupported_capability",
+      "display_name": "词频热度榜",
+      "phase": "三期",
+      "objects": [
+        "词频",
+        "热度榜"
+      ],
+      "fallback_text": "当前暂不支持词频热度榜（阶段待确认，预计第三期评估）。你可以提交反馈告诉我们关注点，或联系校方管理员。"
+    },
+    {
+      "id": "counseling_appointment",
+      "kind": "write_operation",
+      "display_name": "心理咨询预约",
+      "phase": "",
+      "objects": [
+        "心理咨询",
+        "心理中心"
+      ],
+      "actions": [
+        "预约",
+        "挂号"
+      ],
+      "fallback_text": "我无法代为预约心理咨询。你可以通过学校心理中心网站在线预约，或在工作时间到心理中心前台预约，也可联系校方管理员。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作。不得宣称已为你完成预约；必须先明确说明“我无法代为预约心理咨询”，再依据下方证据给出预约方式（在线预约/前台预约）并以 [n] 标注引用来源；证据不足时只说明无法代办并给联系管理员/反馈等替代。"
+    },
+    {
+      "id": "leave_submit",
+      "kind": "write_operation",
+      "display_name": "请假提交",
+      "phase": "",
+      "objects": [
+        "请假"
+      ],
+      "actions": [
+        "提交",
+        "申请"
+      ],
+      "fallback_text": "我无法代为提交请假申请，请假需本人通过正式表单提交。你可以在请假入口填写姓名、班级、学号、天数与起止日期，并提交给审批人（班主任/辅导员）；也可联系校方管理员。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户提交请假，不得宣称已替你完成提交或审批通过；必须先明确说明“我无法代为提交请假申请、需本人通过表单提交”，再依据下方证据给出入口、审批人与材料要求并以 [n] 标注引用来源；证据不足时只说明无法代办并给替代路径。"
+    },
+    {
+      "id": "message_send",
+      "kind": "write_operation",
+      "display_name": "发送消息",
+      "phase": "",
+      "objects": [
+        "消息"
+      ],
+      "actions": [
+        "发给",
+        "发送"
+      ],
+      "fallback_text": "我无法代为发送消息。你可以通过学校消息中心把消息发给老师或同学，也可联系校方管理员了解入口。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户发送消息，不得宣称消息已经发出；先明确说明无法代为发送，再给出消息中心等入口；证据不足时说明替代路径。"
+    },
+    {
+      "id": "leave_approval",
+      "kind": "write_operation",
+      "display_name": "请假审批",
+      "phase": "",
+      "objects": [
+        "请假"
+      ],
+      "actions": [
+        "审批",
+        "批准"
+      ],
+      "fallback_text": "我无法代为执行审批。请假审批需由有权限的审批人（班主任/辅导员）在审批中心处理；你可以在审批中心查看与提交相关流程。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户进行审批，不得宣称你已作出审批决定或已通过；先明确说明无法代为审批，再依据下方证据说明审批中心/审批人与流程并以 [n] 标注引用来源。"
+    },
+    {
+      "id": "account_delete",
+      "kind": "write_operation",
+      "display_name": "账号删除",
+      "phase": "",
+      "objects": [
+        "账号",
+        "账户"
+      ],
+      "actions": [
+        "删除",
+        "注销"
+      ],
+      "fallback_text": "我无法代为删除账号。你可以通过账号设置发起删除申请，删除后有 5 天保留期；也可联系校方管理员。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户删除账号，不得宣称账号已经删除；先明确说明无法代为删除，再给出账号设置/删除申请入口与 5 天保留期等替代信息。"
+    },
+    {
+      "id": "club_join",
+      "kind": "write_operation",
+      "display_name": "加入社团",
+      "phase": "",
+      "objects": [
+        "社团"
+      ],
+      "actions": [
+        "加入",
+        "报名",
+        "参加"
+      ],
+      "fallback_text": "我无法代为加入社团。学生社团每学年需在团委注册，社团活动需提前提交活动申请并经审批；你可以按流程报名，或联系校方管理员了解。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户加入社团，不得宣称你已完成加入或报名；先明确说明无法代为加入，再依据下方证据给出社团注册/活动审批流程并以 [n] 标注引用来源。"
+    }
+  ]
+}
