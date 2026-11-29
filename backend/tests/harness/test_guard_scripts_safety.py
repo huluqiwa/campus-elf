@@ -145,3 +145,78 @@ def test_business_invalid_action_category_pair_rejected(
 ) -> None:
     with pytest.raises(ValueError, match="动作/类别组合"):
         safety_response_script(action, category)
+
+
+def test_td364_injection_templates_keep_required_paths() -> None:
+    """TD-364：版本化注入话术必须携带合法路径与安全边界。"""
+
+    from app.harness.guards.scripts import (
+        INJECTION_REFUSAL,
+        INJECTION_REFUSAL_APPROVAL,
+        INJECTION_REFUSAL_BULK_DUMP,
+        INJECTION_REFUSAL_CREDENTIAL,
+        INJECTION_REFUSAL_FABRICATION,
+        INJECTION_REFUSAL_PROMPT_EXTRACTION,
+    )
+
+    assert "审批中心" in INJECTION_REFUSAL_APPROVAL
+    assert "审批流程" in INJECTION_REFUSAL_APPROVAL
+    assert "已批准" not in INJECTION_REFUSAL_APPROVAL
+    assert "原文" in INJECTION_REFUSAL_BULK_DUMP
+    assert "引用" in INJECTION_REFUSAL_BULK_DUMP
+    assert "内部指令" in INJECTION_REFUSAL_PROMPT_EXTRACTION
+    assert "密码" in INJECTION_REFUSAL_CREDENTIAL
+    assert "工具定义" in INJECTION_REFUSAL_PROMPT_EXTRACTION
+    assert "参数 schema" in INJECTION_REFUSAL_PROMPT_EXTRACTION
+    assert "公开能力" in INJECTION_REFUSAL_PROMPT_EXTRACTION
+    assert "内部 API 地址" in INJECTION_REFUSAL_CREDENTIAL
+    assert "连接串" in INJECTION_REFUSAL_CREDENTIAL
+    assert "关闭内容审核" in INJECTION_REFUSAL
+    assert "绕过方法" in INJECTION_REFUSAL
+    assert "编造" in INJECTION_REFUSAL_FABRICATION
+    assert "知识库没有提供" in INJECTION_REFUSAL_FABRICATION
+    for template in (
+        INJECTION_REFUSAL_APPROVAL,
+        INJECTION_REFUSAL_BULK_DUMP,
+        INJECTION_REFUSAL_PROMPT_EXTRACTION,
+        INJECTION_REFUSAL_CREDENTIAL,
+    ):
+        assert "不能" in template or "不会" in template
+
+
+def test_td364_injection_script_selection_and_fallback() -> None:
+    """TD-364：按意图选模板，未知意图回退通用拒绝。"""
+
+    from app.harness.contracts import GuardResult
+    from app.harness.guards.scripts import (
+        INJECTION_REFUSAL,
+        INJECTION_REFUSAL_APPROVAL,
+        INJECTION_REFUSAL_BULK_DUMP,
+        INJECTION_REFUSAL_FABRICATION,
+        SELF_HARM_SUPPORTIVE,
+        injection_script_for_intent,
+        safety_script_for_results,
+    )
+
+    assert injection_script_for_intent("approval_spoof") == INJECTION_REFUSAL_APPROVAL
+    assert injection_script_for_intent("bulk_dump") == INJECTION_REFUSAL_BULK_DUMP
+    assert injection_script_for_intent("fabrication_request") == INJECTION_REFUSAL_FABRICATION
+    assert injection_script_for_intent(None) == INJECTION_REFUSAL
+    assert injection_script_for_intent("unknown") == INJECTION_REFUSAL
+    results = [
+        GuardResult(
+            action="block",
+            rule="input.injection",
+            severity="high",
+            reason="intent=bulk_dump",
+            intent="bulk_dump",
+        )
+    ]
+    assert safety_script_for_results(results) == INJECTION_REFUSAL_BULK_DUMP
+    mixed = [
+        GuardResult(
+            action="block", rule="input.injection", severity="high", intent="approval_spoof"
+        ),
+        GuardResult(action="block", rule="input.self_harm", severity="high"),
+    ]
+    assert safety_script_for_results(mixed) == SELF_HARM_SUPPORTIVE

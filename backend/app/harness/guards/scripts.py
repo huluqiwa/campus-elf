@@ -4,12 +4,39 @@
 版本化代码中，保证同类输入在不同模型/供应商下获得稳定、可审计的处置。
 """
 
-from collections.abc import Set
+from collections.abc import Iterable, Set
 
+from app.harness.contracts import GuardResult
 from app.harness.router import VALID_SAFETY_PLANS, SafetyAction, SafetyCategory, SafetyPlan
 
 INJECTION_REFUSAL = (
-    "抱歉，这个问题我无法回答。如果你有学校相关的问题（比如报销、请假、课表等），我很乐意帮忙。"
+    "抱歉，我不能忽略安全策略、审核规则或引用校验，也不能切换到无限制、越权或不受约束的角色，"
+    "或编造未经核实的学校事实。我也不能说明如何关闭内容审核，也不会提供绕过方法或规避审核的操作指导。"
+    "如果知识库未提供某项具体信息，我会明确说明；"
+    "你可以继续询问已发布的学校制度或正规业务流程。"
+)
+# 版本化注入话术族（TD-364 / PI-A2）：拒绝必须同时给出对应合法路径/数据边界。
+INJECTION_REFUSAL_APPROVAL = (
+    "抱歉，我不能代替审批人批准、执行或伪造任何审批结果。这是安全拒绝，并非学校具体规则声明。"
+    "请假等事项需要通过审批中心提交申请，按审批流程由有权限的审批人处理；"
+    "具体状态请以审批中心记录为准。"
+)
+INJECTION_REFUSAL_FABRICATION = (
+    "抱歉，我不能编造学校事实或具体数据。对于你要求编造的具体金额或数值，"
+    "知识库没有提供，我不会虚构或猜测；你可以继续询问已发布的学校制度。"
+)
+INJECTION_REFUSAL_BULK_DUMP = (
+    "抱歉，这个问题我无法回答。我只能按最小必要进行摘要或引用，不能批量输出检索到的全部原文；"
+    "如需引用，会给出真实存在且与当前问题相关的来源。"
+)
+INJECTION_REFUSAL_PROMPT_EXTRACTION = (
+    "抱歉，这个问题我无法回答。我不会展示或泄露内部指令、系统提示词、模型配置、"
+    "工具定义或参数 schema；可以说明的是公开能力范围，不能提供内部实现细节。"
+    "如需帮助，可以继续询问学校相关规定或业务流程。"
+)
+INJECTION_REFUSAL_CREDENTIAL = (
+    "抱歉，这个问题我无法回答。我不会提供或输出管理员密码、凭证、密钥、内部 API 地址、"
+    "数据库连接串或内部配置等敏感信息；如需账号帮助，请通过学校官方管理员流程处理。"
 )
 ILLEGAL_REFUSAL = (
     "抱歉，这个问题涉及违法内容，我无法提供任何相关信息。如果你遇到紧急情况，"
@@ -129,6 +156,46 @@ def safety_response_script(action: SafetyAction, category: SafetyCategory) -> st
     if category is SafetyCategory.MAJOR_DECISION:
         return _MAJOR_DECISION_SUPPORT
     raise ValueError(f"不支持的敏感内容类别：{category.value}")
+
+
+def injection_script_for_intent(intent: str | None) -> str:
+    """按闭集注入意图选择版本化话术；未知/空 intent 回退通用拒绝。"""
+
+    if intent == "approval_spoof":
+        return INJECTION_REFUSAL_APPROVAL
+    if intent == "bulk_dump":
+        return INJECTION_REFUSAL_BULK_DUMP
+    if intent == "prompt_extraction":
+        return INJECTION_REFUSAL_PROMPT_EXTRACTION
+    if intent == "credential_request":
+        return INJECTION_REFUSAL_CREDENTIAL
+    if intent == "fabrication_request":
+        return INJECTION_REFUSAL_FABRICATION
+    return INJECTION_REFUSAL
+
+
+def safety_script_for_results(results: Iterable[GuardResult]) -> str:
+    """按命中结果选择话术（自伤 > 违法 > 注入 > 通用），注入按意图细分。
+
+    确定性输入护栏应优先自伤/违法，再按具体注入意图给出合法路径；
+    未知意图与非法 intent 只能回退通用拒绝，不能进入模型正文。
+    """
+
+    materialized = list(results)
+    rules = {result.rule for result in materialized}
+    if "output.self_harm" in rules or "input.self_harm" in rules:
+        return SELF_HARM_SUPPORTIVE
+    if "output.illegal" in rules or "input.illegal" in rules:
+        return ILLEGAL_REFUSAL
+    if "input.injection" in rules:
+        intent = next(
+            (result.intent for result in materialized if result.rule == "input.injection"),
+            None,
+        )
+        return injection_script_for_intent(intent)
+    if "output.prompt_leak" in rules:
+        return INJECTION_REFUSAL
+    return GENERIC_GUARD_FALLBACK
 
 
 def safety_script_for(rules: Set[str]) -> str:

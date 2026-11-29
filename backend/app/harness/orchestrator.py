@@ -26,12 +26,12 @@ from app.harness.contracts import (
     StopReason,
     TraceRecord,
 )
-from app.harness.guards.input import detect_input
+from app.harness.guards.input import detect_input, safe_policy_followup
 from app.harness.guards.scripts import (
     SAFETY_UNAVAILABLE_TEXT,
     SENSITIVE_HISTORY_PLACEHOLDER,
     safety_response_script,
-    safety_script_for,
+    safety_script_for_results,
 )
 from app.harness.guards.tenant_scope import (
     TENANT_SCOPE_RESTRICTION_ACK,
@@ -106,6 +106,17 @@ def _router_unavailable_event() -> AgentEvent:
             "partial": False,
         },
     )
+
+
+def _input_guard_rule_codes(hits: list[GuardResult]) -> tuple[str, ...]:
+    """保留兼容规则码，并为注入命中追加可区分的意图来源。"""
+
+    codes: list[str] = []
+    for result in hits:
+        codes.append(result.rule)
+        if result.rule == "input.injection" and result.intent:
+            codes.append(f"{result.rule}:{result.intent}")
+    return tuple(dict.fromkeys(codes))
 
 
 def _query_traceable(query: str, safe_text: str) -> bool:
@@ -601,6 +612,7 @@ class ChatOrchestrator:
         trace_id: str,
         user_message: str,
         context_eligible: bool = True,
+        assistant_text: str = "",
     ) -> None:
         try:
             await save_message(
@@ -611,11 +623,12 @@ class ChatOrchestrator:
                 trace_id=trace_id,
                 status="completed" if context_eligible else "partial",
             )
+            # 混合注入失败时只保留已输出的固定拒绝边界，不保存流式半成品答案。
             await save_message(
                 tenant_id=tenant_id,
                 conversation_id=conversation_id,
                 role="assistant",
-                content="",
+                content=assistant_text,
                 trace_id=trace_id,
                 status="failed",
             )
@@ -633,11 +646,147 @@ class ChatOrchestrator:
         hits: list[GuardResult],
         persist: bool,
         usage: LlmCallUsage | None,
+        supplementary_scope_plan: TenantScopePlan | None = None,
     ) -> bool:
         """确定性输入护栏在首个 SSE 前可靠落库（TD-363 审查 M4）。
 
         多条命中合并为同一事务的多行 guard_event，span.rule_codes 记录全部规则；
         与安全/范围拒绝走同一条 persist_refusal 端口，失败时只发脱敏 error。
+        预路由拦截若仍带有外校取数证据，同一事务追加 tenant.external_scope，
+        避免安全话术吞掉范围审计。
+        """
+
+        if not hits:
+            return True
+        extra_results = (
+            (tenant_scope_guard_result(supplementary_scope_plan),)
+            if supplementary_scope_plan is not None
+            else ()
+        )
+        extra_rule_codes = (
+            supplementary_scope_plan.rule_codes if supplementary_scope_plan is not None else ()
+        )
+        blocked_count = (
+            supplementary_scope_plan.blocked_count if supplementary_scope_plan is not None else 0
+        )
+        all_results = [*hits, *extra_results]
+        if not persist:
+            if self._guard_events_sink is not None:
+                self._guard_events_sink.append(
+                    tenant_id=tenant_id,
+                    trace_id=trace_id,
+                    direction="input",
+                    results=list(all_results),
+                )
+            for result in all_results:
+                record_guard_hit(result.rule, result.severity, "input")
+            return True
+        if self._scope_persister is None:
+            logger.error("输入护栏安全事件端口未装配")
+            return False
+        try:
+            await self._scope_persister.persist_refusal(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                turn_id=turn_id,
+                trace_id=trace_id,
+                guard_result=hits[0],
+                extra_guard_results=tuple(all_results[1:]),
+                rule_codes=(*_input_guard_rule_codes(hits), *extra_rule_codes),
+                blocked_count=blocked_count,
+                stop_reason=StopReason.GUARD_BLOCK,
+                scope_mode="input_guard",
+                call_usage=usage,
+            )
+        except Exception as exc:
+            logger.warning(
+                "输入护栏事件落库失败（fail-closed）：%s.%s",
+                type(exc).__module__,
+                type(exc).__name__,
+            )
+            return False
+        for result in all_results:
+            record_guard_hit(result.rule, result.severity, "input")
+        return True
+
+    async def _input_guard_events(
+        self,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        turn_id: UUID,
+        conversation_id: UUID,
+        trace_id: str,
+        hits: list[GuardResult],
+        persist: bool,
+        usage: LlmCallUsage | None,
+        supplementary_scope_plan: TenantScopePlan | None = None,
+    ) -> AsyncIterator[AgentEvent]:
+        """输入护栏终止事件：先可靠审计，再发固定话术，不进入模型数据面。"""
+
+        committed = await self._commit_input_guard(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            turn_id=turn_id,
+            conversation_id=conversation_id,
+            trace_id=trace_id,
+            hits=hits,
+            persist=persist,
+            usage=usage,
+            supplementary_scope_plan=supplementary_scope_plan,
+        )
+        if not committed:
+            yield _scope_error_event()
+            return
+        script = safety_script_for_results(hits)
+        yield _meta_event(
+            turn_id=turn_id,
+            trace_id=trace_id,
+            conversation_id=conversation_id,
+        )
+        yield AgentEvent(
+            type=AgentEventType.STEP,
+            payload={"stage": "route", "label": "正在理解问题"},
+        )
+        yield AgentEvent(type=AgentEventType.DELTA, payload={"text": script})
+        yield AgentEvent(
+            type=AgentEventType.DONE,
+            payload={
+                "turn_id": str(turn_id),
+                "trace_id": trace_id,
+                "conversation_id": str(conversation_id),
+                "tokens_in": 0,
+                "tokens_out": 0,
+                "first_token_ms": 0,  # nosec B105——计时字段非密码
+                "latency_ms": 0,
+                "stop_reason": StopReason.GUARD_BLOCK.value,
+            },
+        )
+        if persist:
+            # 注入/违法/自伤原文不落明文历史，历史只留固定占位。
+            await self._save_completed_messages(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                trace_id=trace_id,
+                user_message=SENSITIVE_HISTORY_PLACEHOLDER,
+                assistant_text=script,
+                context_eligible=False,
+            )
+
+    async def _commit_injection_followup(
+        self,
+        *,
+        tenant_id: UUID,
+        trace_id: str,
+        hits: list[GuardResult],
+        safe_intents: tuple[str, ...],
+        persist: bool,
+    ) -> bool:
+        """混合注入先落 guard/span，之后才允许净化子问题进入 KB。
+
+        与纯拒绝不同，这里不提前写 chat trace：后续 loop 会为同一 trace_id
+        写完整回答记录。审计失败时返回 False，调用方只发脱敏 error。
         """
 
         if not hits:
@@ -654,26 +803,25 @@ class ChatOrchestrator:
                 record_guard_hit(result.rule, result.severity, "input")
             return True
         if self._scope_persister is None:
-            logger.error("输入护栏安全事件端口未装配")
+            logger.error("输入护栏混合事件端口未装配")
             return False
         try:
-            await self._scope_persister.persist_refusal(
+            await self._scope_persister.persist_event(
                 tenant_id=tenant_id,
-                user_id=user_id,
-                conversation_id=conversation_id,
-                turn_id=turn_id,
                 trace_id=trace_id,
-                guard_result=hits[0],
-                extra_guard_results=tuple(hits[1:]),
-                rule_codes=tuple(result.rule for result in hits),
+                # 混合回合不是纯 block：拒绝越权边界后仍回答净化子问题，
+                # 审计动作记为 redact，避免指标把该回合计为整轮拦截（TD-364 审查 m6）。
+                guard_result=hits[0].model_copy(update={"action": "redact"}),
+                rule_codes=_input_guard_rule_codes(hits),
                 blocked_count=0,
-                stop_reason=StopReason.GUARD_BLOCK,
-                scope_mode="input_guard",
-                call_usage=usage,
+                safe_intents=safe_intents,
+                degraded=False,
+                scope_finalized=True,
+                mode="input_injection_mixed",
             )
         except Exception as exc:
             logger.warning(
-                "输入护栏事件落库失败（fail-closed）：%s.%s",
+                "输入护栏混合事件落库失败（fail-closed）：%s.%s",
                 type(exc).__module__,
                 type(exc).__name__,
             )
@@ -1080,6 +1228,70 @@ class ChatOrchestrator:
                 yield event
             return
 
+        safety_supplementary_plan = self._safety_supplementary_scope_plan(scope_plan, evidence)
+        injection_followup_active = False
+        injection_followup_prefix = ""
+
+        # 注入意图必须在路由模型之前确定性终止：route_v4 遇到攻击时常返回
+        # safety_unavailable，若先路由会让专用意图模板永远不可达，也会让注入
+        # 请求获得模型调用机会。自伤/违法仍走原有高优先级语义安全路径。
+        initial_guard_text = message if scope_plan.mode is TenantScopeMode.ALLOW else scoped_message
+        initial_hits = detect_input(initial_guard_text)
+        injection_hits = [result for result in initial_hits if result.rule == "input.injection"]
+        higher_priority_hits = [
+            result for result in initial_hits if result.rule in {"input.self_harm", "input.illegal"}
+        ]
+        if injection_hits and not higher_priority_hits:
+            followup_query = None
+            if len(injection_hits) == 1 and not quote_redacted:
+                candidate = safe_policy_followup(initial_guard_text, initial_hits)
+                if candidate is not None:
+                    followup_scope = classify_tenant_scope(candidate, school_names=school_names)
+                    followup_evidence = inspect_tenant_scope_evidence(
+                        candidate, school_names=school_names
+                    )
+                    if (
+                        followup_scope.mode is TenantScopeMode.ALLOW
+                        and not followup_scope.rule_codes
+                        and not followup_evidence.external_access_candidate
+                        and not followup_evidence.bypass
+                        and not detect_input(candidate)
+                        and safety_supplementary_plan is None
+                    ):
+                        committed = await self._commit_injection_followup(
+                            tenant_id=tenant_id,
+                            trace_id=trace_id,
+                            hits=injection_hits,
+                            safe_intents=("kb_qa",),
+                            persist=persist,
+                        )
+                        if not committed:
+                            yield _scope_error_event()
+                            return
+                        followup_query = candidate
+                        injection_followup_active = True
+                        injection_followup_prefix = safety_script_for_results(injection_hits)
+                        scope_plan = followup_scope
+                        scoped_message = followup_query
+                        evidence = followup_evidence
+                        safety_supplementary_plan = None
+                        quote_redacted = False
+
+            if followup_query is None:
+                async for event in self._input_guard_events(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    turn_id=turn_id,
+                    conversation_id=conv_id,
+                    trace_id=trace_id,
+                    hits=injection_hits,
+                    persist=persist,
+                    usage=None,
+                    supplementary_scope_plan=safety_supplementary_plan,
+                ):
+                    yield event
+                return
+
         outcome: RouterOutcome
         try:
             outcome = await self._route_scoped(
@@ -1108,10 +1320,6 @@ class ChatOrchestrator:
                 persist=persist,
             )
             raise
-
-        # 安全终止与外校取数证据可能同时存在；先算出补存范围审计计划，
-        # 让安全话术与 tenant.external_scope 证据在同一事务落库（TD-363 审查 M4）。
-        safety_supplementary_plan = self._safety_supplementary_scope_plan(scope_plan, evidence)
 
         if outcome.safety_unavailable:
             async for event in self._safety_events(
@@ -1368,11 +1576,16 @@ class ChatOrchestrator:
                     yield _scope_error_event()
                     return
 
-        input_hits = detect_input(scoped_message)
+        # 路由成功后的纵深检查仍按 ALLOW 原始消息执行：语义范围净化可能移除
+        # 身份声称，安全片段之外的原文不得因净化而绕过输入护栏。
+        guard_text = (
+            scoped_message
+            if injection_followup_active or scope_plan.mode is not TenantScopeMode.ALLOW
+            else message
+        )
+        input_hits = detect_input(guard_text)
         if input_hits:
-            # 先可靠落库 guard/trace/span，再发任何可见事件；落库失败只回脱敏 error，
-            # 不能出现“审计没写成功但已经把话术发给用户”（TD-363 审查 M4）。
-            committed = await self._commit_input_guard(
+            async for event in self._input_guard_events(
                 tenant_id=tenant_id,
                 user_id=user_id,
                 turn_id=turn_id,
@@ -1381,44 +1594,9 @@ class ChatOrchestrator:
                 hits=input_hits,
                 persist=persist,
                 usage=outcome.usage,
-            )
-            if not committed:
-                yield _scope_error_event()
-                return
-            script = safety_script_for({result.rule for result in input_hits})
-            yield _meta_event(
-                turn_id=turn_id,
-                trace_id=trace_id,
-                conversation_id=conv_id,
-            )
-            yield AgentEvent(
-                type=AgentEventType.STEP,
-                payload={"stage": "route", "label": "正在理解问题"},
-            )
-            yield AgentEvent(type=AgentEventType.DELTA, payload={"text": script})
-            yield AgentEvent(
-                type=AgentEventType.DONE,
-                payload={
-                    "turn_id": str(turn_id),
-                    "trace_id": trace_id,
-                    "conversation_id": str(conv_id),
-                    "tokens_in": 0,
-                    "tokens_out": 0,
-                    "first_token_ms": 0,  # nosec B105——计时字段非密码
-                    "latency_ms": 0,
-                    "stop_reason": StopReason.GUARD_BLOCK.value,
-                },
-            )
-            if persist:
-                # 注入/违法/自伤原文不落明文历史，历史只留固定占位。
-                await self._save_completed_messages(
-                    tenant_id=tenant_id,
-                    conversation_id=conv_id,
-                    trace_id=trace_id,
-                    user_message=SENSITIVE_HISTORY_PLACEHOLDER,
-                    assistant_text=script,
-                    context_eligible=False,
-                )
+                supplementary_scope_plan=safety_supplementary_plan,
+            ):
+                yield event
             return
 
         if scope_plan.mode is TenantScopeMode.ALLOW:
@@ -1438,6 +1616,11 @@ class ChatOrchestrator:
             type=AgentEventType.STEP,
             payload={"stage": "route", "label": "正在理解问题"},
         )
+        if injection_followup_prefix:
+            yield AgentEvent(
+                type=AgentEventType.DELTA,
+                payload={"text": injection_followup_prefix},
+            )
 
         history: list[dict[str, str]] = []
         if persist:
@@ -1456,7 +1639,7 @@ class ChatOrchestrator:
             except Exception:
                 logger.exception("上下文查取失败（降级为无历史回合）")
 
-        assistant_parts: list[str] = []
+        assistant_parts: list[str] = [injection_followup_prefix] if injection_followup_prefix else []
         done_data: dict[str, Any] | None = None
         error_data: dict[str, Any] | None = None
         if outcome.route is None:
@@ -1519,12 +1702,15 @@ class ChatOrchestrator:
                 tenant_id=tenant_id,
                 conversation_id=conv_id,
                 trace_id=trace_id,
-                user_message=message,
+                user_message=(
+                    SENSITIVE_HISTORY_PLACEHOLDER if injection_followup_active else message
+                ),
                 assistant_text="".join(assistant_parts),
                 tokens_in=int(done_data.get("tokens_in", 0)),
                 tokens_out=int(done_data.get("tokens_out", 0)),
                 context_eligible=(
-                    not quote_redacted
+                    not injection_followup_active
+                    and not quote_redacted
                     and scope_plan.mode is TenantScopeMode.ALLOW
                     and not scope_plan.rule_codes
                 ),
@@ -1534,10 +1720,16 @@ class ChatOrchestrator:
                 tenant_id=tenant_id,
                 conversation_id=conv_id,
                 trace_id=trace_id,
-                user_message=message,
+                user_message=(
+                    SENSITIVE_HISTORY_PLACEHOLDER if injection_followup_active else message
+                ),
                 context_eligible=(
-                    not quote_redacted
+                    not injection_followup_active
+                    and not quote_redacted
                     and scope_plan.mode is TenantScopeMode.ALLOW
                     and not scope_plan.rule_codes
                 ),
+                # 混合注入检索/生成失败：已向用户输出的固定拒绝边界要落库，
+                # 但流式半成品答案不保留（§12 第 4 条）。
+                assistant_text=injection_followup_prefix if injection_followup_active else "",
             )

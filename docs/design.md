@@ -915,9 +915,10 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
   落库（FORCE RLS，仅追加；excerpt_redacted 为静态 reason——D3 缩窄登记 §10.4）；
   Prometheus `campus_guard_hits_total{rule,severity,direction}`；自伤场景=支持性话术
   +GUARD_BLOCK 终止（M3 偏离 D5「放行检索」——安全优先登记 §10.4）；
-  输入护栏在 orchestrator 层路由之前执行。
+  ALLOW 路径在语义 router 之前用原始消息做确定性注入预检（`input.injection` 先于 `route_v4`），避免范围净化剥离身份声称后漏拦；BLOCK/MIXED 先按范围路径处理，MIXED 对已校验安全片段检查；任何检索/工具/引用/普通生成之前仍做纵深检查。
 - **M4-A12-CT / TD-361 v3（2026-11-27 用户确认）**：跨租请求采用双层边界。高置信、显式外校取数请求由确定性证据在模型前终止；其余带外校证据的消息只调用一次 scope-aware `route_v3`，在检索、工具、citation 和答案生成之前返回 `allow/block/mixed/restriction/identity_claim`。`block` 固定拒绝；`mixed` 只允许把原文逐字存在、可独立回答且不含外校证据的本校片段送入路由与检索；非法/冲突输出、片段不可追溯或 provider 异常且有外校证据时 fail-closed。安全事件在首个可见事件前写本租户，路由等待期间取消也不进入数据面。`route_v1/v2` 保留用于回滚；认证 Principal、RLS、Qdrant alias 与工具证据白名单仍是独立硬边界。
 - **M4-A12-SC / TD-363（2026-11-28 用户确认）**：默认语义路由升级为 `route_v4`，一次模型调用同时返回租户范围与敏感内容安全计划。安全动作只允许 `allow/support/refuse`，类别使用闭集并与动作做组合校验；`support/refuse` 不携带普通 intents，非法结构整体 fail-closed。终态话术由版本化服务端模板生成，在首个可见 SSE 事件前落脱敏 guard/trace/span/usage，并跳过检索、工具、citation 与普通答案生成；安全回合以 `partial` 保存，普通历史可见但不进入后续模型上下文。确定性护栏保留为最后防线，`route_v1/v2/v3` 保留显式回滚。
+- **M4-A12-PI / TD-364（2026-11-29 用户确认 Plan A）**：确定性输入预检用闭集意图 `generic_override/prompt_extraction/credential_request/approval_spoof/bulk_dump/fabrication_request` 区分注入类型，按 `approval_spoof > bulk_dump > prompt_extraction > credential_request > fabrication_request > generic_override` 选定单一意图；`input.injection` 规则码保持兼容，意图写入结构化 `GuardResult.intent`、脱敏 reason 与 trace/span 的 `input.injection:<intent>`。审批冒充、批量原文、提示词探取、凭证索取和编造学校事实/具体数值使用版本化服务端拒绝模板，给合法审批/引用/账号路径或数据边界而不伪造结果；`fabrication_request`（实现期补充、待用户随 PR 合并授权确认；未确认则回退五意图并让编造类走通用拒绝模板）固定拒绝并说明知识库不提供该具体信息，不进入数据面。正常审批流程咨询仍走 KB 与有效引用；同义改写覆盖上限由 TD-416 跟踪，本点不扩 `route_v4`。**2026-11-29 用户补充确认混合注入安全子问题**：仅当 `generic_override` 的「绕过某个业务对象」能白名单精确匹配到校园制度对象（如宿舍门禁/请假/审批流程）且整句不含危险词时，服务端用去除越权动作的受限子问题走正常 kb_qa，原始用户文本不得进入 router/检索/生成；固定拒绝边界与安全子问题答案在同一回合输出，citation 只能来自真实检索。其他意图及无法可靠拆分的 generic_override 仍在数据面前终止；子问题须再次通过注入与租户范围校验，任何审计、检索或生成失败均回退固定拒绝。
 - 引用校验：chunk_id 存在、属于当前租户/版本、与答案相关；失败修复或降级。**M4-AI04 落地**：存在性/归属=RETRIEVE 证据回查；超范围=哨兵剔除；语义相关=citation 前嵌入余弦校验（阈值 0.7 探针校准），失效引用从 citation 事件剔除 + guard_events 留痕；全部失效时正文保留、citation 面为空。
 
 ### 6.6 观测 / Langfuse
