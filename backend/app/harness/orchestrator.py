@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.core.metrics import record_guard_hit
+from app.harness.capabilities import detect_capability
 from app.harness.contracts import (
     AgentEvent,
     AgentEventType,
@@ -1599,6 +1600,12 @@ class ChatOrchestrator:
                 yield event
             return
 
+        # TD-366：能力缺失/写操作识别（仅在安全放行的正常回合）。
+        # 命中后统一交给快路径处置（未上线检索前短路、写操作只读约束 + 引用）。
+        capability = None
+        if not injection_followup_active and scope_plan.mode is TenantScopeMode.ALLOW:
+            capability = detect_capability(scoped_message)
+
         if scope_plan.mode is TenantScopeMode.ALLOW:
             await self._persist_route_usage(
                 tenant_id=tenant_id,
@@ -1648,10 +1655,18 @@ class ChatOrchestrator:
         if route_result is None:
             route_result = self._fallback_route_result(scoped_message)
             outcome = self._safe_route_fallback(scoped_message)
-        if outcome.simple:
-            intent = route_result.intents[0]
-            query = intent.args.get("query") if isinstance(intent.args, dict) else scoped_message
-            query_text = str(query) if query else scoped_message
+        if outcome.simple or capability is not None:
+            if capability is not None:
+                # 能力命中：用净化后的原始问题做检索（写操作需按主题命中流程证据）
+                query_text = scoped_message
+            else:
+                intent = route_result.intents[0]
+                query = (
+                    intent.args.get("query")
+                    if isinstance(intent.args, dict)
+                    else scoped_message
+                )
+                query_text = str(query) if query else scoped_message
             event_stream = self._fast_loop.run(
                 tenant_id=tenant_id,
                 user_id=user_id,
@@ -1662,6 +1677,7 @@ class ChatOrchestrator:
                 skip_route_stage=True,
                 trace_id=trace_id,
                 history=history,
+                capability=capability,
             )
         else:
             event_stream = self._react_loop.run(

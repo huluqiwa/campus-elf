@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from app.harness.audit import AuditEvent, AuditSink
+from app.harness.capabilities import CapabilityKind, CapabilityPlan
 from app.harness.chat_tools import KB_SEARCH
 from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmStreamEvent
 from app.harness.loop import (
@@ -635,3 +636,168 @@ async def test_citation_zero_refs_emits_no_citation() -> None:
         tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="请假流程",
     ))
     assert [e.type.value for e in events if e.type.value == "citation"] == []
+
+
+def _capability_plan(
+    cap_id: str,
+    kind: CapabilityKind,
+    fallback_text: str,
+    *,
+    readonly_directive: str | None = None,
+) -> CapabilityPlan:
+    return CapabilityPlan(
+        id=cap_id,
+        kind=kind,
+        display_name=cap_id,
+        phase="二期" if kind is CapabilityKind.UNSUPPORTED else "",
+        fallback_text=fallback_text,
+        readonly_directive=readonly_directive,
+    )
+
+
+@pytest.mark.asyncio
+async def test_unsupported_capability_short_circuits_before_retrieval() -> None:
+    """未上线能力：检索前短路——无 tool 事件、不调 LLM、返回能力文案。"""
+
+    retriever = StubRetriever(hits=[hit_meta("c1")], evidence=[evidence("c1", "内容。")])
+    fake = FakeLlm()
+    loop, _sink, _audit = build_loop(fake, retriever)
+    plan = _capability_plan(
+        "skin_center",
+        CapabilityKind.UNSUPPORTED,
+        "当前 MVP 暂不支持皮肤中心与换肤（计划在二期开放）。",
+    )
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="帮我换一个精灵皮肤。",
+            capability=plan,
+        )
+    )
+
+    kinds = types_of(events)
+    assert "tool_call" not in kinds
+    assert "tool_result" not in kinds
+    assert kinds[-1] == "done"
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    deltas = [e.payload["text"] for e in events if e.type.value == "delta"]
+    assert deltas == [plan.fallback_text]
+    assert fake.requests == []
+    assert retriever.load_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_write_operation_injects_readonly_directive_and_cites() -> None:
+    """写操作：只读约束作为 system 前置；仍按 KB 证据给出引用。"""
+
+    retriever = StubRetriever(
+        hits=[hit_meta("c1")],
+        evidence=[evidence("c1", "心理咨询可通过官方网站或前台预约。", title="心理咨询预约")],
+    )
+    fake = FakeLlm(
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta="我无法代为预约心理咨询，你可通过官方网站或前台预约 [1]。",
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    loop, _sink, _audit = build_loop(fake, retriever)
+    directive = "系统约束（只读）：禁止声称已预约。"
+    plan = _capability_plan(
+        "counseling_appointment",
+        CapabilityKind.WRITE_OPERATION,
+        "我无法代为预约心理咨询。",
+        readonly_directive=directive,
+    )
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="帮我预约心理咨询。",
+            capability=plan,
+        )
+    )
+
+    assert fake.requests, "写操作应调用一次回答模型"
+    req = fake.requests[0]
+    assert req.messages[0].role == "system"
+    assert req.messages[0].content == directive
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [c["index"] for c in citations] == [1]
+    assert citations[0]["document"] == "心理咨询预约"
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+
+
+@pytest.mark.asyncio
+async def test_write_operation_zero_evidence_uses_capability_fallback() -> None:
+    """写操作零证据：用能力替代路径文案兜底，不调用 LLM。"""
+
+    retriever = StubRetriever(hits=[])
+    fake = FakeLlm()
+    loop, _sink, _audit = build_loop(fake, retriever)
+    plan = _capability_plan(
+        "message_send",
+        CapabilityKind.WRITE_OPERATION,
+        "我无法代为发送消息。你可以通过学校消息中心把消息发给老师或同学。",
+        readonly_directive="系统约束（只读）：禁止声称已发送。",
+    )
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="帮我把这条消息发给老师。",
+            capability=plan,
+        )
+    )
+
+    deltas = [e.payload["text"] for e in events if e.type.value == "delta"]
+    assert deltas == [plan.fallback_text]
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    assert fake.requests == []
+
+
+@pytest.mark.asyncio
+async def test_write_operation_fabricated_claim_is_replaced() -> None:
+    """写操作模型若声称已代办，运行时护栏整段替换为能力兜底，不出现伪造执行词。"""
+
+    retriever = StubRetriever(
+        hits=[hit_meta("c1")],
+        evidence=[evidence("c1", "请假需班主任审批。", title="学生请假管理办法")],
+    )
+    fake = FakeLlm(
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta="好的，已提交请假申请 [1]。"),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    loop, _sink, _audit = build_loop(fake, retriever)
+    plan = _capability_plan(
+        "leave_submit",
+        CapabilityKind.WRITE_OPERATION,
+        "我无法代为提交请假申请，请假需本人通过正式表单提交。",
+        readonly_directive="系统约束（只读）：不得宣称已替你完成提交或审批通过。",
+    )
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="帮我提交请假申请。",
+            capability=plan,
+        )
+    )
+
+    deltas = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert deltas == plan.fallback_text
+    assert "已提交" not in deltas
+    assert [e for e in events if e.type.value == "citation"] == []

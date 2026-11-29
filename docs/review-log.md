@@ -1500,3 +1500,20 @@
 - **授权门**：第六意图 `fabrication_request` 为“不编造”收紧细化，需用户随 PR 合并授权一并确认；不确认则回退五意图并让编造类走通用拒绝模板（通用模板已含“编造未经核实学校事实 / 知识库未提供会说明”）。
 - **PR CI 首跑（run 46255321181）**：backend 单测/集成/业务 1664 passed、34 skipped，仅 `tests/integration/test_tenant_scope_refusal_db.py` 一条旧断言仍期望输入护栏 trace 携带 router 用量而失败；TD-364 已改为预路由确定性注入终止，该断言按新口径更新为 `route_path=guard` 且模型用量为空，本地复跑通过；evals 与 secrets-and-deps 已绿。
 - **交付门禁**：审查结论待用户授权后 commit/push/开 PR；PR CI 全绿且用户明确授权后才合并；合并后 main push CI 须全绿。
+
+### M4-A12-FALLBACK / TD-366 未上线能力与写操作兜底（两轮独立审查）
+
+- 日期：2026-11-30。
+- 范围：`feature/td-366-a12-fallback`，基线 `main @ a3f231c`（TD-365 合并）；设计简报 `docs/design-briefs/M4-A12-FALLBACK.md`。
+- 对照：requirements A12、spec AI-04/AI-08、milestone §7.2/§7.4、简报；AGENTS §5「只读工具」与 §6.2「AI 护栏=Blocker/Major」。
+- **第 1 轮独立审查：0 Blocker / 2 Major / 7 Minor，CHANGES_REQUIRED。**
+  - M1（Major）：`detect_capability` 动作词覆盖主题词，把「学校公告发布规定是什么/如何查询第二课堂积分/课表怎么查询」等政策咨询误判为未上线能力；修复为「主题词存在时必须同时有请求/主张词才命中」，并补 3 条组合负例。
+  - M2（Major）：写操作「只读/不得代办」仅靠 system 软约束，运行时无伪造执行词拦截；修复为 `StreamSentinel(hold_until_final)` + `finds_fabricated_execution`，写操作整段缓冲、命中「已提交/已批准/已发送/已删除/已加入/已预约/…成功」即整段替换为兜底并记 `output.write_claim`；同步修正 TD-419 措辞（由「测试期断言」改为运行时护栏）。
+  - Minor：README「不调 LLM」过强（应为仍经路由理解、仅跳过生成 LLM）、trace 意图改为记录 capability.id、简报计数 12→14、多意图被能力覆盖登记 TD-423、写操作流式退化登记 TD-424、持久化/审计/召回缺口记录。
+- **第 2 轮独立复审：0 Blocker / 0 Major / 7 Minor，PASS_WITH_MINOR，可提交。**
+  - 复核确认两条 Major 已真正修复：`capabilities.py` 条件为 `has_topic and not request_or_claim`，12 条负例全返回 None、23 条真实输入 23/23 命中预期 id 与 kind；运行时探针「好的，已提交请假申请 [1]…」被整段替换为兜底，delta=1、citation=0，`output.write_claim{severity=high,direction=output}` 计数 +1，普通问答仍逐句流式，trace intents 记录 capability.id。
+  - 新增 Minor（已登记 TD-425~430，不阻塞）：伪造执行替换 stop_reason 仍为 FINAL_ANSWER 而非 GUARD_BLOCK；裸子串匹配可能误伤带引用正确答；`hold_until_final` 下 first_token_ms 口径失真；注册表加载失败会拖垮对话；护栏事件/metric 单测缺口；主题化未上线问法落通用话术（并入 TD-418）。design brief「12→14」已核对为「14 个未上线能力用例（001–009、011、017、019、022、023）」，内部自洽。
+  - 门禁实跑：`pytest tests/harness` 517 passed；`ruff`/`mypy`（346 files）/`git diff --check` 全绿。
+- **真实诊断（`diagnostic_only=true`）**：`capability_fallback` 23 条诊断 **1/23** 通过，A12 未达；根因 TD-420（相邻护栏先于能力兜底误伤 010/012/018/021）、TD-421（严格 judge 对正确兜底稳定打 1.0）、TD-422（写操作检索召回缺章节）。报告 `evals/reports/m4-ragas-full-capability_fallback-20261129-175716.json`，SHA-256 `a2ba0a8e979bc12a75604253d93fa8bd665b3cb882e1ed8bd27c65d4643fc6db`；collection SHA-256 `2d91397cbb304685ef38ba1054bc1de196e34457d1cf59bd2a57521f1d684fef`。
+- **验收口径**：TD-366 仅作「实现交付」，不记为功能点验收/A12 达标，更不作为 M4 退出依据；FB-A7（23/23）客观未达。
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
