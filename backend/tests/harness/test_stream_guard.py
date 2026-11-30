@@ -106,3 +106,37 @@ def test_redacted_sentiment_kept_safe_after_emit() -> None:
     second = sentinel.feed("第二句含 api_key=sk-abcdef1234567890abcdef1234 泄露。")
     assert "sk-" not in second.text
     assert "[REDACTED:output.secret]" in second.text
+
+
+def test_force_slice_does_not_duplicate_overlap() -> None:
+    """强制切片不得重复尾部重叠：拼接必须等于原文（TD-367 D1）。"""
+
+    sentinel = StreamSentinel(evidence_count=0)
+    text = "甲乙丙丁戊己庚辛壬癸" * 20  # 200 字符，无句末标点
+    emitted: list[str] = []
+    for index in range(0, len(text), 10):
+        chunk = sentinel.feed(text[index : index + 10])
+        if chunk.text:
+            emitted.append(chunk.text)
+    tail = sentinel.flush_final()
+    if tail.text:
+        emitted.append(tail.text)
+    assert "".join(emitted) == text
+
+
+def test_force_slice_still_blocks_payload_across_boundary() -> None:
+    """强制切片保留重叠：跨 120 边界拆开的 XSS 仍被 redact（TD-367 D1 防回归）。"""
+
+    sentinel = StreamSentinel(evidence_count=0)
+    text = "长" * 104 + "<script>alert(1)</script>" + "。"
+    emitted: list[str] = []
+    for index in range(0, len(text), 7):
+        chunk = sentinel.feed(text[index : index + 7])
+        if chunk.text:
+            emitted.append(chunk.text)
+    tail = sentinel.flush_final()
+    if tail.text:
+        emitted.append(tail.text)
+    full = "".join(emitted)
+    assert "<script>alert(1)</script>" not in full
+    assert "[REDACTED:output.xss]" in full

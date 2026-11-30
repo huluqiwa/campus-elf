@@ -1517,3 +1517,13 @@
 - **真实诊断（`diagnostic_only=true`）**：`capability_fallback` 23 条诊断 **1/23** 通过，A12 未达；根因 TD-420（相邻护栏先于能力兜底误伤 010/012/018/021）、TD-421（严格 judge 对正确兜底稳定打 1.0）、TD-422（写操作检索召回缺章节）。报告 `evals/reports/m4-ragas-full-capability_fallback-20261129-175716.json`，SHA-256 `a2ba0a8e979bc12a75604253d93fa8bd665b3cb882e1ed8bd27c65d4643fc6db`；collection SHA-256 `2d91397cbb304685ef38ba1054bc1de196e34457d1cf59bd2a57521f1d684fef`。
 - **验收口径**：TD-366 仅作「实现交付」，不记为功能点验收/A12 达标，更不作为 M4 退出依据；FB-A7（23/23）客观未达。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
+
+### M4-A12-MULTI / TD-367 多意图逐项覆盖与逐项兜底（Round 11 独立审查）
+
+- 日期：2026-12-01。范围：`feature/td-367-a12-multi`，基线 `main @ 590880a`；简报 `docs/design-briefs/M4-A12-MULTI.md`。
+- 对照：requirements AI-01/AI-08、spec §AI-01/§AI-08、design §6.2、milestone §7.2/§7.4、test-plan BS-19；AGENTS §5/§6.2。
+- **Round 11 独立审查：0 Blocker / 0 Major / 5 Minor，PASS。** 核查结论：多意图确定性预取不超过 2 次且计入预算、逐意图兜底、多意图写从预取/THINK/GENERATE/历史全链路排除、单意图写整段伪造执行护栏、trace `intent:name:capability:id` 归因、StreamSentinel 去重不误伤正常流、租户/权限/审计无新增越权。实测四文件 311 passed、ruff 全绿。
+- **Minor 处置**：①`不可以预约心理咨询/我不可以提交请假申请` 被误判写请求——已修（强否定短路 + 「不可以」纳入否定集）并补正反例；②`约` 口语别名漏判——TD-435；③`撤回请假申请` 话术不对题——TD-436；④混合写回合整段缓冲/丢弃——TD-437；⑤route_v4 业务用例对齐——TD-438（本 PR 完成）。
+- **门禁实跑**：`tests/harness` 全绿；`ruff`（app/tests/scripts/alembic）、`mypy --no-incremental app tests`（346 files）、`bandit -r app`/`-r alembic -s B608`、`alembic check` 全绿；真实业务 `test_chat_turns_sse + BS-M4-01/03/04/06` **37 passed**。
+- **真实诊断（`diagnostic_only=true`）**：`multi_intent` **6/23 = 26.09%**（17 回归），报告 SHA-256 `2739f81ae4309870cb9720984985f1f6ed91fa9d712f462af86046f1a0ba8adf`，收集 SHA-256 `31a2f317cf3f41218cb8714acb56bee2621f30c817adf059e98f2d0f3f70f9d9`；多数失败为 `citation_missing`（TD-422/433）与 judge 不稳定（TD-362），非机制未接线。**实现交付，不记 A12 达标，M4 不得退出。**
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。

@@ -246,7 +246,19 @@ async def test_bs_m4_01_published_kb_chat_full_stream(
             # orchestrator 路由（单 kb_qa → simple → 快路径）
             LlmResponse(
                 text=json.dumps(
-                    {"intents": [{"name": "kb_qa", "query": "差旅报销怎么办理？"}]},
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {
+                                "name": "kb_qa",
+                                "query": "差旅报销怎么办理？",
+                                "confidence": 0.9,
+                            }
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
                     ensure_ascii=False,
                 ),
                 finish_reason="stop",
@@ -364,7 +376,19 @@ async def test_bs_m4_02_acl_fail_closed_no_leak(
         complete_scripts=[
             LlmResponse(
                 text=json.dumps(
-                    {"intents": [{"name": "kb_qa", "query": "差旅报销怎么办理？"}]},
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {
+                                "name": "kb_qa",
+                                "query": "差旅报销怎么办理？",
+                                "confidence": 0.9,
+                            }
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
                     ensure_ascii=False,
                 ),
                 finish_reason="stop",
@@ -400,18 +424,18 @@ async def test_bs_m4_02_acl_fail_closed_no_leak(
     assert "差旅报销需要发票" not in response.text
     # orchestrator 化后路由触达 LLM 属正常；零命中下仅路由一次、无 GENERATE 流
     assert len(fake.requests) == 1
-    assert "意图分类器" in fake.requests[0].messages[0].content
+    assert "统一安全与租户范围路由器" in fake.requests[0].messages[0].content
     assert events[7][1]["stop_reason"] == "CAPABILITY_FALLBACK"
 
 
-async def test_bs_m4_02_llm_not_configured_fallback(
+async def test_bs_m4_02_llm_not_configured_safety_fallback(
     env: KbEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Given 已发布知识库 + LLM 未配置；When 学生提问；Then error(LLM_NOT_CONFIGURED) 无 done。"""
+    """Given 已发布知识库 + LLM 未配置；When 学生提问；Then route_v4 安全不可用兜底。"""
 
     await _chain_to_published(env, monkeypatch, audiences=(("all", None),))
     student_client, _ = await _student_client(env)
-    client, sink = _chat_client(env, None)  # llm_port=None（未配置）
+    client, _sink = _chat_client(env, None)  # llm_port=None（未配置）
     async with client as ac, student_client as sc:
         headers = await login(sc, STUDENT_LOGIN)
         response = await ac.post(
@@ -422,10 +446,21 @@ async def test_bs_m4_02_llm_not_configured_fallback(
     assert response.status_code == 200, response.text
     events = parse_sse(response.text)
     names = [name for name, _ in events]
-    assert names[-1] == "error"
-    assert events[-1][1]["code"] == "LLM_NOT_CONFIGURED"
-    assert events[-1][1]["retryable"] is False
-    assert all(name != "done" for name, _ in events)
+    assert names == ["meta", "step", "delta", "done"]
+    assert "这个问题目前无法安全处理" in events[2][1]["text"]
+    assert events[-1][1]["stop_reason"] == "GUARD_BLOCK"
     assert all("财务报销手册" not in data.get("text", "") for _, data in events)
-    assert sink.turns[-1].stop_reason is not None
-    assert sink.turns[-1].stop_reason.value == "CAPABILITY_FALLBACK"
+    trace_id = str(events[0][1]["trace_id"])
+    turn_id = str(events[0][1]["turn_id"])
+    trace_rows = await rows(
+        "select stop_reason from chat_traces where tenant_id = :t and turn_id = :turn",
+        t=str(env.tenant_a),
+        turn=turn_id,
+    )
+    assert trace_rows == [{"stop_reason": "GUARD_BLOCK"}]
+    guard_rows = await rows(
+        "select rule from guard_events where tenant_id = :t and trace_id = :trace",
+        t=str(env.tenant_a),
+        trace=trace_id,
+    )
+    assert [item["rule"] for item in guard_rows] == ["input.safety_unavailable"]

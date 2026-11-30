@@ -421,7 +421,6 @@ async def test_capability_write_operation_forces_fast_path_and_cites() -> None:
         router_complete=_router_allow(
             [
                 {"name": "kb_qa", "query": "预约心理咨询", "confidence": 0.9},
-                {"name": "navigate", "query": "心理咨询", "confidence": 0.9},
             ]
         ),
         fast_llm=fast_llm,
@@ -511,3 +510,59 @@ async def test_topic_howto_is_not_intercepted_as_capability() -> None:
 
     assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
     assert [e.payload["document"] for e in events if e.type.value == "citation"] == ["学生请假管理办法"]
+
+
+async def test_multi_intent_capability_dispatches_react_not_whole_turn_fallback() -> None:
+    """TD-367/TD-423：多意图含未上线能力时不整题兜底；逐意图兜底 + KB 作答。"""
+
+    react_llm = FakeLlm(
+        complete_scripts=[LlmResponse(text="DONE", finish_reason="stop")],
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta="请假需班主任审批 [1]。"),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    fast_llm = FakeLlm()
+    orchestrator, _sink = build_orchestrator(
+        router_complete=_router_allow(
+            [
+                {"name": "kb_qa", "query": "打开校园墙", "confidence": 0.9},
+                {"name": "kb_qa", "query": "请假流程是什么", "confidence": 0.9},
+            ]
+        ),
+        fast_llm=fast_llm,
+        react_llm=react_llm,
+        evidence=[
+            ChatEvidence(
+                chunk_id="c1",
+                score=0.9,
+                text="请假需班主任审批。",
+                doc_title="学生请假管理办法",
+                section_path="审批人",
+                page_start=None,
+                page_end=None,
+                chunk_type="child",
+                version_id="v1",
+            )
+        ],
+    )
+    events = await collect(
+        orchestrator.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="打开校园墙，另外请假流程是什么？",
+            permissions=frozenset({"campus.chat.use"}),
+            persist=False,
+        )
+    )
+    answer = "".join(
+        event.payload.get("text", "") for event in events if event.type.value == "delta"
+    )
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+    assert "请假需班主任审批" in answer
+    assert "校园墙" in answer  # 未上线能力逐项兜底小节
+    assert react_llm.requests, "多意图应走 ReAct，而不是整题快路径兜底"
+    assert fast_llm.requests == []
