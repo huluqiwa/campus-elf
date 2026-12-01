@@ -304,7 +304,7 @@ async def test_bs_m4_01_published_kb_chat_full_stream(
     assert citations[0]["document"] == "财务报销手册"
     assert any("差旅报销" in item["section"] for item in citations)
     # FakeLlm 收到的上下文含真实证据文本（GENERATE 消费 RETRIEVE 结果）
-    generate_prompt = fake.requests[-1].messages[0].content
+    generate_prompt = fake.requests[-1].messages[-1].content
     assert "差旅报销需要发票和审批单" in generate_prompt
     assert "[1]" in generate_prompt
     done = events[-1][1]
@@ -418,7 +418,7 @@ async def test_bs_m4_02_acl_fail_closed_no_leak(
     ]
     assert events[4][1]["hits"] == 0  # ACL filter 真实生效（零召回）
     delta = events[6][1]
-    assert delta["text"] == "抱歉，我暂时没有在学校知识库中找到与这个问题相关的内容。你可以换个说法再试一次，或联系管理员确认相关资料是否已发布。"
+    assert delta["text"] == "抱歉，学校知识库暂时没有与这个问题相关的已发布内容。你可以关注学校官方公示或官方通知，或联系对应的学校职能部门、管理员进一步确认。"
     # 零泄漏：整条流不出现文档标题/章节/正文片段
     assert "财务报销手册" not in response.text
     assert "差旅报销需要发票" not in response.text

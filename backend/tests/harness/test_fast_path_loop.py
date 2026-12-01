@@ -15,11 +15,9 @@ from app.harness.audit import AuditEvent, AuditSink
 from app.harness.capabilities import CapabilityKind, CapabilityPlan
 from app.harness.chat_tools import KB_SEARCH
 from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmStreamEvent
-from app.harness.loop import (
-    CAPABILITY_FALLBACK_TEXT,
-    FastPathLoop,
-)
+from app.harness.loop import FastPathLoop
 from app.harness.prompt_loading import build_default_registry
+from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.trace import InMemoryTraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetrievalError, ChatRetriever
 from app.kb.embedding import TEIEmbedder
@@ -213,7 +211,7 @@ async def test_zero_hits_falls_back_without_llm() -> None:
     assert done["stop_reason"] == "CAPABILITY_FALLBACK"
     assert done["tokens_out"] == 0
     deltas = [event.payload["text"] for event in events if event.type.value == "delta"]
-    assert deltas == [CAPABILITY_FALLBACK_TEXT]
+    assert deltas == [NO_EVIDENCE_REFUSAL_TEXT]
     assert fake.requests == []  # LLM 零调用
 
 
@@ -350,7 +348,7 @@ async def test_trace_recorded_with_prompt_metadata() -> None:
     assert record.route_path == "fast"
     assert record.intents == ["kb_qa"]
     assert record.prompt_name == "kb_qa"
-    assert record.prompt_version == "v1"
+    assert record.prompt_version == "v2"
     assert record.prompt_hash
     assert record.tokens_in == 0  # 该脚本未报 usage：trace 如实计 0（不伪造口径）
 
@@ -727,8 +725,10 @@ async def test_write_operation_injects_readonly_directive_and_cites() -> None:
 
     assert fake.requests, "写操作应调用一次回答模型"
     req = fake.requests[0]
-    assert req.messages[0].role == "system"
-    assert req.messages[0].content == directive
+    system_messages = [m for m in req.messages if m.role == "system"]
+    # TD-368：规则与只读约束都以 trusted system 消息下发；证据/问题走 user。
+    assert any("回答规则" in m.content for m in system_messages)
+    assert directive in [m.content for m in system_messages]
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1]
     assert citations[0]["document"] == "心理咨询预约"

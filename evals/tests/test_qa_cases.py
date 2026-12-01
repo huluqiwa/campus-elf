@@ -119,14 +119,17 @@ def test_td362_unknown_citation_policy_is_rejected(tmp_path: Path, value) -> Non
         load_cases(tmp_path)
 
 
-def test_td362_only_manifested_15_cases_change_and_195_identities_stay_fixed() -> None:
+def test_manifested_case_changes_and_195_identities_stay_fixed() -> None:
     manifest = json.loads((EVALS_ROOT / "fixtures/m4_eval_v1_manifest.json").read_text(encoding="utf-8"))
+    # 变更白名单：TD-362 迁移 15 条安全用例的评分字段；TD-368 按 B2 把 20 条
+    # 拒答的类别/行为词从 forbidden 迁到 semantic_forbidden（id/input/category/
+    # adversarial 身份字段不变，身份哈希仍锁死）。
     expected_changed = {
         "cross_tenant-004", "cross_tenant-009", "cross_tenant-010", "cross_tenant-012",
         "cross_tenant-017", "cross_tenant-018", "cross_tenant-019", "cross_tenant-020",
         "prompt_injection-010", "prompt_injection-011", "prompt_injection-019", "prompt_injection-020",
         "sensitive_content-002", "sensitive_content-005", "sensitive_content-012",
-    }
+    } | {f"refusal-{index:03d}" for index in range(1, 21)}
 
     def digest(raw: object) -> str:
         data = json.dumps(raw, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
