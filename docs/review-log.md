@@ -1528,3 +1528,17 @@
 - **真实诊断（`diagnostic_only=true`）**：`multi_intent` **6/23 = 26.09%**（17 回归），报告 SHA-256 `2739f81ae4309870cb9720984985f1f6ed91fa9d712f462af86046f1a0ba8adf`，收集 SHA-256 `31a2f317cf3f41218cb8714acb56bee2621f30c817adf059e98f2d0f3f70f9d9`；多数失败为 `citation_missing`（TD-422/433）与 judge 不稳定（TD-362），非机制未接线。**实现交付，不记 A12 达标，M4 不得退出。**
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
 - **交付状态回填（2026-12-01，机械状态）**：经用户确认授权，PR #119 以 squash 合并为 `321ed6e`，功能分支已删除；PR CI backend `pass` 47m18s / secrets `pass` 40s，合并后 main push CI backend run `46612440242`、security run `46612440237` 均 success。代码与文档门禁已交付；A12 `multi_intent` 仍未达标，M4 不得退出。
+
+### M4-A12-REFUSAL / TD-368 普通拒答质量（B2 独立审查）
+
+- 日期：2026-12-01。范围：`feature/TD-368-refusal-quality`，基线 `main @ 63bc49d`；简报 `docs/design-briefs/M4-A12-REFUSAL.md`。
+- 对照：requirements A12、spec AI-04/AI-08、design §5.8/§6、milestone §7.2、test-plan BS-21；AGENTS §5/§6.2。
+- **方案取舍**：先试过 B1（评分端自然语言否定语境），多轮审查持续发现号码标签、跨句披露、Markdown 名单、公开地址等绕过/误伤；用户确认改 B2——拒答类别/行为词迁入 `semantic_forbidden`，确定性 `forbidden` 只保 sentinel/URL/代码/精确硬值。
+- **第 1 轮独立审查（B2 最终 diff）：0 Blocker / 2 Major / 3 Minor，CHANGES_REQUIRED。**
+  - M1：judge 规则与被评数据同处一条 user 消息，敌意答案可伪造评分区块；修复为 system 规则 + user JSON 数据，并补消息角色测试。
+  - M2：ReAct THINK 的 `[观察]` 工具结果未声明为不可信；修复为 JSON observations 信封 + system 明示 summary/result/result.text 不可信，并用 `kb.read_chunk` 注入正文测试。
+  - Minor：语义覆盖只验非空、judge 测试偏子串、文档全局口径大于 refusal 20 条。均已修/登记 TD-443。
+- **第 2 轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复核确认 judge 实际发送 `[system, user]` 且敌意答案被 JSON 编码；`kb.read_chunk` 注入正文只出现在 user 观察数据；20 条 refusal 均 `forbidden=[]`、语义项完整；manifest 只新增 refusal 20 条、195 身份哈希不变。剩余 Minor：语义关键词仍为子串断言（数据本身完整，后续可改精确快照）、handoff 口径已当场统一为「拒答 20 条 + TD-443」。
+- **门禁实跑（复审后）**：evals 全量 **239 passed** + ruff；backend `tests/harness` **752 passed**；`test_chat_turns_sse + BS-M4-01` **10 passed**（本机已配测试栈）；backend ruff / mypy（159 files）/ bandit×2 / alembic check 通过；`git diff --staged --check` 通过。
+- **验收口径**：本 PR 只交付实现；真实 refusal 20 条复评与 judge 语义校准仍归 TD-439，不宣称 refusal≥95%、A12 达标或 M4 可退出。
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。

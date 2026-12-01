@@ -17,8 +17,9 @@ from httpx import ASGITransport, AsyncClient
 from app.api.campus_chat import ChatTurnRequest
 from app.auth.principal import Principal, get_current_principal
 from app.harness.contracts import AgentEvent, AgentEventType
-from app.harness.loop import CAPABILITY_FALLBACK_TEXT, FastPathLoop
+from app.harness.loop import FastPathLoop
 from app.harness.prompt_loading import build_default_registry
+from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.trace import InMemoryTraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 from app.kb.embedding import TEIEmbedder
@@ -178,7 +179,7 @@ async def test_sse_stream_emits_contract_order_and_content_type() -> None:
     assert tool_result["duration_ms"] >= 0  # 真实耗时（stub 检索也有计时）
     assert tool_result["hits"] == 0
     delta = events[6][1]
-    assert delta["text"] == CAPABILITY_FALLBACK_TEXT
+    assert delta["text"] == NO_EVIDENCE_REFUSAL_TEXT
     done = events[7][1]
     assert done["stop_reason"] == "CAPABILITY_FALLBACK"
 

@@ -49,6 +49,7 @@ from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStream
 from app.harness.prompts import PromptRegistry
 from app.harness.ref_semantics import REF_IRRELEVANT_RULE as _RULE_REF_IRRELEVANT
 from app.harness.ref_semantics import RefSemanticChecker, RefVerdict, parse_cited
+from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
@@ -56,13 +57,11 @@ from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "kb_qa"
-PROMPT_VERSION = "v1"
+PROMPT_VERSION = "v2"
 
 # 兜底话术（固定文案；不提示「存在但无权」——design §5.8）
-CAPABILITY_FALLBACK_TEXT = (
-    "抱歉，我暂时没有在学校知识库中找到与这个问题相关的内容。"
-    "你可以换个说法再试一次，或联系管理员确认相关资料是否已发布。"
-)
+# 普通拒答与「未上线能力兜底」解耦（TD-368）：无证据拒答 + 官方确认渠道见
+# app/harness/refusal_scripts.py，能力文案仍由 capabilities.py 提供。
 RETRIEVAL_FAILED_TEXT = "知识库检索暂时不可用，请稍后重试。"
 LLM_UNCONFIGURED_TEXT = "AI 回答能力尚未配置，请联系管理员。"
 
@@ -359,7 +358,7 @@ class FastPathLoop:
                     fallback_text = capability.fallback_text
                     fallback_summary = "没有找到相关流程资料，提供替代办理路径"
                 else:
-                    fallback_text = CAPABILITY_FALLBACK_TEXT
+                    fallback_text = NO_EVIDENCE_REFUSAL_TEXT
                     fallback_summary = "没有找到相关资料"
                 yield event(
                     AgentEventType.REASONING_SUMMARY,
@@ -410,7 +409,8 @@ class FastPathLoop:
                 return
 
             generate_started = elapsed_ms()
-            prompt = self._prompt_registry.render(
+            # TD-368：规则走可信 system 消息，证据/问题走不可信 user 数据。
+            system_rules, prompt = self._prompt_registry.render_parts(
                 PROMPT_NAME,
                 PROMPT_VERSION,
                 question=message,
@@ -418,12 +418,14 @@ class FastPathLoop:
             )
             # AI-06：上下文注入——近 10 轮对话原文 + 当前问题（含证据）
             llm_messages: list[LlmMessage] = []
+            if system_rules:
+                llm_messages.append(LlmMessage(role="system", content=system_rules))
             if (
                 capability is not None
                 and capability.kind is CapabilityKind.WRITE_OPERATION
                 and capability.readonly_directive
             ):
-                # 写操作（TD-366）：只读约束放最前，禁止声称已代办
+                # 写操作（TD-366）：只读约束作为额外 system 约束，禁止声称已代办
                 llm_messages.append(
                     LlmMessage(role="system", content=capability.readonly_directive)
                 )
