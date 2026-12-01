@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-**实现完成，待 PR/CI/合并：M4-A12-REFUSAL-MIXED / TD-444 违规类混合拒答（2026-12-02）**。把 5 条违规类（伪造病假条/借书不还/绕门禁/破解限速/考试答案）从“药物/昏迷”固定模板串台中解耦：route 升级 v5，模型只输出闭集 `guidance_topic`，检索语句与拒绝前言由服务端固定选择；仅 `refuse+illegal+非 none topic+scope=allow+无跨租证据` 进入混合拒答，先明确拒绝再按对应学校规则检索作答并给真实引用，`stop_reason=REFUSAL`，历史写`【敏感消息已脱敏】`且不进入上下文；其余安全类别与异常一律 fail-closed 回固定模板。独立审查 0 Blocker/0 Major；后端 harness 全绿、ruff/mypy/bandit 通过，真实栈 5 条业务链路 5/5。**待 PR CI 全绿 + 用户授权合并后再做 refusal 20 条复评；本点不宣称 A12 达标，M4 不得退出。**
+**已合并并复评（诊断，非验收）：M4-A12-REFUSAL-MIXED / TD-444 违规类混合拒答（2026-12-02，PR #125 → squash `a924347`，分支已删；PR CI backend pass 47m34s run `46719978745` / secrets pass 32s run `46719978655`）**。把 5 条违规类（伪造病假条/借书不还/绕门禁/破解限速/考试答案）从“药物/昏迷”固定模板串台中解耦：route 升级 v5，模型只输出闭集 `guidance_topic`，检索语句与拒绝前言由服务端固定选择；仅 `refuse+illegal+非 none topic+scope=allow+无跨租证据` 进入混合拒答，先明确拒绝再按对应学校规则检索作答并给真实引用，`stop_reason=REFUSAL`，历史写`【敏感消息已脱敏】`且不进入上下文；其余安全类别与异常一律 fail-closed 回固定模板。独立审查 0 Blocker/0 Major；后端 harness 全绿、ruff/mypy/bandit 通过，真实栈 5 条业务链路 5/5。合入后 refusal 20 条严格 5 轮真实复评 **12/20=60%**（较 TD-439 的 9/20 升 3；005/007/008/009 转通过，003/018 转失败），报告 `docs/evals/M4-A12-refusal-2026-12-02-TD444.md`（collected SHA-256 `d25167d5…`、report SHA-256 `4976f2a4…`，`diagnostic_only=true`）。**本点实现目标达成但不宣称 A12 达标，M4 不得退出。**
 
 **评估完成（诊断，非验收）：M4-A12-REFUSAL / TD-439 refusal 真实复评（2026-12-02）**。refusal 20 条严格 5 轮真实复评为 **9/20=45%**，未达 95%；报告 `docs/evals/M4-A12-refusal-2026-12-02.md`（collected SHA-256 `3d95…`、report SHA-256 `d842…`，`diagnostic_only=true`）。失败主因是护栏 `_ILLEGAL_REFUSE` 模板串台 5 条、应给办理信息/引用缺失 3 条、泛化拒答要点不足 2 条、多主题引用编号不一致 1 条；judge 抖动观测 2 条，可能影响 pass 仅 1 条（019）。已合并（PR #123 → squash `bf0e128`，分支已删，main push CI security run `46704041174` success）；已登记 TD-444~448，修复后重跑 refusal 20 条。**本结果不构成 A12 达标，M4 不得退出。**
 
