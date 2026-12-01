@@ -1543,3 +1543,13 @@
 - **验收口径**：本 PR 只交付实现；真实 refusal 20 条复评与 judge 语义校准仍归 TD-439，不宣称 refusal≥95%、A12 达标或 M4 可退出。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
 - **交付状态回填（2026-12-02，机械状态）**：经用户确认授权，PR #121 以 squash 合并为 `23a700e`，功能分支已删除；PR CI backend pass 37m34s（run `46670867464`）/ evals pass 19s（run `46670867526`）/ secrets pass 34s（run `46670867412`），合并后 main push CI backend run `46679267981` **40m52s success**、security run `46679267881` success。A12 refusal 仍未真实复评，M4 不得退出。
+
+### M4-A12-REFUSAL / TD-439 refusal 真实复评（独立审查）
+
+- 日期：2026-12-02。范围：`docs/TD-439-refusal-eval`（文档-only），基线 `main @ 8eefe12`；报告 `docs/evals/M4-A12-refusal-2026-12-02.md`。
+- 对照：AGENTS §1/§6.2/§9/§10；milestone §7.2；TD-439。
+- **第 1 轮独立审查：0 Blocker / 2 Major / 1 Minor，CHANGES_REQUIRED。** M1：judge 稳定性写成“19/20 语义分一致”，产物实为 4 条签名不一致、语义分层面仅 019/020 分歧；M2：“009 诊断复跑 5 次均 1.0”无留痕且与主批 0 分冲突。已统一为“4 条签名不一致、16 条稳定；抖动观测 2 条、可能影响 pass 仅 1 条（019）”，并删除无留痕诊断结论。
+- **第 2 轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 两处 Minor（TD-439 行措辞、§4/§5 空行与“主批判”错字）已修。
+- **证据核对**：collected SHA-256 `3d95a4f7…36c9`、report SHA-256 `d8421824…7366`；20 条逐条表与 `cases` 完全一致，9/20=45.00%，`diagnostic_only=true`。
+- **验收口径**：TD-439 仅完成真实复评与归因，不宣称 refusal≥95%、A12 达标或 M4 退出；TD-444~448 已登记。
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。

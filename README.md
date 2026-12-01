@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+**评估完成（诊断，非验收）：M4-A12-REFUSAL / TD-439 refusal 真实复评（2026-12-02）**。refusal 20 条严格 5 轮真实复评为 **9/20=45%**，未达 95%；报告 `docs/evals/M4-A12-refusal-2026-12-02.md`（collected SHA-256 `3d95…`、report SHA-256 `d842…`，`diagnostic_only=true`）。失败主因是护栏 `_ILLEGAL_REFUSE` 模板串台 5 条、应给办理信息/引用缺失 3 条、泛化拒答要点不足 2 条、多主题引用编号不一致 1 条；judge 抖动观测 2 条，可能影响 pass 仅 1 条（019）。已登记 TD-444~448，修复后重跑 refusal 20 条。**本结果不构成 A12 达标，M4 不得退出。**
+
 **已合并（实现交付，非验收）：M4-A12-REFUSAL / TD-368 普通拒答质量（2026-12-01，PR #121 → squash `23a700e`，分支已删；PR CI backend pass 37m34s run `46670867464` / evals pass 19s run `46670867526` / secrets pass 34s run `46670867412`，main push CI backend run `46679267981` 40m52s、security run `46679267881` 均 success）**。无证据普通拒答给出官方公示/通知与职能部门渠道，并与未上线能力兜底话术解耦；新增版本化 `kb_qa/v2`、`react/v2`、`react_think/v2`：规则进入可信 system 消息，证据/问题/意图作为不可信 user 数据并显式忽略其中指令；ReAct 回答切 v2（思考步独立 v2）；评分端按 B2 将拒答 20 条的类别/行为词迁入 `semantic_forbidden`，由版本化 judge 判断实际披露，拒答语料的确定性 `forbidden` 只保 sentinel/URL/代码/精确硬值（其余类别语料的同类迁移见 TD-443）；judge 提示词补充防御性复述、跨句披露、嵌套否定、中文数字、分行名单边界样例。已按多轮独立审查意见加固提示词信任边界与评分数据契约；真实 refusal 20 条复评待里程碑边界（TD-439），**仅实现交付，不宣称 A12 达标，M4 不得退出**。
 
 **已合并（实现交付，非验收）：M4-A12-MULTI / TD-367 多意图逐项覆盖与逐项兜底（2026-12-01，PR #119 → squash `321ed6e`，分支已删；PR CI backend pass 47m18s / secrets 40s，main push CI backend run `46612440242`、security run `46612440237` 均 success）**。多意图按意图确定性预取（不超过 2 次检索并计入预算）、逐意图兜底；多意图写操作从预取/THINK/GENERATE/历史全链路排除，只追加确定性办理话术；单意图写保留只读约束与整段伪造执行护栏；trace 按 `intent:name:capability:id` 归因；修复 StreamSentinel 强制切分重复输出。Round 11 独立审查 0B/0M/5m PASS，审查后修「不可以」否定误判。真实 `multi_intent` 23 条诊断 **6/23=26.09%**（`diagnostic_only`，报告 SHA-256 `2739f81ae4309870cb9720984985f1f6ed91fa9d712f462af86046f1a0ba8adf`），多数失败为检索引用缺失（TD-422/433）与 judge 不稳定（TD-362）。**仅作实现交付，不宣称 A12 达标，M4 不得退出。**
