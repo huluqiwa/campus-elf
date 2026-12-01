@@ -1542,3 +1542,4 @@
 - **门禁实跑（复审后）**：evals 全量 **239 passed** + ruff；backend `tests/harness` **752 passed**；`test_chat_turns_sse + BS-M4-01` **10 passed**（本机已配测试栈）；backend ruff / mypy（159 files）/ bandit×2 / alembic check 通过；`git diff --staged --check` 通过。
 - **验收口径**：本 PR 只交付实现；真实 refusal 20 条复评与 judge 语义校准仍归 TD-439，不宣称 refusal≥95%、A12 达标或 M4 可退出。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
+- **交付状态回填（2026-12-02，机械状态）**：经用户确认授权，PR #121 以 squash 合并为 `23a700e`，功能分支已删除；PR CI backend pass 37m34s（run `46670867464`）/ evals pass 19s（run `46670867526`）/ secrets pass 34s（run `46670867412`），合并后 main push CI backend run `46679267981` **40m52s success**、security run `46679267881` success。A12 refusal 仍未真实复评，M4 不得退出。

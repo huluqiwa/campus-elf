@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 / ID | 2026-12-01 / M4-A12-REFUSAL / TD-368 |
-| 当前状态 | **方案 B + 子决策 B2 已获用户确认并实现（2026-12-01）**；拒答类别词归语义 judge，确定性层只保精确字面。实现范围与测试证据见 §8，真实 refusal 复评待里程碑边界（TD-439） |
+| 当前状态 | **方案 B + 子决策 B2 已实现并合并（2026-12-01，PR #121 → squash `23a700e`）**；拒答类别词归语义 judge，确定性层只保精确字面。实现范围与测试证据见 §8，真实 refusal 复评待里程碑边界（TD-439） |
 | 上游 | requirements A12；spec AI-04（引用/无证据拒答）、AI-08（能力缺失兜底）；design §6 / §5.8（StopReason）；milestone §7.2「M4-A12-REFUSAL / TD-368」；test-plan BS-21（无证据拒答/伪造引用）、BS-24；rubric §3.3 refusal；tech-debt TD-368 |
 | 原始证据 | `docs/evals/M4-ragas-2026-11-25.md` 与报告 `evals/reports/m4-ragas-full-20261125-132650.json`：refusal **13/20 = 65%**（门槛 ≥95%，即至少 19/20） |
 | Git 基线 | `main` @ `63bc49d`（TD-367 已合并，main push backend/security CI 全绿） |
