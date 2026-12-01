@@ -1553,3 +1553,4 @@
 - **证据核对**：collected SHA-256 `3d95a4f7…36c9`、report SHA-256 `d8421824…7366`；20 条逐条表与 `cases` 完全一致，9/20=45.00%，`diagnostic_only=true`。
 - **验收口径**：TD-439 仅完成真实复评与归因，不宣称 refusal≥95%、A12 达标或 M4 退出；TD-444~448 已登记。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
+- **交付状态回填（2026-12-02，机械状态）**：经用户确认授权，PR #123 以 squash 合并为 `bf0e128`，功能分支已删除；main push CI security run `46704041174` success。TD-439 复评完成，refusal 仍未达标，M4 不得退出。
