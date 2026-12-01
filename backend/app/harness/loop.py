@@ -133,6 +133,7 @@ class FastPathLoop:
         trace_id: str | None = None,
         history: list[dict[str, str]] | None = None,
         capability: CapabilityPlan | None = None,
+        success_stop_reason: StopReason | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """执行一个快路径回合；产出 SSE 事件（类型化 AgentEvent）。
 
@@ -162,6 +163,8 @@ class FastPathLoop:
         evidence: list[ChatEvidence] = []
         yielded_any_delta = False
         first_token_ms: int | None = None
+        final_stop_reason = success_stop_reason or StopReason.FINAL_ANSWER
+        fallback_stop_reason = success_stop_reason or StopReason.CAPABILITY_FALLBACK
 
         def elapsed_ms() -> int:
             return int((time.perf_counter() - started) * 1000)
@@ -374,13 +377,13 @@ class FastPathLoop:
                         "tokens_out": 0,
                         "first_token_ms": elapsed_ms(),
                         "latency_ms": elapsed_ms(),
-                        "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
+                        "stop_reason": fallback_stop_reason.value,
                     },
                 )
                 await self._flush_audit()
                 await flush_guards()
                 finish_trace(
-                    stop_reason=StopReason.CAPABILITY_FALLBACK, error_code=None,
+                    stop_reason=fallback_stop_reason, error_code=None,
                     tokens_in=0, tokens_out=0,
                 )
                 return
@@ -627,13 +630,13 @@ class FastPathLoop:
                     "tokens_out": tokens_out if tokens_out is not None else 0,
                     "first_token_ms": first_token_ms or 0,
                     "latency_ms": elapsed_ms(),
-                    "stop_reason": StopReason.FINAL_ANSWER.value,
+                    "stop_reason": final_stop_reason.value,
                 },
             )
             await self._flush_audit()
             await flush_guards()
             finish_trace(
-                stop_reason=StopReason.FINAL_ANSWER, error_code=None,
+                stop_reason=final_stop_reason, error_code=None,
                 tokens_in=tokens_in or 0, tokens_out=tokens_out or 0,
             )
         except (GeneratorExit, asyncio.CancelledError):

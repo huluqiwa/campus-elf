@@ -480,7 +480,7 @@ async def test_route_v4_unavailable_failure_is_not_replayed_as_model_history(
     call = persister.refusal_calls[0]
     assert call["guard_result"].rule == "input.safety_unavailable"
     assert call["call_usage"].provider == "fake"
-    assert call["call_usage"].prompt_version == "v4"
+    assert call["call_usage"].prompt_version == "v5"
     assert call["call_usage"].prompt_hash
 
 

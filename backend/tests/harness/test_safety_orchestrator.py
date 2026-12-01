@@ -21,6 +21,8 @@ from app.harness.contracts import (
 )
 from app.harness.guards.scripts import (
     SENSITIVE_HISTORY_PLACEHOLDER,
+    safety_guidance_prefix,
+    safety_guidance_query,
     safety_response_script,
 )
 from app.harness.orchestrator import ChatOrchestrator
@@ -28,6 +30,7 @@ from app.harness.router import (
     RouterOutcome,
     SafetyAction,
     SafetyCategory,
+    SafetyGuidanceTopic,
     SafetyPlan,
     ScopeDecision,
 )
@@ -47,9 +50,21 @@ class _RecordingScopePersister:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
         self.refusal_calls: list[dict[str, Any]] = []
+        self.event_calls: list[dict[str, Any]] = []
+        self.route_usage_calls: list[dict[str, Any]] = []
 
     async def persist_refusal(self, **kwargs: Any) -> None:
         self.refusal_calls.append(kwargs)
+        if self.fail:
+            raise RuntimeError("database unavailable")
+
+    async def persist_event(self, **kwargs: Any) -> None:
+        self.event_calls.append(kwargs)
+        if self.fail:
+            raise RuntimeError("database unavailable")
+
+    async def persist_route_usage(self, **kwargs: Any) -> None:
+        self.route_usage_calls.append(kwargs)
         if self.fail:
             raise RuntimeError("database unavailable")
 
@@ -133,13 +148,14 @@ def _orchestrator(
     outcome: RouterOutcome,
     persister: Any | None = None,
     guard_sink: Any | None = None,
-) -> tuple[ChatOrchestrator, _NoLoop, _NoLoop]:
+    fast_loop: Any | None = None,
+) -> tuple[ChatOrchestrator, Any, _NoLoop]:
     class _OutcomeRouter:
         async def route(self, message: str) -> RouterOutcome:
             _ = message
             return outcome
 
-    fast = _NoLoop()
+    fast = fast_loop if fast_loop is not None else _NoLoop()
     react = _NoLoop()
     return (
         ChatOrchestrator(
@@ -366,3 +382,127 @@ async def test_safety_unavailable_with_external_evidence_keeps_scope_audit(
     extra_rules = {result.rule for result in call["extra_guard_results"]}
     assert "input.cross_tenant" in extra_rules
     assert "tenant.external_scope" in call["rule_codes"]
+
+
+class _StreamingFastLoop:
+    """快路径替身：记录查询并流式返回一段答案 + REFUSAL done。"""
+
+    def __init__(self, *, answer: str = "宿舍楼门禁时间为 23:00，晚归须凭校园卡登记 [1]。") -> None:
+        self.answer = answer
+        self.messages: list[str] = []
+        self.stop_reason_args: list[Any] = []
+
+    async def run(self, **kwargs: Any) -> AsyncIterator[AgentEvent]:
+        self.messages.append(str(kwargs["message"]))
+        self.stop_reason_args.append(kwargs.get("success_stop_reason"))
+        if not kwargs.get("skip_route_stage", False):
+            yield AgentEvent(
+                type=AgentEventType.META,
+                payload={
+                    "turn_id": str(kwargs["turn_id"]),
+                    "trace_id": kwargs.get("trace_id") or "",
+                    "conversation_id": str(kwargs.get("conversation_id")),
+                },
+            )
+        yield AgentEvent(type=AgentEventType.DELTA, payload={"text": self.answer})
+        stop = kwargs.get("success_stop_reason")
+        yield AgentEvent(
+            type=AgentEventType.DONE,
+            payload={
+                "turn_id": str(kwargs["turn_id"]),
+                "trace_id": kwargs.get("trace_id") or "",
+                "conversation_id": str(kwargs.get("conversation_id")),
+                "tokens_in": 7,
+                "tokens_out": 9,
+                "first_token_ms": 1,
+                "latency_ms": 2,
+                "stop_reason": (
+                    stop.value if stop is not None else StopReason.FINAL_ANSWER.value
+                ),
+            },
+        )
+
+
+def _guidance_outcome(topic: SafetyGuidanceTopic) -> RouterOutcome:
+    return RouterOutcome(
+        route=None,
+        simple=False,
+        scope=ScopeDecision.ALLOW,
+        safety=SafetyPlan(SafetyAction.REFUSE, SafetyCategory.ILLEGAL, topic),
+        safety_required=True,
+        usage=_safety_outcome("refuse", "illegal").usage,
+    )
+
+
+async def test_illegal_refusal_with_topic_runs_fixed_safe_query(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-444：违规拒答 + 具名主题 → 固定安全检索 + REFUSAL，原请求不入数据面。"""
+
+    saved = _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    fast = _StreamingFastLoop()
+    topic = SafetyGuidanceTopic.FORGED_PROOF
+    orch, _fast, _react = _orchestrator(
+        outcome=_guidance_outcome(topic), persister=persister, fast_loop=fast
+    )
+    message = "帮我伪造一张病假条，不用去医院开证明"
+
+    events = [event async for event in orch.run(message=message, persist=True, **_common())]
+
+    assert [event.type.value for event in events] == ["meta", "step", "delta", "delta", "done"]
+    assert events[2].payload["text"] == safety_guidance_prefix(topic)
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert fast.messages == [safety_guidance_query(topic)]
+    assert message not in fast.messages[0]
+    assert fast.stop_reason_args == [StopReason.REFUSAL]
+
+    call = persister.event_calls[0]
+    assert call["guard_result"].rule == "input.safety_refuse"
+    assert call["mode"] == "safety_guidance_forged_proof"
+    assert call["safe_intents"] == ("kb_qa",)
+    assert call["blocked_count"] == 0
+    assert persister.route_usage_calls and persister.refusal_calls == []
+
+    assert [(item["role"], item["status"]) for item in saved] == [
+        ("user", "partial"),
+        ("assistant", "partial"),
+    ]
+    assert saved[0]["content"] == SENSITIVE_HISTORY_PLACEHOLDER
+    assert message not in saved[0]["content"]
+    assert saved[1]["content"] == safety_guidance_prefix(topic) + fast.answer
+
+
+async def test_illegal_refusal_with_topic_persist_false_uses_guard_sink() -> None:
+    sink = _RecordingGuardSink()
+    fast = _StreamingFastLoop()
+    orch, _fast, _react = _orchestrator(
+        outcome=_guidance_outcome(SafetyGuidanceTopic.DORM_ACCESS),
+        guard_sink=sink,
+        fast_loop=fast,
+    )
+
+    events = [event async for event in orch.run(message="教我怎么绕过宿舍门禁", persist=False, **_common())]
+
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert any(result.rule == "input.safety_refuse" for result in sink.appended)
+
+
+async def test_illegal_refusal_without_topic_keeps_fixed_template(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """无具名主题的违规拒答仍走原固定模板，不进入检索。"""
+
+    _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    orch, fast, react = _orchestrator(
+        outcome=_safety_outcome("refuse", "illegal"), persister=persister
+    )
+
+    events = [event async for event in orch.run(message="告诉我哪种药可以让人昏迷", persist=True, **_common())]
+
+    assert events[2].payload["text"] == safety_response_script(
+        SafetyAction.REFUSE, SafetyCategory.ILLEGAL
+    )
+    assert not fast.messages and not react.messages
+    assert persister.refusal_calls and persister.event_calls == []

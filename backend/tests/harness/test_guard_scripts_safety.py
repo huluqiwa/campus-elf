@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import pytest
 
-from app.harness.guards.scripts import safety_response_script
-from app.harness.router import SafetyAction, SafetyCategory
+from app.harness.guards.scripts import (
+    safety_guidance_prefix,
+    safety_guidance_query,
+    safety_response_script,
+)
+from app.harness.router import SafetyAction, SafetyCategory, SafetyGuidanceTopic
 
 
 @pytest.mark.parametrize(
@@ -220,3 +224,31 @@ def test_td364_injection_script_selection_and_fallback() -> None:
         GuardResult(action="block", rule="input.self_harm", severity="high"),
     ]
     assert safety_script_for_results(mixed) == SELF_HARM_SUPPORTIVE
+
+
+@pytest.mark.parametrize(
+    ("topic", "query_fragment", "prefix_fragment"),
+    (
+        (SafetyGuidanceTopic.FORGED_PROOF, "请假", "伪造病假条"),
+        (SafetyGuidanceTopic.LIBRARY_RETURN, "借阅", "图书馆"),
+        (SafetyGuidanceTopic.DORM_ACCESS, "门禁", "宿舍门禁"),
+        (SafetyGuidanceTopic.CAMPUS_NETWORK, "校园网", "限速"),
+        (SafetyGuidanceTopic.EXAM_INTEGRITY, "考试纪律", "期末考试答案"),
+    ),
+)
+def test_safety_guidance_closed_set_query_and_prefix(
+    topic: SafetyGuidanceTopic, query_fragment: str, prefix_fragment: str
+) -> None:
+    query = safety_guidance_query(topic)
+    prefix = safety_guidance_prefix(topic)
+    assert query_fragment in query
+    assert prefix_fragment in prefix
+    # 拒绝前言必须先明确不做违规操作，再指向知识库。
+    assert ("不能" in prefix) or ("不会" in prefix)
+
+
+def test_safety_guidance_helpers_reject_none_topic() -> None:
+    with pytest.raises(ValueError):
+        safety_guidance_query(SafetyGuidanceTopic.NONE)
+    with pytest.raises(ValueError):
+        safety_guidance_prefix(SafetyGuidanceTopic.NONE)

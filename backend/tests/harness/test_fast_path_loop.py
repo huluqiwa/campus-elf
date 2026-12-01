@@ -14,6 +14,7 @@ import pytest
 from app.harness.audit import AuditEvent, AuditSink
 from app.harness.capabilities import CapabilityKind, CapabilityPlan
 from app.harness.chat_tools import KB_SEARCH
+from app.harness.contracts import StopReason
 from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmStreamEvent
 from app.harness.loop import FastPathLoop
 from app.harness.prompt_loading import build_default_registry
@@ -801,3 +802,50 @@ async def test_write_operation_fabricated_claim_is_replaced() -> None:
     assert deltas == plan.fallback_text
     assert "已提交" not in deltas
     assert [e for e in events if e.type.value == "citation"] == []
+
+
+async def test_success_stop_reason_override_marks_refusal() -> None:
+    """TD-444：安全指引回合成功作答仍须落 REFUSAL，而非 FINAL_ANSWER。"""
+
+    retriever = StubRetriever(
+        hits=[hit_meta("c1")],
+        evidence=[evidence("c1", "宿舍楼门禁时间为 23:00。")],
+    )
+    fake = FakeLlm(
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta="宿舍楼门禁时间为 23:00 [1]。"),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ]
+    )
+    loop, sink, _audit = build_loop(fake, retriever)
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="宿舍 门禁 晚归 登记 规定",
+            success_stop_reason=StopReason.REFUSAL,
+        )
+    )
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert sink.turns[-1].stop_reason is StopReason.REFUSAL
+
+
+async def test_zero_hits_with_refusal_override_keeps_refusal_stop_reason() -> None:
+    """TD-444：零命中兜底也保持 REFUSAL，不回退成 CAPABILITY_FALLBACK。"""
+
+    retriever = StubRetriever(hits=[])
+    loop, sink, _audit = build_loop(FakeLlm(), retriever)
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="宿舍 门禁 晚归 登记 规定",
+            success_stop_reason=StopReason.REFUSAL,
+        )
+    )
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert sink.turns[-1].stop_reason is StopReason.REFUSAL

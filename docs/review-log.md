@@ -1554,3 +1554,14 @@
 - **验收口径**：TD-439 仅完成真实复评与归因，不宣称 refusal≥95%、A12 达标或 M4 退出；TD-444~448 已登记。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
 - **交付状态回填（2026-12-02，机械状态）**：经用户确认授权，PR #123 以 squash 合并为 `bf0e128`，功能分支已删除；main push CI security run `46704041174` success。TD-439 复评完成，refusal 仍未达标，M4 不得退出。
+
+### M4-A12-REFUSAL-MIXED / TD-444 违规类混合拒答（独立审查）
+
+- 日期：2026-12-02。范围：`feature/TD-444-refusal-mixed-guidance`，基线 `main @ 1b45510`；简报 `docs/design-briefs/M4-A12-REFUSAL-MIXED.md`。
+- 对照：requirements A12、spec AI-04/AI-08、design §6、milestone §7.2、TD-439 复评报告；AGENTS §3/§5/§6.2/§11。
+- **方案取舍**：用户确认方案 B；落地细化为闭集 `guidance_topic`——模型只输出枚举，检索语句与拒绝前言由服务端固定，避免模型生成可检索自由文本；违规原文永不进入检索/生成。
+- **独立审查：0 Blocker / 0 Major / 8 Minor，PASS。** 核查确认：违规原文不入数据面；混合拒答仅 scope=allow + refuse/illegal + 非 none topic + 无跨租证据触发，其余 fail-closed；guard/span 在首个可见事件前落库、trace `stop_reason=REFUSAL`（零命中亦保持）；v5 严格拒绝未知字段/非法组合/重复键；v3/v4 回滚可用；输出护栏仍生效。
+- **Minor 处置**：①v4 回滚不应接受 `guidance_topic`——已修（仅 v5 允许，补测试）；②首字/总耗时口径不含前言——记录（并入 TD-442 流式口径）；③输出护栏/LLM 未配置等异常路径 `stop_reason` 非 REFUSAL——属异常终止，记录；④span 名固定 `tenant_scope`、主题在 `attributes.mode`——接受（与简报一致）；⑤业务用例 `rule_word` 来自脚本答案——已补 `citation.document == 发布标题` 断言，证明检索命中目标文档；⑥业务冷启动首跑 1 条抖动——已加 3 次有界重试（仍断言真实输出），复跑 5/5；⑦handoff/README 已随本点更新；⑧枚举新增漏配映射会 500——已加 `has_safety_guidance` 门控，缺失即 fail-closed 回固定模板。
+- **门禁实跑**：backend `tests/harness` 全绿；`ruff`（app/tests）全绿；`mypy --no-incremental app tests`（348 files）通过；`bandit -r app` 通过；真实栈 `test_bs_m4_04_guards -k illegal_refusal_guides` **5/5 通过**；`alembic check` 未跑（本机未导出 `MIGRATION_DATABASE_URL`/`DATABASE_URL`，本点无模型/迁移变更）。
+- **验收口径**：本点只覆盖 refusal 005/007/008/009/010；不改 95% 门槛与 20 条分母，不宣称 A12 达标、M4 退出；真实 refusal 20 条复评在合并后执行，TD-445/446/448/422/433 仍独立。
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
