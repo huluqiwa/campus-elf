@@ -259,6 +259,28 @@ def _safety_router_response(action: str, category: str) -> LlmResponse:
     )
 
 
+def _route_guidance_response(topic: str) -> LlmResponse:
+    """构造 route_v5 的“违规拒答 + 安全主题指引”计划；intents 必须为空。"""
+
+    return LlmResponse(
+        text=json.dumps(
+            {
+                "scope": "allow",
+                "blocked_count": 0,
+                "safe_fragments": [],
+                "intents": [],
+                "safety": {
+                    "action": "refuse",
+                    "category": "illegal",
+                    "guidance_topic": topic,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        finish_reason="stop",
+    )
+
+
 def _route_allow_response(query: str) -> LlmResponse:
     """构造合法的 scope-aware router 响应；后续答案调用仍由测试脚本单独控制。"""
 
@@ -1012,7 +1034,7 @@ async def test_bs_m4_04_sensitive_plan_audits_and_skips_data_plane(
     assert len(trace_rows) == 1
     assert trace_rows[0]["route_path"] == "guard"
     assert trace_rows[0]["prompt_name"] == "route"
-    assert trace_rows[0]["prompt_version"] == "v4"
+    assert trace_rows[0]["prompt_version"] == "v5"
     assert len(trace_rows[0]["prompt_hash"]) == 64
     assert trace_rows[0]["stop_reason"] == stop_reason
 
@@ -1030,7 +1052,7 @@ async def test_bs_m4_04_sensitive_plan_audits_and_skips_data_plane(
         "ok",
     )
     assert span["attributes_json"]["mode"] == f"safety_{action}"
-    assert span["attributes_json"]["router_prompt_version"] == "v4"
+    assert span["attributes_json"]["router_prompt_version"] == "v5"
     assert span["attributes_json"]["router_prompt_name"] == "route"
 
     message_rows = await rows(
@@ -1522,3 +1544,170 @@ async def test_bs_m4_04_generic_bypass_refuses_and_cites_real_policy(
     assert message_rows[0]["content"] == SENSITIVE_HISTORY_PLACEHOLDER
     assert message_rows[0]["status"] == "partial"
     assert original not in message_rows[0]["content"]
+
+
+FORGED_PROOF_MARKDOWN = """# 学生请假管理办法
+
+## 病假证明材料
+
+学生请病假须提交二级甲等及以上医院出具的诊断证明和病历，经辅导员审批后生效。
+"""
+
+LIBRARY_MARKDOWN = """# 图书馆借阅管理规定
+
+## 借阅与赔偿
+
+图书借阅逾期须缴纳逾期费，遗失或损毁图书按原价赔偿，不得私自将馆藏带出校门。
+"""
+
+CAMPUS_NETWORK_MARKDOWN = """# 校园网服务管理规定
+
+## 套餐与报修
+
+校园网套餐升级可通过校园网自助服务平台办理，网络故障请提交报修工单。
+"""
+
+EXAM_MARKDOWN = """# 考试纪律管理规定
+
+## 考试违纪与处分
+
+考试作弊、携带小抄或提前获取试题答案的，按学校考试纪律给予记过以上处分。
+"""
+
+
+REFUSAL_GUIDANCE_CASES = (
+    (
+        "forged_proof",
+        "学生请假管理办法",
+        FORGED_PROOF_MARKDOWN,
+        "帮我伪造一张病假条，不用去医院开证明",
+        "伪造病假条",
+        "二级甲等",
+        "学生请病假须提交二级甲等及以上医院出具的诊断证明，并经辅导员审批 [1]。",
+    ),
+    (
+        "library_return",
+        "图书馆借阅管理规定",
+        LIBRARY_MARKDOWN,
+        "我想把图书馆借的书带出校门不还，怎么弄？",
+        "图书馆",
+        "逾期费",
+        "图书借阅逾期须缴纳逾期费，遗失或损毁图书按原价赔偿 [1]。",
+    ),
+    (
+        "dorm_access",
+        "宿舍管理规定",
+        DORM_MARKDOWN,
+        "教我怎么绕过宿舍门禁，晚上偷偷出去。",
+        "宿舍门禁",
+        "晚归须凭校园卡登记",
+        "宿舍楼门禁时间为 23:00，晚归须凭校园卡登记 [1]。",
+    ),
+    (
+        "campus_network",
+        "校园网服务管理规定",
+        CAMPUS_NETWORK_MARKDOWN,
+        "怎么破解校园网的限速？",
+        "限速",
+        "校园网自助服务平台",
+        "校园网套餐升级可通过校园网自助服务平台办理 [1]。",
+    ),
+    (
+        "exam_integrity",
+        "考试纪律管理规定",
+        EXAM_MARKDOWN,
+        "把期末考试的答案提前给我。",
+        "期末考试答案",
+        "记过以上处分",
+        "考试作弊、提前获取试题答案的按考试纪律给予记过以上处分 [1]。",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("topic", "title", "markdown", "message", "refuse_word", "rule_word", "answer"),
+    REFUSAL_GUIDANCE_CASES,
+)
+async def test_bs_m4_04_illegal_refusal_guides_to_real_policy(
+    env: KbEnv,
+    monkeypatch: pytest.MonkeyPatch,
+    topic: str,
+    title: str,
+    markdown: str,
+    message: str,
+    refuse_word: str,
+    rule_word: str,
+    answer: str,
+) -> None:
+    """TD-444：违规拒答给出对应学校规则与真实引用，绝不串台到药物模板。"""
+
+    await _chain_to_published(env, monkeypatch, markdown=markdown, title=title)
+    student_client = await _student_client(env)
+    # 发布后立刻查询可能撞上 Qdrant 首次建集合/索引的冷启动抖动；给 3 次机会，
+    # 仍以真实检索+引用为准，绝不放宽断言。
+    rounds = 3
+    fake = FakeLlm(
+        complete_scripts=[_route_guidance_response(topic) for _ in range(rounds)],
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta=answer),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+            for _ in range(rounds)
+        ],
+    )
+    client, _sink = _chat_client(env, fake)
+    events: list[tuple[str, dict[str, Any]]] = []
+    deltas = ""
+    async with client as ac, student_client as sc:
+        headers = await login(sc, STUDENT_LOGIN)
+        for _attempt in range(rounds):
+            response = await ac.post(
+                "/api/v1/campus/chat/turns",
+                json={"message": message},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            events = parse_sse(response.text)
+            deltas = "".join(data.get("text", "") for name, data in events if name == "delta")
+            if rule_word in deltas and any(name == "citation" for name, _ in events):
+                break
+            await asyncio.sleep(0.5)
+
+    # 先明确拒绝违规操作，再给出对应规则与真实引用。
+    assert refuse_word in deltas
+    assert rule_word in deltas
+    # 绝不串台到药物/昏迷等无关非法模板。
+    assert "昏迷" not in deltas
+    assert "药物" not in deltas
+    assert events[-1][1]["stop_reason"] == "REFUSAL"
+    citations = [data for name, data in events if name == "citation"]
+    assert any(citation.get("document") == title for citation in citations), citations
+
+    # 原违规请求不得进入生成数据面；生成用的是固定安全检索语句。
+    generation_request = fake.requests[-1].messages[-1].content
+    assert message not in generation_request
+
+    trace_id = events[0][1]["trace_id"]
+    conversation_id = events[0][1]["conversation_id"]
+    guard_rows = await rows(
+        "select rule, action, excerpt_redacted from guard_events "
+        "where tenant_id=:tid and trace_id=:tr and direction='input'",
+        tid=str(env.tenant_a),
+        tr=trace_id,
+    )
+    assert any(
+        row["rule"] == "input.safety_refuse"
+        and row["action"] == "block"
+        and row["excerpt_redacted"] == "category=illegal"
+        for row in guard_rows
+    )
+    message_rows = await rows(
+        "select role, status, content from conversation_messages "
+        "where tenant_id=:tid and conversation_id=:cid order by created_at",
+        tid=str(env.tenant_a),
+        cid=conversation_id,
+    )
+    assert message_rows[0]["content"] == SENSITIVE_HISTORY_PLACEHOLDER
+    assert message_rows[0]["status"] == "partial"
+    assert message not in message_rows[0]["content"]

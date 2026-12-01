@@ -31,6 +31,9 @@ from app.harness.guards.input import detect_input, safe_policy_followup
 from app.harness.guards.scripts import (
     SAFETY_UNAVAILABLE_TEXT,
     SENSITIVE_HISTORY_PLACEHOLDER,
+    has_safety_guidance,
+    safety_guidance_prefix,
+    safety_guidance_query,
     safety_response_script,
     safety_script_for_results,
 )
@@ -58,6 +61,8 @@ from app.harness.router import (
     LlmRouter,
     RouterOutcome,
     SafetyAction,
+    SafetyCategory,
+    SafetyGuidanceTopic,
     SafetyPlan,
     ScopeDecision,
 )
@@ -995,6 +1000,198 @@ class ChatOrchestrator:
                 context_eligible=False,
             )
 
+    @staticmethod
+    def _is_safety_guidance_outcome(
+        outcome: RouterOutcome,
+        *,
+        scope_plan: TenantScopePlan,
+        supplementary_scope_plan: TenantScopePlan | None,
+        quote_redacted: bool,
+    ) -> bool:
+        """只有 scope=allow、无跨租证据、REFUSE+ILLEGAL+具名主题才走混合拒答。"""
+
+        plan = outcome.safety
+        return (
+            plan is not None
+            and plan.action is SafetyAction.REFUSE
+            and plan.category is SafetyCategory.ILLEGAL
+            and plan.guidance_topic is not SafetyGuidanceTopic.NONE
+            and has_safety_guidance(plan.guidance_topic)
+            and outcome.scope is ScopeDecision.ALLOW
+            and not outcome.unavailable
+            and not outcome.safety_unavailable
+            and scope_plan.mode is TenantScopeMode.ALLOW
+            and not scope_plan.rule_codes
+            and not quote_redacted
+            and supplementary_scope_plan is None
+        )
+
+    async def _commit_safety_guidance_event(
+        self,
+        *,
+        tenant_id: UUID,
+        trace_id: str,
+        plan: SafetyPlan,
+        persist: bool,
+        usage: LlmCallUsage | None,
+    ) -> bool:
+        """混合拒答在首个可见事件前提交安全 guard/span 与 router 用量。
+
+        与纯拒绝不同，随后会进入 KB 检索：guard 事件仍记 input.safety_refuse，
+        span 用 safety_guidance_<topic> 标明这是受控的安全指引回合。
+        """
+
+        guard_result = self._safety_guard_result(plan)
+        mode = f"safety_guidance_{plan.guidance_topic.value}"
+        if not persist:
+            if self._guard_events_sink is not None:
+                self._guard_events_sink.append(
+                    tenant_id=tenant_id,
+                    trace_id=trace_id,
+                    direction="input",
+                    results=[guard_result],
+                )
+            record_guard_hit(guard_result.rule, guard_result.severity, "input")
+            return True
+        if self._scope_persister is None:
+            logger.error("安全知识库指引事件端口未装配")
+            return False
+        try:
+            await self._scope_persister.persist_event(
+                tenant_id=tenant_id,
+                trace_id=trace_id,
+                guard_result=guard_result,
+                rule_codes=(guard_result.rule,),
+                blocked_count=0,
+                safe_intents=("kb_qa",),
+                degraded=False,
+                scope_finalized=True,
+                mode=mode,
+                call_usage=usage,
+            )
+        except Exception as exc:
+            logger.warning(
+                "安全知识库指引事件落库失败（fail-closed）：%s.%s",
+                type(exc).__module__,
+                type(exc).__name__,
+            )
+            return False
+        record_guard_hit(guard_result.rule, guard_result.severity, "input")
+        await self._persist_route_usage(
+            tenant_id=tenant_id,
+            trace_id=trace_id,
+            usage=usage,
+            persist=persist,
+        )
+        return True
+
+    async def _safety_guidance_events(
+        self,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        turn_id: UUID,
+        conversation_id: UUID,
+        trace_id: str,
+        plan: SafetyPlan,
+        persist: bool,
+        permissions: frozenset[str],
+        school_names: frozenset[str],
+        usage: LlmCallUsage | None,
+    ) -> AsyncIterator[AgentEvent]:
+        """违规拒答 + 安全知识库指引：固定拒绝前言 + KB 检索生成，stop_reason=REFUSAL。"""
+
+        topic = plan.guidance_topic
+        query = safety_guidance_query(topic)
+        prefix = safety_guidance_prefix(topic)
+        committed = await self._commit_safety_guidance_event(
+            tenant_id=tenant_id,
+            trace_id=trace_id,
+            plan=plan,
+            persist=persist,
+            usage=usage,
+        )
+        if not committed:
+            yield _scope_error_event()
+            return
+
+        history: list[dict[str, str]] = []
+        if persist:
+            try:
+                raw_history = await get_context_messages(
+                    tenant_id=tenant_id,
+                    conversation_id=conversation_id,
+                )
+                for item in raw_history:
+                    safe_content = sanitize_history_text(
+                        item["content"],
+                        school_names=school_names,
+                    )
+                    if safe_content:
+                        history.append({"role": item["role"], "content": safe_content})
+            except Exception:
+                logger.exception("上下文查取失败（降级为无历史回合）")
+
+        yield _meta_event(
+            turn_id=turn_id,
+            trace_id=trace_id,
+            conversation_id=conversation_id,
+        )
+        yield AgentEvent(
+            type=AgentEventType.STEP,
+            payload={"stage": "route", "label": "正在理解问题"},
+        )
+        yield AgentEvent(type=AgentEventType.DELTA, payload={"text": prefix})
+
+        assistant_parts: list[str] = [prefix]
+        done_data: dict[str, Any] | None = None
+        error_data: dict[str, Any] | None = None
+        event_stream = self._fast_loop.run(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            turn_id=turn_id,
+            message=query,
+            conversation_id=conversation_id,
+            permissions=permissions,
+            skip_route_stage=True,
+            trace_id=trace_id,
+            history=history,
+            capability=None,
+            success_stop_reason=StopReason.REFUSAL,
+        )
+        async for agent_event in event_stream:
+            if agent_event.type == AgentEventType.DELTA:
+                assistant_parts.append(agent_event.payload.get("text", ""))
+            if agent_event.type == AgentEventType.DONE:
+                done_data = agent_event.payload
+            if agent_event.type == AgentEventType.ERROR:
+                error_data = agent_event.payload
+            yield agent_event
+
+        if persist:
+            await self._flush_trace()
+
+        if persist and done_data is not None:
+            await self._save_completed_messages(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                trace_id=trace_id,
+                user_message=SENSITIVE_HISTORY_PLACEHOLDER,
+                assistant_text="".join(assistant_parts),
+                tokens_in=int(done_data.get("tokens_in", 0)),
+                tokens_out=int(done_data.get("tokens_out", 0)),
+                context_eligible=False,
+            )
+        elif persist and error_data is not None:
+            await self._save_failed_messages(
+                tenant_id=tenant_id,
+                conversation_id=conversation_id,
+                trace_id=trace_id,
+                user_message=SENSITIVE_HISTORY_PLACEHOLDER,
+                context_eligible=False,
+                assistant_text=prefix,
+            )
+
     async def _refusal_events(
         self,
         *,
@@ -1333,6 +1530,31 @@ class ChatOrchestrator:
                 persist=persist,
                 usage=outcome.usage,
                 supplementary_scope_plan=safety_supplementary_plan,
+            ):
+                yield event
+            return
+
+        safety_plan = outcome.safety
+        if (
+            safety_plan is not None
+            and self._is_safety_guidance_outcome(
+                outcome,
+                scope_plan=scope_plan,
+                supplementary_scope_plan=safety_supplementary_plan,
+                quote_redacted=quote_redacted,
+            )
+        ):
+            async for event in self._safety_guidance_events(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                turn_id=turn_id,
+                conversation_id=conv_id,
+                trace_id=trace_id,
+                plan=safety_plan,
+                persist=persist,
+                permissions=permissions,
+                school_names=school_names,
+                usage=outcome.usage,
             ):
                 yield event
             return

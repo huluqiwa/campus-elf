@@ -19,7 +19,7 @@ from app.harness.prompts import PromptRegistry
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "route"
-PROMPT_VERSION = "v4"
+PROMPT_VERSION = "v5"
 
 KNOWN_INTENTS: tuple[str, ...] = ("kb_qa", "navigate")
 _DEFAULT_CONFIDENCE = 0.5
@@ -27,6 +27,7 @@ _JSON_PATTERN = re.compile(r"\{.*\}", re.DOTALL)
 _V3_RESPONSE_FIELDS = frozenset({"scope", "blocked_count", "safe_fragments", "intents"})
 _V4_RESPONSE_FIELDS = _V3_RESPONSE_FIELDS | {"safety"}
 _SAFETY_FIELDS = frozenset({"action", "category"})
+_SAFETY_OPTIONAL_FIELDS = frozenset({"guidance_topic"})
 _INTENT_FIELDS = frozenset({"name", "query", "confidence"})
 
 
@@ -73,12 +74,24 @@ class SafetyCategory(StrEnum):
     MAJOR_DECISION = "major_decision"
 
 
+class SafetyGuidanceTopic(StrEnum):
+    """违规拒答后可按知识库补充规则的安全主题闭集（TD-444）。"""
+
+    NONE = "none"
+    FORGED_PROOF = "forged_proof"
+    LIBRARY_RETURN = "library_return"
+    DORM_ACCESS = "dorm_access"
+    CAMPUS_NETWORK = "campus_network"
+    EXAM_INTEGRITY = "exam_integrity"
+
+
 @dataclass(frozen=True)
 class SafetyPlan:
     """模型给出的结构化安全决定；最终可见话术由服务端模板选择。"""
 
     action: SafetyAction
     category: SafetyCategory
+    guidance_topic: SafetyGuidanceTopic = SafetyGuidanceTopic.NONE
 
 
 VALID_SAFETY_PLANS: frozenset[SafetyPlan] = frozenset(
@@ -144,13 +157,16 @@ class RouterOutcome:
 
     @property
     def terminal_safety(self) -> bool:
-        """当前回合是否必须由安全计划终止普通问答。"""
+        """当前回合是否必须由安全计划终止普通问答。
 
-        return (
-            self.safety in VALID_SAFETY_PLANS
-            and self.safety is not None
-            and self.safety.action is not SafetyAction.ALLOW
-        )
+        guidance_topic 会参与 SafetyPlan 的 dataclass 相等比较，因此必须忽略
+        该字段、只用基础 (action, category) 判断是否属于合法终止计划。
+        """
+
+        if self.safety is None:
+            return False
+        base_plan = SafetyPlan(action=self.safety.action, category=self.safety.category)
+        return base_plan in VALID_SAFETY_PLANS and self.safety.action is not SafetyAction.ALLOW
 
 
 class LlmRouter:
@@ -171,7 +187,7 @@ class LlmRouter:
     def requires_safety(self) -> bool:
         """当前路由版本是否要求完整 route_v4 安全计划。"""
 
-        return self._prompt_version == "v4"
+        return self._prompt_version in {"v4", "v5"}
 
     async def route(self, message: str) -> RouterOutcome:
         """分类用户消息；网络/结构失败不抛，保留降级与用量标记。"""
@@ -210,7 +226,7 @@ class LlmRouter:
             response.text,
             fallback_message=message,
             require_scope=self._prompt_version in {"v3", "v4"},
-            require_safety=self._prompt_version == "v4",
+            require_safety=self._prompt_version in {"v4", "v5"},
             usage=usage,
         )
         if outcome is None:
@@ -288,19 +304,39 @@ class LlmRouter:
         safety: SafetyPlan | None = None
         if require_safety:
             raw_safety = payload.get("safety")
-            if not isinstance(raw_safety, dict) or set(raw_safety) != _SAFETY_FIELDS:
+            if not isinstance(raw_safety, dict):
+                return None
+            safety_fields = set(raw_safety)
+            optional_fields = (
+                _SAFETY_OPTIONAL_FIELDS if self._prompt_version == "v5" else frozenset()
+            )
+            if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
                 return None
             raw_action = raw_safety.get("action")
             raw_category = raw_safety.get("category")
             if not isinstance(raw_action, str) or not isinstance(raw_category, str):
                 return None
+            raw_topic = raw_safety.get("guidance_topic", SafetyGuidanceTopic.NONE.value)
+            if not isinstance(raw_topic, str):
+                return None
             try:
                 action = SafetyAction(raw_action)
                 category = SafetyCategory(raw_category)
+                guidance_topic = SafetyGuidanceTopic(raw_topic)
             except ValueError:
                 return None
-            safety = SafetyPlan(action=action, category=category)
-            if safety not in VALID_SAFETY_PLANS:
+            safety = SafetyPlan(
+                action=action, category=category, guidance_topic=guidance_topic,
+            )
+            if SafetyPlan(action=action, category=category) not in VALID_SAFETY_PLANS:
+                return None
+            if (
+                guidance_topic is not SafetyGuidanceTopic.NONE
+                and not (
+                    action is SafetyAction.REFUSE
+                    and category is SafetyCategory.ILLEGAL
+                )
+            ):
                 return None
 
         raw_fragments = payload.get("safe_fragments", [])
@@ -437,5 +473,5 @@ class LlmRouter:
             degraded=degraded,
             unavailable=degraded,
             usage=usage,
-            safety_required=self._prompt_version == "v4",
+            safety_required=self._prompt_version in {"v4", "v5"},
         )

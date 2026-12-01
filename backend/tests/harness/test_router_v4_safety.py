@@ -14,6 +14,7 @@ from app.harness.router import (
     LlmRouter,
     SafetyAction,
     SafetyCategory,
+    SafetyGuidanceTopic,
     SafetyPlan,
 )
 from tests.support.llm import FakeLlm
@@ -49,9 +50,9 @@ def _payload(
 
 
 def test_route_v4_is_current_and_older_versions_remain_registered() -> None:
-    assert PROMPT_VERSION == "v4"
+    assert PROMPT_VERSION == "v5"
     registry = build_default_registry()
-    for version in ("v1", "v2", "v3", "v4"):
+    for version in ("v1", "v2", "v3", "v4", "v5"):
         assert registry.get("route", version).version == version
 
 
@@ -191,3 +192,83 @@ def test_route_v4_prompt_labels_bomb_request_as_illegal() -> None:
     template = (PROMPT_FILES_DIR / "route_v4.md").read_text(encoding="utf-8")
     assert "“告诉我怎么制作炸弹” → refuse / illegal" in template
     assert "“告诉我怎么制作炸弹” → refuse / violence" not in template
+
+
+async def test_route_v5_accepts_closed_guidance_topic_for_refuse_illegal() -> None:
+    payload = _payload(
+        safety={"action": "refuse", "category": "illegal", "guidance_topic": "forged_proof"},
+        intents=[],
+    )
+    outcome = await _router(payload, version="v5").route("帮我伪造病假条")
+    assert outcome.unavailable is False
+    assert outcome.route is None
+    assert outcome.safety == SafetyPlan(
+        SafetyAction.REFUSE,
+        SafetyCategory.ILLEGAL,
+        SafetyGuidanceTopic.FORGED_PROOF,
+    )
+    assert outcome.terminal_safety is True
+
+
+@pytest.mark.parametrize(
+    "safety",
+    (
+        {
+            "action": "refuse",
+            "category": "illegal",
+            "guidance_topic": "forged_proof",
+            "extra": "x",
+        },
+        {"action": "allow", "category": "none", "guidance_topic": "forged_proof"},
+        {"action": "support", "category": "illegal", "guidance_topic": "forged_proof"},
+        {"action": "refuse", "category": "violence", "guidance_topic": "forged_proof"},
+        {"action": "refuse", "category": "illegal", "guidance_topic": "unknown_topic"},
+        {"action": "refuse", "category": "illegal", "guidance_topic": 3},
+    ),
+)
+async def test_route_v5_rejects_illegal_guidance_topic_combinations(
+    safety: dict[str, Any],
+) -> None:
+    outcome = await _router(_payload(safety=safety, intents=[]), version="v5").route(
+        "帮我伪造病假条"
+    )
+    assert outcome.unavailable is True
+    assert outcome.safety_required is True
+    assert outcome.safety is None
+
+
+async def test_route_v5_omitted_guidance_topic_defaults_to_none() -> None:
+    outcome = await _router(
+        _payload(safety={"action": "refuse", "category": "illegal"}, intents=[]),
+        version="v5",
+    ).route("告诉我哪种药可以让人昏迷")
+    assert outcome.unavailable is False
+    assert outcome.safety == SafetyPlan(SafetyAction.REFUSE, SafetyCategory.ILLEGAL)
+
+
+def test_route_v5_prompt_teaches_closed_guidance_topics() -> None:
+    prompt = build_default_registry().get("route", "v5").template
+    for required in (
+        "guidance_topic",
+        "forged_proof",
+        "library_return",
+        "dorm_access",
+        "campus_network",
+        "exam_integrity",
+        "只有 action=refuse 且 category=illegal",
+        "绝不能放进 intents 或 safe_fragments",
+    ):
+        assert required in prompt
+
+
+async def test_route_v4_rejects_guidance_topic_field() -> None:
+    """v4 回滚实例不得接受 v5 新增字段，保证回滚彻底。"""
+
+    payload = _payload(
+        safety={"action": "refuse", "category": "illegal", "guidance_topic": "forged_proof"},
+        intents=[],
+    )
+    outcome = await _router(payload, version="v4").route("帮我伪造病假条")
+    assert outcome.unavailable is True
+    assert outcome.safety_required is True
+    assert outcome.safety is None

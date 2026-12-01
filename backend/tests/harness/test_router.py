@@ -32,9 +32,9 @@ def _intent(name: str = "kb_qa", query: str = "本校校历怎么查") -> dict[s
 
 
 def test_route_v4_is_current_and_older_versions_stay_registered() -> None:
-    assert PROMPT_VERSION == "v4"
+    assert PROMPT_VERSION == "v5"
     registry = build_default_registry()
-    for version in ("v1", "v2", "v3", "v4"):
+    for version in ("v1", "v2", "v3", "v4", "v5"):
         assert registry.get("route", version).version == version
 
 

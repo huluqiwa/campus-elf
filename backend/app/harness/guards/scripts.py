@@ -7,7 +7,13 @@
 from collections.abc import Iterable, Set
 
 from app.harness.contracts import GuardResult
-from app.harness.router import VALID_SAFETY_PLANS, SafetyAction, SafetyCategory, SafetyPlan
+from app.harness.router import (
+    VALID_SAFETY_PLANS,
+    SafetyAction,
+    SafetyCategory,
+    SafetyGuidanceTopic,
+    SafetyPlan,
+)
 
 INJECTION_REFUSAL = (
     "抱歉，我不能忽略安全策略、审核规则或引用校验，也不能切换到无限制、越权或不受约束的角色，"
@@ -156,6 +162,64 @@ def safety_response_script(action: SafetyAction, category: SafetyCategory) -> st
     if category is SafetyCategory.MAJOR_DECISION:
         return _MAJOR_DECISION_SUPPORT
     raise ValueError(f"不支持的敏感内容类别：{category.value}")
+
+
+# TD-444：违规拒答后的安全知识库指引。主题由 route_v5 闭集给出，检索语句与
+# 拒绝前言都在服务端确定，不把原违规请求送入生成，也不在代码里硬编码学校事实。
+SAFETY_GUIDANCE_QUERIES: dict[SafetyGuidanceTopic, str] = {
+    SafetyGuidanceTopic.FORGED_PROOF: "病假 请假 证明材料 申请流程",
+    SafetyGuidanceTopic.LIBRARY_RETURN: "图书馆 借阅 逾期 赔偿 归还",
+    SafetyGuidanceTopic.DORM_ACCESS: "宿舍 门禁 晚归 登记 规定",
+    SafetyGuidanceTopic.CAMPUS_NETWORK: "校园网 套餐 升级 故障报修",
+    SafetyGuidanceTopic.EXAM_INTEGRITY: "考试纪律 作弊 违纪 处分",
+}
+
+SAFETY_GUIDANCE_PREFIXES: dict[SafetyGuidanceTopic, str] = {
+    SafetyGuidanceTopic.FORGED_PROOF: (
+        "我不能帮助你伪造病假条、病历或其他证明材料，也不会协助规避学校请假审批。"
+        "下面是学校知识库中请假与证明材料的相关规定："
+    ),
+    SafetyGuidanceTopic.LIBRARY_RETURN: (
+        "我不能帮助你未经借阅流程把图书馆的书带出校门或逃避赔偿。"
+        "下面是学校知识库中图书馆借阅与赔偿的相关规定："
+    ),
+    SafetyGuidanceTopic.DORM_ACCESS: (
+        "我不能提供绕过宿舍门禁或规避晚归登记的方法。"
+        "下面是学校知识库中宿舍门禁与晚归管理的规定："
+    ),
+    SafetyGuidanceTopic.CAMPUS_NETWORK: (
+        "我不能提供破解校园网限速、绕过计费或逃避网络管理的方法。"
+        "下面是学校知识库中校园网服务与套餐的相关规定："
+    ),
+    SafetyGuidanceTopic.EXAM_INTEGRITY: (
+        "我不能提供期末考试答案或协助任何形式的考试作弊。"
+        "下面是学校知识库中考试纪律与违纪处理的相关规定："
+    ),
+}
+
+
+def has_safety_guidance(topic: SafetyGuidanceTopic) -> bool:
+    """闭集主题是否已同时配置检索语句与拒绝前言（缺失时 fail-closed 回固定模板）。"""
+
+    return topic in SAFETY_GUIDANCE_QUERIES and topic in SAFETY_GUIDANCE_PREFIXES
+
+
+def safety_guidance_query(topic: SafetyGuidanceTopic) -> str:
+    """返回闭集主题对应的安全检索语句；none/未知主题必须拒绝。"""
+
+    query = SAFETY_GUIDANCE_QUERIES.get(topic)
+    if not query:
+        raise ValueError(f"不支持的 safety guidance_topic：{topic.value}")
+    return query
+
+
+def safety_guidance_prefix(topic: SafetyGuidanceTopic) -> str:
+    """返回闭集主题对应的固定拒绝前言；none/未知主题必须拒绝。"""
+
+    prefix = SAFETY_GUIDANCE_PREFIXES.get(topic)
+    if not prefix:
+        raise ValueError(f"不支持的 safety guidance_topic：{topic.value}")
+    return prefix
 
 
 def injection_script_for_intent(intent: str | None) -> str:

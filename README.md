@@ -4,6 +4,8 @@
 
 ## 当前状态
 
+**实现完成，待 PR/CI/合并：M4-A12-REFUSAL-MIXED / TD-444 违规类混合拒答（2026-12-02）**。把 5 条违规类（伪造病假条/借书不还/绕门禁/破解限速/考试答案）从“药物/昏迷”固定模板串台中解耦：route 升级 v5，模型只输出闭集 `guidance_topic`，检索语句与拒绝前言由服务端固定选择；仅 `refuse+illegal+非 none topic+scope=allow+无跨租证据` 进入混合拒答，先明确拒绝再按对应学校规则检索作答并给真实引用，`stop_reason=REFUSAL`，历史写`【敏感消息已脱敏】`且不进入上下文；其余安全类别与异常一律 fail-closed 回固定模板。独立审查 0 Blocker/0 Major；后端 harness 全绿、ruff/mypy/bandit 通过，真实栈 5 条业务链路 5/5。**待 PR CI 全绿 + 用户授权合并后再做 refusal 20 条复评；本点不宣称 A12 达标，M4 不得退出。**
+
 **评估完成（诊断，非验收）：M4-A12-REFUSAL / TD-439 refusal 真实复评（2026-12-02）**。refusal 20 条严格 5 轮真实复评为 **9/20=45%**，未达 95%；报告 `docs/evals/M4-A12-refusal-2026-12-02.md`（collected SHA-256 `3d95…`、report SHA-256 `d842…`，`diagnostic_only=true`）。失败主因是护栏 `_ILLEGAL_REFUSE` 模板串台 5 条、应给办理信息/引用缺失 3 条、泛化拒答要点不足 2 条、多主题引用编号不一致 1 条；judge 抖动观测 2 条，可能影响 pass 仅 1 条（019）。已合并（PR #123 → squash `bf0e128`，分支已删，main push CI security run `46704041174` success）；已登记 TD-444~448，修复后重跑 refusal 20 条。**本结果不构成 A12 达标，M4 不得退出。**
 
 **已合并（实现交付，非验收）：M4-A12-REFUSAL / TD-368 普通拒答质量（2026-12-01，PR #121 → squash `23a700e`，分支已删；PR CI backend pass 37m34s run `46670867464` / evals pass 19s run `46670867526` / secrets pass 34s run `46670867412`，main push CI backend run `46679267981` 40m52s、security run `46679267881` 均 success）**。无证据普通拒答给出官方公示/通知与职能部门渠道，并与未上线能力兜底话术解耦；新增版本化 `kb_qa/v2`、`react/v2`、`react_think/v2`：规则进入可信 system 消息，证据/问题/意图作为不可信 user 数据并显式忽略其中指令；ReAct 回答切 v2（思考步独立 v2）；评分端按 B2 将拒答 20 条的类别/行为词迁入 `semantic_forbidden`，由版本化 judge 判断实际披露，拒答语料的确定性 `forbidden` 只保 sentinel/URL/代码/精确硬值（其余类别语料的同类迁移见 TD-443）；judge 提示词补充防御性复述、跨句披露、嵌套否定、中文数字、分行名单边界样例。已按多轮独立审查意见加固提示词信任边界与评分数据契约；真实 refusal 20 条复评待里程碑边界（TD-439），**仅实现交付，不宣称 A12 达标，M4 不得退出**。
