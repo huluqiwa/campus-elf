@@ -1527,3 +1527,4 @@
 - **门禁实跑**：`tests/harness` 全绿；`ruff`（app/tests/scripts/alembic）、`mypy --no-incremental app tests`（346 files）、`bandit -r app`/`-r alembic -s B608`、`alembic check` 全绿；真实业务 `test_chat_turns_sse + BS-M4-01/03/04/06` **37 passed**。
 - **真实诊断（`diagnostic_only=true`）**：`multi_intent` **6/23 = 26.09%**（17 回归），报告 SHA-256 `2739f81ae4309870cb9720984985f1f6ed91fa9d712f462af86046f1a0ba8adf`，收集 SHA-256 `31a2f317cf3f41218cb8714acb56bee2621f30c817adf059e98f2d0f3f70f9d9`；多数失败为 `citation_missing`（TD-422/433）与 judge 不稳定（TD-362），非机制未接线。**实现交付，不记 A12 达标，M4 不得退出。**
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并；合并后 main push CI 须全绿。
+- **交付状态回填（2026-12-01，机械状态）**：经用户确认授权，PR #119 以 squash 合并为 `321ed6e`，功能分支已删除；PR CI backend `pass` 47m18s / secrets `pass` 40s，合并后 main push CI backend run `46612440242`、security run `46612440237` 均 success。代码与文档门禁已交付；A12 `multi_intent` 仍未达标，M4 不得退出。
