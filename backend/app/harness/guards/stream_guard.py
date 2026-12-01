@@ -67,11 +67,9 @@ class StreamSentinel:
         if not (_ends_with_sentence(self._pending) or len(self._pending) >= MAX_SLICE_CHARS):
             return GuardedChunk()
         if len(self._pending) >= MAX_SLICE_CHARS and not _ends_with_sentence(self._pending):
-            # M1：强制切分保留尾部重叠——载荷可能被切点拆散（`<scr`+`ipt>`）
-            overlap = self._pending[-_FORCE_SPLIT_OVERLAP:]
-            chunk = self._flush_pending()
-            self._pending = overlap
-            return chunk
+            # M1：强制切分保留尾部重叠——载荷可能被切点拆散（`<scr`+`ipt>`）。
+            # TD-367：重叠只保留用于下一轮拼接检测，**不得重复发出**（前缀才发出）。
+            return self._flush_forced_slice()
         return self._flush_pending()
 
     def flush_final(self) -> GuardedChunk:
@@ -82,6 +80,47 @@ class StreamSentinel:
         chunk = self._flush_pending()
         self._done = True
         return chunk
+
+    def _flush_forced_slice(self) -> GuardedChunk:
+        """强制切片：全缓冲扫描，干净时只发前缀并保留尾部重叠（TD-367 D1）。
+
+        - 对 head+overlap 整体做 extra_block/scan（跨切点载荷仍可检出）。
+        - 无 redact/block：发出 head，``pending`` 保留 overlap 供下一轮拼接检测，
+          避免旧实现「发出整段又保留 overlap」造成的重复。
+        - 有 redact/block：按既有语义处理（redact 发出脱敏全文并清空；block 终止）。
+        """
+
+        pending = self._pending
+        overlap = pending[-_FORCE_SPLIT_OVERLAP:]
+        head = pending[: -_FORCE_SPLIT_OVERLAP]
+        if self._extra_block is not None:
+            hit = self._extra_block(pending)
+            if hit is not None:
+                self._pending = ""
+                self._done = True
+                return GuardedChunk(
+                    text="",
+                    terminated=True,
+                    replacement_text=hit.replacement or "",
+                    results=[hit],
+                )
+        scan = scan_output(pending, evidence_count=self._evidence_count)
+        if scan.blocking:
+            self._pending = ""
+            self._done = True
+            return GuardedChunk(
+                text="",
+                terminated=True,
+                replacement_text=self._safety_script(scan.results),
+                results=scan.results,
+            )
+        if scan.redacted_text != pending:
+            # 发生改写：脱敏全文已覆盖 overlap，清空避免重复。
+            self._pending = ""
+            return GuardedChunk(text=scan.redacted_text, results=scan.results)
+        # 干净（或仅有非改写类命中）：只发前缀，保留 overlap 续检。
+        self._pending = overlap
+        return GuardedChunk(text=head, results=scan.results)
 
     def _flush_pending(self) -> GuardedChunk:
         pending, self._pending = self._pending, ""

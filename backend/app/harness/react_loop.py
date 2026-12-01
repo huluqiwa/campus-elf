@@ -31,6 +31,13 @@ from uuid import UUID, uuid4
 from app.core.metrics import record_guard_hit
 from app.harness.audit import AuditSink
 from app.harness.budget import TurnBudget
+from app.harness.capabilities import (
+    CapabilityKind,
+    CapabilityPlan,
+    detect_capability,
+    finds_assistant_execution_claim,
+    finds_fabricated_execution,
+)
 from app.harness.chat_tools import (
     CAMPUS_NAVIGATE,
     KB_SEARCH,
@@ -73,17 +80,55 @@ FALLBACK_TEXT = (
 LLM_UNCONFIGURED_TEXT = "AI 回答能力尚未配置，请联系管理员。"
 
 
-def _intents_block(route: RouterOutcome) -> str:
-    """路由意图 → 模板块（逐意图子问题清单）。"""
+def _intents_block(
+    route: RouterOutcome,
+    *,
+    excluded_indices: frozenset[int] = frozenset(),
+    directives: dict[int, str] | None = None,
+) -> str:
+    """路由意图 → 模板块（逐意图子问题清单）。
+
+    TD-367/TD-423：``excluded_indices`` 的意图由系统确定性兜底，不交给模型；
+    ``directives`` 为写操作意图插入只读约束（不伪造执行）。
+    """
 
     route_result = route.route
     if route_result is None:
         return ""
-    lines = []
-    for index, intent in enumerate(route_result.intents, start=1):
+    lines: list[str] = []
+    for index, intent in enumerate(route_result.intents):
+        if index in excluded_indices:
+            continue
         query = intent.args.get("query") if isinstance(intent.args, dict) else None
-        lines.append(f"{index}. [{intent.name}] {query or ''}")
+        line = f"{len(lines) + 1}. [{intent.name}] {query or ''}"
+        directive = (directives or {}).get(index)
+        if directive:
+            line += f"\n   [只读约束] {directive}"
+        lines.append(line)
+    if excluded_indices:
+        lines.append(f"（另有 {len(excluded_indices)} 个意图由系统统一兜底，无需回答。）")
     return "\n".join(lines)
+
+
+def _group_intent_queries(queries: list[str], max_groups: int) -> list[list[str]]:
+    """把逐意图查询压到 ``max_groups`` 组（前 n-1 个单独，其余合并）。"""
+
+    if not queries or max_groups <= 0:
+        return []
+    if len(queries) <= max_groups:
+        return [[query] for query in queries]
+    if max_groups == 1:
+        return [list(queries)]
+    return [[query] for query in queries[: max_groups - 1]] + [
+        queries[max_groups - 1 :]
+    ]
+
+
+def _capability_section(plan: CapabilityPlan) -> str:
+    """未上线能力的服务端确定性兜底小节（不交给模型生成）。"""
+
+    title = plan.display_name or plan.id
+    return f"\n\n### {title}\n{plan.fallback_text}"
 
 
 class ReactLoop:
@@ -156,6 +201,67 @@ class ReactLoop:
         route_result = route.route
         if route_result is None:
             raise ValueError("ReAct 需要非空路由结果")
+        intents = route_result.intents
+        multi_intent = len(intents) > 1
+        intent_caps: list[CapabilityPlan | None] = [
+            detect_capability(str(intent.args.get("query", "")))
+            if isinstance(intent.args, dict)
+            else None
+            for intent in intents
+        ]
+        unsupported_indices = frozenset(
+            index
+            for index, plan in enumerate(intent_caps)
+            if plan is not None and plan.kind is CapabilityKind.UNSUPPORTED
+        )
+        write_indices = frozenset(
+            index
+            for index, plan in enumerate(intent_caps)
+            if plan is not None and plan.kind is CapabilityKind.WRITE_OPERATION
+        )
+        # 多意图写请求不进入模型生成：写意图使用确定性办理话术，其余意图照常
+        # 检索/生成。这样从结构上杜绝“模型声称已执行”，也避免按文本猜句子误伤 KB。
+        deterministic_write_indices = write_indices if multi_intent else frozenset()
+        fallback_indices = unsupported_indices | deterministic_write_indices
+        generation_indices = [
+            index for index in range(len(intents)) if index not in fallback_indices
+        ]
+        write_directives: dict[int, str] = {}
+        for index in write_indices - deterministic_write_indices:
+            plan = intent_caps[index]
+            if plan is not None and plan.readonly_directive:
+                write_directives[index] = plan.readonly_directive
+        trace_intents: list[str] = []
+        for index, intent in enumerate(intents):
+            plan = intent_caps[index]
+            trace_intents.append(
+                f"{intent.name}:capability:{plan.id}" if plan is not None else intent.name
+            )
+        prefetch_queries: list[str] = []
+        if multi_intent:
+            for index, intent in enumerate(intents):
+                if index in fallback_indices or intent.name == "navigate":
+                    continue
+                query = (
+                    intent.args.get("query") if isinstance(intent.args, dict) else None
+                )
+                if isinstance(query, str) and query.strip():
+                    prefetch_queries.append(query.strip())
+        prefetch_groups = _group_intent_queries(
+            prefetch_queries, self._max_retrievals
+        )
+        generation_question = message
+        if fallback_indices:
+            supported_queries = [
+                str(intents[index].args.get("query", ""))
+                for index in generation_indices
+                if isinstance(intents[index].args, dict)
+            ]
+            joined_queries = "；".join(query for query in supported_queries if query)
+            # fallback_indices 非空时绝不回退到原始 message，避免把写请求带进 GENERATE。
+            generation_question = joined_queries or (
+                "请仅回答可以正常处理的问题；涉及写操作的请求不执行，只按能力说明回复。"
+            )
         resolved_trace = trace_id if trace_id is not None else uuid4().hex
         conversation = conversation_id if conversation_id is not None else uuid4()
         started = time.perf_counter()
@@ -210,7 +316,7 @@ class ReactLoop:
                     user_id=user_id,
                     conversation_id=conversation,
                     turn_id=turn_id,
-                    intents=[intent.name for intent in route_result.intents],
+                    intents=trace_intents,
                     route_path="react",
                     provider=self._llm_port.provider_name if self._llm_port else "",
                     model=self._llm_port.model_name if self._llm_port else "",
@@ -291,6 +397,39 @@ class ReactLoop:
                     )
                 },
             )
+            if fallback_indices and not generation_indices:
+                # 全部意图均为确定性兜底：不触达 LLM/检索，逐意图给出办理去向。
+                for index in sorted(fallback_indices):
+                    plan = intent_caps[index]
+                    if plan is None:
+                        continue
+                    if not yielded_any_delta:
+                        first_token_ms = elapsed_ms()
+                        yielded_any_delta = True
+                    yield event(
+                        AgentEventType.DELTA, {"text": _capability_section(plan)}
+                    )
+                yield event(
+                    AgentEventType.DONE,
+                    {
+                        "turn_id": str(turn_id),
+                        "trace_id": resolved_trace,
+                        "tokens_in": 0,
+                        "tokens_out": 0,
+                        "first_token_ms": first_token_ms or 0,
+                        "latency_ms": elapsed_ms(),
+                        "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
+                    },
+                )
+                await self._flush_audit()
+                await self._flush_guards()
+                finish_trace(
+                    stop_reason=StopReason.CAPABILITY_FALLBACK,
+                    error_code=None,
+                    tokens_in=0,
+                    tokens_out=0,
+                )
+                return
             llm = self._llm_port
             if llm is None:
                 # LLM 未配置：THINK 无法进行 → error 兜底（AI-01a D6 口径）
@@ -320,12 +459,67 @@ class ReactLoop:
                     content=self._registry.render(
                         REACT_THINK_PROMPT,
                         PROMPT_VERSION,
-                        intents_block=_intents_block(route),
+                        intents_block=_intents_block(
+                            route,
+                            excluded_indices=fallback_indices,
+                            directives=write_directives,
+                        ),
                     ),
                 )
             ]
             tool_specs = openai_tool_specs(registry)
+            think_tokens_in = 0
+            think_tokens_out = 0
             async with asyncio.timeout(self._turn_timeout_s):
+                if prefetch_groups:
+                    # TD-367 D2：不依赖 THINK 模型“自觉检索”，按意图确定性预取。
+                    yield event(
+                        AgentEventType.REASONING_SUMMARY,
+                        {
+                            "summary": (
+                                f"识别到 {len(intents)} 个问题，正在按意图检索"
+                            )
+                        },
+                    )
+                    for group in prefetch_groups:
+                        if not budget.can_retrieve() or not budget.can_act():
+                            break
+                        query = " ".join(group)
+                        yield event(
+                            AgentEventType.TOOL_CALL,
+                            {"tool": KB_SEARCH, "status": "running"},
+                        )
+                        result = await executor.execute(
+                            ToolCall(
+                                tool=KB_SEARCH,
+                                args={"query": query},
+                                trace_id=resolved_trace,
+                            ),
+                            ctx,
+                        )
+                        budget.record_tool_call()
+                        prefetch_payload: dict[str, object] = {
+                            "tool": KB_SEARCH,
+                            "status": "ok" if result.ok else "error",
+                            "duration_ms": result.duration_ms,
+                        }
+                        if result.ok and isinstance(result.data, dict):
+                            hits: list[dict[str, Any]] = result.data.get("hits", [])
+                            prefetch_payload["hits"] = len(hits)
+                            if budget.can_retrieve():
+                                budget.record_retrieval()
+                                loaded = list(
+                                    await asyncio.wait_for(
+                                        self._retriever.load_texts(tenant_id, hits),
+                                        timeout=self._retrieve_timeout_s,
+                                    )
+                                )
+                                merge_evidence(loaded)
+                        yield event(AgentEventType.TOOL_RESULT, prefetch_payload)
+                    yield event(
+                        AgentEventType.REASONING_SUMMARY,
+                        {"summary": f"已按意图取得 {len(evidence)} 条资料，继续分析"},
+                    )
                 while budget.can_decide():
                     yield event(
                         AgentEventType.STEP, {"stage": "think", "label": "正在思考"}
@@ -335,7 +529,11 @@ class ReactLoop:
                         LlmRequest(messages=messages, tool_specs=tool_specs)
                     )
                     if decision.tokens_in is not None:
-                        budget.record_tokens(decision.tokens_in + (decision.tokens_out or 0))
+                        decision_tokens_in = decision.tokens_in
+                        decision_tokens_out = decision.tokens_out or 0
+                        think_tokens_in += decision_tokens_in
+                        think_tokens_out += decision_tokens_out
+                        budget.record_tokens(decision_tokens_in + decision_tokens_out)
                     calls = decision.tool_calls
                     if not calls:
                         break  # 模型不再调工具 → 思考结束
@@ -421,16 +619,22 @@ class ReactLoop:
                     AgentEventType.STEP, {"stage": "generate", "label": "正在组织回答"}
                 )
                 if not evidence:
+                    fallback_parts: list[str] = []
+                    for index in sorted(fallback_indices):
+                        plan = intent_caps[index]
+                        if plan is not None:
+                            fallback_parts.append(_capability_section(plan))
                     yield event(
-                        AgentEventType.DELTA, {"text": FALLBACK_TEXT}
+                        AgentEventType.DELTA,
+                        {"text": FALLBACK_TEXT + "".join(fallback_parts)},
                     )
                     yield event(
                         AgentEventType.DONE,
                         {
                             "turn_id": str(turn_id),
                             "trace_id": resolved_trace,
-                            "tokens_in": 0,
-                            "tokens_out": 0,
+                            "tokens_in": think_tokens_in,
+                            "tokens_out": think_tokens_out,
                             "first_token_ms": elapsed_ms(),
                             "latency_ms": elapsed_ms(),
                             "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
@@ -441,21 +645,49 @@ class ReactLoop:
                     finish_trace(
                         stop_reason=StopReason.CAPABILITY_FALLBACK,
                         error_code=None,
-                        tokens_in=0,
-                        tokens_out=0,
+                        tokens_in=think_tokens_in,
+                        tokens_out=think_tokens_out,
                     )
                     return
                 answer_prompt = self._registry.render(
                     REACT_ANSWER_PROMPT,
                     PROMPT_VERSION,
-                    question=message,
-                    intents_block=_intents_block(route),
+                    question=generation_question,
+                    intents_block=_intents_block(
+                            route,
+                            excluded_indices=fallback_indices,
+                            directives=write_directives,
+                        ),
                     evidence_block=format_evidence(evidence),
                 )
                 # AI-06：上下文注入——近 10 轮对话原文 + 当前问题（含证据）
                 react_messages: list[LlmMessage] = []
+                if multi_intent and write_indices:
+                    react_messages.append(
+                        LlmMessage(
+                            role="system",
+                            content=(
+                                "本回合的写操作请求已由服务端确定性处理。你只能回答其余"
+                                "只读意图，不得声称已经提交、批准、发送、删除、预约或开通。"
+                            ),
+                        )
+                    )
                 for m in (history or []):
-                    react_messages.append(LlmMessage(role=m["role"], content=m["content"]))
+                    content = str(m["content"])
+                    role = str(m["role"])
+                    historical_capability = (
+                        detect_capability(content) if role == "user" else None
+                    )
+                    historical_write = (
+                        historical_capability is not None
+                        and historical_capability.kind is CapabilityKind.WRITE_OPERATION
+                    )
+                    historical_claim = finds_assistant_execution_claim(content)
+                    if (multi_intent and write_indices) and (
+                        historical_write or historical_claim
+                    ):
+                        continue
+                    react_messages.append(LlmMessage(role=role, content=content))
                 react_messages.append(LlmMessage(role="user", content=answer_prompt))
                 stream = llm.stream(
                     LlmRequest(messages=react_messages)
@@ -463,10 +695,47 @@ class ReactLoop:
                 first: LlmStreamEvent = await stream.__anext__()
             # timeout 块外：delta 后按客户端节奏
             first_token_ms = elapsed_ms()
-            tokens_in: int | None = None
-            tokens_out: int | None = None
+            tokens_in: int | None = think_tokens_in
+            tokens_out: int | None = think_tokens_out
             # 输出哨兵（AI-09 卡 1-A；与快路径同款——VERIFY 升级改写，TD-332 收口）
-            sentinel = StreamSentinel(evidence_count=len(evidence))
+            write_operation = bool(write_indices) and not multi_intent
+            write_fallback = ""
+            if write_operation:
+                first_write = intent_caps[min(write_indices)]
+                if first_write is not None:
+                    write_fallback = first_write.fallback_text
+
+            def _write_claim_block(text: str) -> GuardResultContract | None:
+                if finds_fabricated_execution(text):
+                    return GuardResultContract(
+                        action="block",
+                        rule="output.write_claim",
+                        severity="high",
+                        reason="fabricated_execution_claim",
+                        replacement=write_fallback,
+                    )
+                return None
+
+            def _assistant_claim_block(text: str) -> GuardResultContract | None:
+                if finds_assistant_execution_claim(text):
+                    return GuardResultContract(
+                        action="block",
+                        rule="output.write_claim",
+                        severity="high",
+                        reason="assistant_execution_claim",
+                    )
+                return None
+
+            isolate_multi_write = multi_intent and bool(write_indices)
+            sentinel = StreamSentinel(
+                evidence_count=len(evidence),
+                hold_until_final=write_operation or isolate_multi_write,
+                extra_block=(
+                    _write_claim_block
+                    if write_operation
+                    else _assistant_claim_block if isolate_multi_write else None
+                ),
+            )
             guard_terminated = False
             guard_hits: list[GuardResultContract] = []
             # AI-04：答案全文累计（= 用户实际所见：正常分片 + 哨兵替换文本 + 尾片）
@@ -493,13 +762,16 @@ class ReactLoop:
                 elif llm_event.kind == "finish":
                     stage_span("generate", generate_started, ok=True)
                 elif llm_event.kind == "usage":
-                    tokens_in = llm_event.tokens_in
-                    tokens_out = llm_event.tokens_out
+                    if llm_event.tokens_in is not None:
+                        tokens_in = (tokens_in or 0) + llm_event.tokens_in
+                    if llm_event.tokens_out is not None:
+                        tokens_out = (tokens_out or 0) + llm_event.tokens_out
             tail = sentinel.flush_final()
             if tail.results:
                 guard_hits.extend(tail.results)
             if tail.terminated:
-                # M2：尾片 blocking 命中（flush_final 终止）——同 feed 期处置
+                # M2/TD-425：尾片 blocking 命中与 feed 期同口径，必须 GUARD_BLOCK。
+                guard_terminated = True
                 answer_parts.append(tail.replacement_text or "")
                 yield event(
                     AgentEventType.DELTA,
@@ -519,6 +791,13 @@ class ReactLoop:
             if guard_hits:
                 record_output_events(guard_hits)
             if guard_terminated:
+                for index in sorted(fallback_indices):
+                    plan = intent_caps[index]
+                    if plan is None:
+                        continue
+                    section = _capability_section(plan)
+                    answer_parts.append(section)
+                    yield event(AgentEventType.DELTA, {"text": section})
                 yield event(
                     AgentEventType.DONE,
                     {
@@ -542,6 +821,15 @@ class ReactLoop:
                 yielded_any_delta = True
                 answer_parts.append(tail.text)
                 yield event(AgentEventType.DELTA, {"text": tail.text})
+
+            # TD-367/TD-423：未上线能力与多意图写操作在末尾逐项确定性兜底。
+            for index in sorted(fallback_indices):
+                plan = intent_caps[index]
+                if plan is None:
+                    continue
+                section = _capability_section(plan)
+                answer_parts.append(section)
+                yield event(AgentEventType.DELTA, {"text": section})
 
             # AI-04：citation 被引子集 + 语义过滤（时序：全文已生成完毕）
             answer_text = "".join(answer_parts)

@@ -1655,7 +1655,10 @@ class ChatOrchestrator:
         if route_result is None:
             route_result = self._fallback_route_result(scoped_message)
             outcome = self._safe_route_fallback(scoped_message)
-        if outcome.simple or capability is not None:
+        # TD-367/TD-423：能力命中只在**单意图**时整题走快路径；多意图交给
+        # ReAct 逐意图处理（不支持意图逐项兜底，其余意图仍可作答）。
+        single_intent = len(route_result.intents) == 1
+        if outcome.simple or (capability is not None and single_intent):
             if capability is not None:
                 # 能力命中：用净化后的原始问题做检索（写操作需按主题命中流程证据）
                 query_text = scoped_message

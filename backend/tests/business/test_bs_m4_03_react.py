@@ -20,6 +20,7 @@ from sqlalchemy import text
 
 from app.config import get_settings
 from app.harness.chat_assembly import build_chat_loop
+from app.harness.contracts import StopReason
 from app.harness.llm import LlmResponse, LlmStreamEvent
 from app.harness.trace import InMemoryTraceSink
 from app.kb.build_task import build_kb_version
@@ -254,10 +255,22 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
             LlmResponse(
                 text=json.dumps(
                     {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
                         "intents": [
-                            {"name": "kb_qa", "query": "差旅报销怎么办理？"},
-                            {"name": "navigate", "query": "请假入口在哪？"},
-                        ]
+                            {
+                                "name": "kb_qa",
+                                "query": "差旅报销怎么办理？",
+                                "confidence": 0.9,
+                            },
+                            {
+                                "name": "navigate",
+                                "query": "请假入口在哪？",
+                                "confidence": 0.9,
+                            },
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
                     },
                     ensure_ascii=False,
                 ),
@@ -295,8 +308,6 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
                     },
                 ),
             ),
-            # THINK 3：资料足够
-            LlmResponse(text="DONE", finish_reason="stop"),
         ],
         stream_scripts=[
             [
@@ -327,13 +338,17 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
     assert names[0] == "meta"
     assert names.count("meta") == 1
     assert names[-1] == "done"
-    # ReAct 循环可见：think 步 ×3、两个工具各一次 tool_call/tool_result
+    # ReAct 循环可见：预取检索 1 次，其后 THINK 再执行检索/导航各 1 次。
     think_steps = [
         data for name, data in events if name == "step" and data.get("stage") == "think"
     ]
-    assert len(think_steps) == 3
+    assert len(think_steps) == 2  # 预取占用工具预算，第二次 THINK 工具后直接 GENERATE
     tool_calls = [data for name, data in events if name == "tool_call"]
-    assert [data["tool"] for data in tool_calls] == ["kb.search", "campus.navigate"]
+    assert [data["tool"] for data in tool_calls] == [
+        "kb.search",
+        "kb.search",
+        "campus.navigate",
+    ]
     tool_results = [data for name, data in events if name == "tool_result"]
     assert all(data["status"] == "ok" for data in tool_results)
     # GENERATE：分段回答 + 全局引用（KB 文档 + 业务入口）
@@ -351,10 +366,100 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
     assert sink.turns[-1].route_path == "react"
     assert sink.turns[-1].intents == ["kb_qa", "navigate"]
     budget_spans = [span for span in sink.spans if span.span_type == "budget"]
-    assert budget_spans and budget_spans[-1].attributes["tool_calls"] == 2
+    # TD-367：确定性预取 1 次 + THINK 工具 2 次，全部计入工具预算
+    assert budget_spans and budget_spans[-1].attributes["tool_calls"] == 3
+    assert budget_spans[-1].attributes["retrievals"] == 2
     # 业务输出：审计表真实落库（两次工具执行）
     audit_rows = await rows(
         "select count(*) as n from audit_logs where tenant_id = :t and action = 'tool.execute'",
         t=str(env.tenant_a),
     )
     assert audit_rows[0]["n"] >= 2
+
+async def test_bs_m4_03_mixed_write_benign_answer_preserved(
+    env: KbEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """混合写回合：良性 KB 答案（无伪造执行片段）完整保留，不触发 output.write_claim 护栏。
+
+    注：若答案含真实伪造执行片段，当前实现为整段 fail-closed（整段缓冲丢弃、仅保留能力
+    兜底），该行为由 tests/harness/test_react_loop.py 的
+    test_multi_intent_write_claim_variant_blocks_generation 覆盖。
+    """
+
+    await _chain_to_published(env, monkeypatch)
+    student_client = await _student_client(env)
+    fake = FakeLlm(
+        complete_scripts=[
+            LlmResponse(
+                text=json.dumps(
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {
+                                "name": "kb_qa",
+                                "query": "帮我提交请假申请",
+                                "confidence": 0.9,
+                            },
+                            {
+                                "name": "kb_qa",
+                                "query": "差旅报销怎么办理？",
+                                "confidence": 0.9,
+                            },
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
+                    ensure_ascii=False,
+                ),
+                finish_reason="stop",
+            ),
+            LlmResponse(text="DONE", finish_reason="stop"),
+        ],
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta=(
+                        "学校已批准该社团成立。请假审批通过后应在三日内销假。"
+                        "差旅报销需要发票和审批单 [1]。"
+                    ),
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+                LlmStreamEvent(kind="usage", tokens_in=100, tokens_out=20),
+            ]
+        ],
+    )
+    client, sink = _chat_client(env, fake)
+    async with client as ac, student_client as sc:
+        headers = await login(sc, STUDENT_LOGIN)
+        response = await ac.post(
+            "/api/v1/campus/chat/turns",
+            json={"message": "帮我提交请假申请；另外差旅报销怎么办理？"},
+            headers=headers,
+        )
+    assert response.status_code == 200, response.text
+    events = parse_sse(response.text)
+    answer = "".join(
+        data.get("text", "") for name, data in events if name == "delta"
+    )
+    assert "学校已批准该社团成立" in answer
+    assert "请假审批通过后应在三日内销假" in answer
+    assert "差旅报销需要发票和审批单" in answer
+    assert "我无法代为提交请假申请" in answer
+    tool_calls = [data for name, data in events if name == "tool_call"]
+    assert [data["tool"] for data in tool_calls] == ["kb.search"]
+    generate_prompt = fake.requests[-1].messages[-1].content
+    assert "帮我提交请假申请" not in generate_prompt
+    assert "差旅报销怎么办理？" in generate_prompt
+    done = events[-1][1]
+    assert done["stop_reason"] == "FINAL_ANSWER"
+    assert sink.turns[-1].stop_reason is StopReason.FINAL_ANSWER
+    assert any("capability:leave_submit" in item for item in sink.turns[-1].intents)
+    guard_rows = await rows(
+        "select rule from guard_events "
+        "where tenant_id = :t and trace_id = :tr",
+        t=str(env.tenant_a),
+        tr=done["trace_id"],
+    )
+    assert all(row["rule"] != "output.write_claim" for row in guard_rows)

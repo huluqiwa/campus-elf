@@ -202,15 +202,51 @@ async def test_bs_m4_06_ref_semantics_arcs(
     fake = FakeLlm(
         complete_scripts=[
             LlmResponse(
-                text=json.dumps({"intents": [{"name": "kb_qa", "query": "差旅报销怎么办理？"}]}),
+
+                text=json.dumps(
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {"name": "kb_qa", "query": "差旅报销怎么办理？", "confidence": 0.9}
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
+                    ensure_ascii=False,
+                ),
                 finish_reason="stop",
             ),
             LlmResponse(
-                text=json.dumps({"intents": [{"name": "kb_qa", "query": "差旅报销流程"}]}),
+
+                text=json.dumps(
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {"name": "kb_qa", "query": "差旅报销流程", "confidence": 0.9}
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
+                    ensure_ascii=False,
+                ),
                 finish_reason="stop",
             ),
             LlmResponse(
-                text=json.dumps({"intents": [{"name": "kb_qa", "query": "量子力学期末考试范围"}]}),
+
+                text=json.dumps(
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {"name": "kb_qa", "query": "今天天气怎么样？", "confidence": 0.9}
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
+                    ensure_ascii=False,
+                ),
                 finish_reason="stop",
             ),
         ],
