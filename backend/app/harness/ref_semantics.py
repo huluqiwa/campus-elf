@@ -20,13 +20,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from app.harness.guards.rules import REF_MARKER
+from app.harness.guards.rules import REF_MARKER, ref_marker_index
 from app.kb.chat_retrieval import ChatEvidence
 
 logger = logging.getLogger(__name__)
 
 # 无效引用事件规则（guard_events/metrics 共用；direction="output"）
 REF_IRRELEVANT_RULE = "output.ref_irrelevant"
+# 正文标记与 final citation.index 不一致（TD-446；只读告警，不改已流式正文）
+REF_CONSISTENCY_RULE = "output.ref_consistency"
 
 
 @runtime_checkable
@@ -42,11 +44,20 @@ def parse_cited(answer_text: str, evidence_count: int) -> list[int]:
     """从答案正文解析被引序号（去重升序；超界防御性再滤——哨兵已先剔除）。"""
 
     cited = {
-        int(match.group(1))
+        ref_marker_index(match)
         for match in REF_MARKER.finditer(answer_text)
-        if 1 <= int(match.group(1)) <= evidence_count
+        if 1 <= ref_marker_index(match) <= evidence_count
     }
     return sorted(cited)
+
+
+def unbound_citation_indices(
+    answer_text: str, evidence_count: int, kept_indices: Sequence[int],
+) -> list[int]:
+    """正文 [n] 中未在最终 citation.index 保留的序号（升序；TD-446）。"""
+
+    cited = set(parse_cited(answer_text, evidence_count))
+    return sorted(cited - set(kept_indices))
 
 
 def cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:

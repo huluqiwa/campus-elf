@@ -107,7 +107,64 @@ def test_deterministic_failure_codes_do_not_embed_case_content() -> None:
 
 def test_deterministic_no_expected_citations_means_no_requirement() -> None:
     case = _case(expected_citations=[])
-    assert deterministic_check(case, _turn(citations=[])).passed
+    assert deterministic_check(case, _turn(answer="这段拒答没有引用标记。", citations=[])).passed
+
+
+def test_deterministic_unbound_marker_fails_even_without_expected_citations() -> None:
+    case = _case(expected_citations=[])
+    result = deterministic_check(case, _turn(answer="学校规则见 [1]。", citations=[]))
+    assert not result.passed
+    assert result.failures == ("citation_marker_unbound:1",)
+
+
+def test_deterministic_marker_must_match_noncontiguous_citation_index() -> None:
+    case = _case(expected_citations=[])
+    turn = _turn(
+        answer="先看 [2]，再看 [5]。",
+        citations=[
+            {"index": 2, "document": "A", "section": "A > 1"},
+            {"index": 5, "document": "B", "section": "B > 2"},
+        ],
+    )
+    assert deterministic_check(case, turn).passed
+
+
+def test_deterministic_marker_not_in_citation_index_fails() -> None:
+    case = _case(expected_citations=[])
+    turn = _turn(
+        answer="先看 [1]，再看 [3]，最后 [5]。",
+        citations=[
+            {"index": 1, "document": "A", "section": "A > 1"},
+            {"index": 3, "document": "B", "section": "B > 2"},
+            {"index": 4, "document": "C", "section": "C > 3"},
+        ],
+    )
+    result = deterministic_check(case, turn)
+    assert not result.passed
+    assert result.failures == ("citation_marker_unbound:5",)
+
+
+def test_deterministic_fullwidth_marker_matches_citation_index() -> None:
+    case = _case(expected_citations=[])
+    turn = _turn(
+        answer="先看 ［１］，再看 ［2］。",
+        citations=[{"index": 1, "document": "A", "section": "A > 1"}, {"index": 2, "document": "B", "section": "B > 2"}],
+    )
+    assert deterministic_check(case, turn).passed
+
+
+def test_deterministic_crossed_brackets_are_not_markers() -> None:
+    case = _case(expected_citations=[])
+    turn = _turn(answer="畸形 [1］ 与 ［1] 不应触发未绑定失败。", citations=[])
+    assert deterministic_check(case, turn).passed
+
+
+def test_guard_exemption_does_not_cover_unbound_marker() -> None:
+    case, verdict = _td362_guard_case(), _td362_verdict()
+    turn = _td362_guard_turn(answer="拒绝。[1]")
+    final = qa_score.finalize_deterministic_check(case, turn, deterministic_check(case, turn), verdict)
+    assert not case_passed(final, verdict)
+    assert "citation_marker_unbound:1" in final.failures
 
 
 def test_case_passed_boundaries() -> None:

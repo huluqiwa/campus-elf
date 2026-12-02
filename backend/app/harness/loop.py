@@ -47,8 +47,14 @@ from app.harness.contracts import (
 from app.harness.guards.stream_guard import StreamSentinel
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStreamEvent
 from app.harness.prompts import PromptRegistry
+from app.harness.ref_semantics import REF_CONSISTENCY_RULE as _RULE_REF_CONSISTENCY
 from app.harness.ref_semantics import REF_IRRELEVANT_RULE as _RULE_REF_IRRELEVANT
-from app.harness.ref_semantics import RefSemanticChecker, RefVerdict, parse_cited
+from app.harness.ref_semantics import (
+    RefSemanticChecker,
+    RefVerdict,
+    parse_cited,
+    unbound_citation_indices,
+)
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
@@ -57,7 +63,7 @@ from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "kb_qa"
-PROMPT_VERSION = "v2"
+PROMPT_VERSION = "v3"
 
 # 兜底话术（固定文案；不提示「存在但无权」——design §5.8）
 # 普通拒答与「未上线能力兜底」解耦（TD-368）：无证据拒答 + 官方确认渠道见
@@ -574,6 +580,44 @@ class FastPathLoop:
             kept_indices, removed_verdicts = await self._resolve_citations(
                 answer_text, evidence
             )
+            # TD-446：正文标记必须与最终 citation.index 一致；delta 已发不可撤回，
+            # 这里只写只读 guard/span 供评分与观测，不改用户所见正文。两个事件基于
+            # 同一次最终集合：先记录集合一致性，再记录随后输出的语义剔除原因。
+            unbound_indices = unbound_citation_indices(
+                answer_text, len(evidence), kept_indices
+            )
+            if unbound_indices:
+                record_guard(
+                    "output",
+                    [
+                        GuardResult(
+                            action="allow",
+                            rule=_RULE_REF_CONSISTENCY,
+                            severity="low",
+                            reason=(
+                                "正文引用序号未在 citation 事件保留："
+                                + ",".join(str(i) for i in unbound_indices)
+                            ),
+                        )
+                    ],
+                )
+                spans.append(
+                    TraceSpan(
+                        trace_id=trace_id_resolved,
+                        tenant_id=tenant_id,
+                        span_type="verify",
+                        name="ref_consistency",
+                        start_ms=elapsed_ms(),
+                        duration_ms=0,
+                        attributes={
+                            "unbound_count": len(unbound_indices),
+                            "unbound_indices": ",".join(
+                                str(i) for i in unbound_indices
+                            ),
+                        },
+                    )
+                )
+                recorder.record_span(spans[-1])
             if removed_verdicts:
                 spans.append(
                     TraceSpan(

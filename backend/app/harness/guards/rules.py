@@ -381,8 +381,19 @@ PII_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b\d{6}(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])\d{3}[\dXx]\b"),
 )
 
-# 伪造引用标记（⑤）：[n] 形态，n 与证据数比对由调用方完成
-REF_MARKER = re.compile(r"\[(\d+)\]")
+# 伪造引用标记（⑤）：[n]/［n］ 成对形态，n 与证据数比对由调用方完成
+REF_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
+
+
+def ref_marker_index(match: re.Match[str]) -> int:
+    """提取半角或全角成对引用的序号（两个分支各有一个数字捕获组）。"""
+
+    number = match.group(1)
+    if number is None:
+        number = match.group(2)
+    if number is None:
+        raise ValueError("引用标记缺少数字捕获组")
+    return int(number)
 
 # ---------------------------------------------------------------------------
 # 哨兵缓冲切片参数（D1）
