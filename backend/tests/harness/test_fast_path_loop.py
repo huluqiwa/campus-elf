@@ -490,28 +490,60 @@ class StubRefChecker:
     """AI-04 stub：按 chunk_id 黑名单判无关；可注入故障（fail-open 弧）。"""
 
     def __init__(
-        self, *, irrelevant: set[str] | None = None, fail: bool = False,
+        self,
+        *,
+        irrelevant: set[str] | None = None,
+        fail: bool = False,
+        malformed: bool = False,
     ) -> None:
         self._irrelevant = irrelevant or set()
         self._fail = fail
+        self._malformed = malformed
         self.min_similarity = 0.4
         self.checked: list[str] = []
 
     async def check(self, answer_text: str, evidence: list[ChatEvidence]) -> Any:
-        from app.harness.ref_semantics import RefCheckResult, RefVerdict, parse_cited
+        from app.harness.ref_semantics import (
+            RefCheckResult,
+            RefOccurrenceVerdict,
+            RefVerdict,
+            parse_cited,
+            parse_reference_occurrences,
+        )
 
         if self._fail:
             raise RuntimeError("checker boom")
         self.checked.append(answer_text)
+        if self._malformed:
+            return object()
         cited = parse_cited(answer_text, len(evidence))
         verdicts = []
         removed = []
         for index in cited:
             ev = evidence[index - 1]
             relevant = ev.chunk_id not in self._irrelevant
+            occurrence_verdicts = tuple(
+                RefOccurrenceVerdict(
+                    index=index,
+                    position=occurrence.start,
+                    mode="sentence",
+                    similarity=0.9 if relevant else 0.1,
+                    relevant=relevant,
+                )
+                for occurrence in parse_reference_occurrences(
+                    answer_text, len(evidence),
+                )
+                if occurrence.index == index
+            )
             verdict = RefVerdict(
-                index=index, chunk_id=ev.chunk_id,
-                similarity=0.9 if relevant else 0.1, relevant=relevant,
+                index=index,
+                chunk_id=ev.chunk_id,
+                similarity=0.9 if relevant else 0.1,
+                relevant=relevant,
+                occurrences=occurrence_verdicts,
+                occurrence_count=len(occurrence_verdicts),
+                irrelevant_occurrence_count=0 if relevant else len(occurrence_verdicts),
+                context_modes=("sentence",),
             )
             verdicts.append(verdict)
             if not relevant:
@@ -595,6 +627,10 @@ async def test_citation_semantic_filter_removes_irrelevant() -> None:
     assert semantics.attributes["checked"] == 2
     assert semantics.attributes["removed"] == 1
     assert semantics.attributes["min_similarity"] == 0.4
+    assert semantics.attributes["non_nav_occurrence_count"] == 2
+    assert semantics.attributes["removed_indices"] == "2"
+    assert semantics.attributes["removed_context_modes"] == "sentence"
+    assert str(semantics.attributes["irrelevant_occurrence_positions"]).isdigit()
     # guard 事件：TD-446 只读一致性 + AI-04 剔除
     assert len(guard_sink.events) == 2
     assert guard_sink.events[0]["direction"] == "output"
@@ -603,6 +639,7 @@ async def test_citation_semantic_filter_removes_irrelevant() -> None:
     assert guard_sink.events[1]["direction"] == "output"
     assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
     assert guard_sink.events[1]["results"][0].severity == "low"
+    assert "局部上下文" in guard_sink.events[1]["results"][0].reason
 
 
 @pytest.mark.asyncio
@@ -626,6 +663,37 @@ async def test_citation_fail_open_when_checker_raises() -> None:
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1, 2]  # fail-open：全部保留
     assert guard_sink.events == []
+
+
+@pytest.mark.asyncio
+async def test_citation_fail_open_when_checker_result_is_malformed() -> None:
+    """checker 返回结构异常 → citation 仍按正文解析保留（A7 防线）。"""
+
+    retriever = StubRetriever(
+        evidence=[evidence("c1", "请假需班主任审批。"), evidence("c2", "三天内提交。")],
+    )
+    fake = FakeLlm(
+        stream_scripts=[[
+            LlmStreamEvent(kind="delta", text_delta="请假需审批 [1]，三天内提交 [2]。"),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+    guard_sink = CaptureGuardSink()
+    loop, sink = _build_loop_with(
+        fake,
+        retriever,
+        ref_checker=StubRefChecker(malformed=True),
+        guard_sink=guard_sink,
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="请假流程",
+    ))
+
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [citation["index"] for citation in citations] == [1, 2]
+    assert guard_sink.events == []
+    assert all(span.name != "ref_semantics" for span in sink.turns[-1].spans)
+
 
 @pytest.mark.asyncio
 async def test_citation_zero_refs_emits_no_citation() -> None:

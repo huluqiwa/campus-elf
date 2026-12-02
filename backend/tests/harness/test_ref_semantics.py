@@ -8,9 +8,15 @@ import pytest
 
 from app.harness.ref_semantics import (
     EmbedPort,
+    RefCheckResult,
+    RefOccurrenceVerdict,
     RefSemanticChecker,
+    RefVerdict,
     cosine_similarity,
+    local_reference_contexts,
     parse_cited,
+    parse_reference_occurrences,
+    select_reference_citations,
     unbound_citation_indices,
 )
 from app.kb.chat_retrieval import ChatEvidence
@@ -78,6 +84,291 @@ def test_unbound_citation_indices_reports_markers_missing_from_final_citations()
     assert unbound_citation_indices("见 [9]（超界由哨兵处理）", 4, []) == []
 
 
+def test_parse_reference_occurrences_keeps_each_position_and_bounds() -> None:
+    """TD-449：重复、全角与超界标记按出现位置保留，超界防御性过滤。"""
+
+    text = "甲 [1]。乙 ［2］。丙 [1]。丁 [9]。"
+    occurrences = parse_reference_occurrences(text, evidence_count=2)
+
+    assert [item.index for item in occurrences] == [1, 2, 1]
+    assert [(item.start, item.end) for item in occurrences] == [
+        (text.index("[1]"), text.index("[1]") + 3),
+        (text.index("［2］"), text.index("［2］") + 3),
+        (text.index("[1]", text.index("[1]") + 1), text.index("[1]", text.index("[1]") + 1) + 3),
+    ]
+
+
+def test_local_reference_contexts_use_each_sentence_without_markers() -> None:
+    """TD-449：多主题答案按句提取，不复用整段混合向量。"""
+
+    answer = "差旅报销需提交申请 [1]。宿舍门禁在 22:30 关闭 [2]。"
+    contexts = local_reference_contexts(answer, evidence_count=2)
+
+    assert [(item.index, item.mode, item.text) for item in contexts] == [
+        (1, "sentence", "差旅报销需提交申请。"),
+        (2, "sentence", "宿舍门禁在 22:30 关闭。"),
+    ]
+
+
+def test_local_reference_contexts_expand_short_reference_sentence() -> None:
+    """TD-449：引用尾注句过短时，纳入同段相邻句以保留指代对象。"""
+
+    answer = "差旅报销需要发票和审批单。详见 [1]。"
+    contexts = local_reference_contexts(answer, evidence_count=1)
+
+    assert len(contexts) == 1
+    assert contexts[0].mode == "neighbor_sentence"
+    assert contexts[0].text == "差旅报销需要发票和审批单。详见。"
+
+
+def test_local_reference_contexts_keep_markdown_list_item() -> None:
+    """TD-449：列表项包含续行，只取当前项而不串入下一项。"""
+
+    answer = "办理步骤：\n- 提交申请 [1]\n  附上发票。\n- 等待审批。"
+    contexts = local_reference_contexts(answer, evidence_count=1)
+
+    assert len(contexts) == 1
+    assert contexts[0].mode == "list_item"
+    assert contexts[0].text == "- 提交申请\n  附上发票。"
+
+
+def test_local_reference_contexts_include_table_header_and_current_row_only() -> None:
+    """TD-449：表格引用携带表头解释，不混入其他数据行。"""
+
+    answer = (
+        "| 项目 | 要求 |\n"
+        "|---|---|\n"
+        "| 报销 | 需要发票 [1] |\n"
+        "| 门禁 | 22:30 关闭 [2] |"
+    )
+    contexts = local_reference_contexts(answer, evidence_count=2)
+
+    assert [(item.index, item.mode, item.text) for item in contexts] == [
+        (
+            1,
+            "table",
+            "| 项目 | 要求 |\n|---|---|\n| 报销 | 需要发票 |",
+        ),
+        (
+            2,
+            "table",
+            "| 项目 | 要求 |\n|---|---|\n| 门禁 | 22:30 关闭 |",
+        ),
+    ]
+
+
+def test_local_reference_contexts_accept_gfm_table_with_edge_pipes_omitted() -> None:
+    """TD-449 审查 Minor：合法 GFM 表可省略首尾管道，仍须携带表头。"""
+
+    answer = (
+        "项目 | 要求\n"
+        ":--- | ---:\n"
+        "报销 | 需要发票 [1]\n"
+        "门禁 | 22:30 关闭"
+    )
+    contexts = local_reference_contexts(answer, evidence_count=1)
+
+    assert len(contexts) == 1
+    assert contexts[0].mode == "table"
+    assert contexts[0].text == "项目 | 要求\n:--- | ---:\n报销 | 需要发票"
+
+
+def test_local_reference_contexts_keep_boundary_margins() -> None:
+    """TD-449 审查 Minor：超长窗口保留标记左右各至少 16 个码点。"""
+
+    left_answer = "，" + "L" * 15 + " [1] " + "R" * 700
+    right_answer = "L" * 700 + "[1]" + "R" * 16
+
+    left_context = local_reference_contexts(left_answer, evidence_count=1)[0]
+    right_context = local_reference_contexts(right_answer, evidence_count=1)[0]
+
+    assert left_context.mode == "bounded"
+    assert left_context.text.startswith("L" * 15 + " ")
+    assert right_context.mode == "bounded"
+    assert right_context.text.endswith("R" * 16)
+
+
+def test_local_reference_contexts_near_content_edges_keeps_text() -> None:
+    """TD-449 审查 Minor：内容接近窗口边缘时不越界且保留两侧正文。"""
+
+    answer = "L" * 590 + "[1]" + "R" * 9
+    context = local_reference_contexts(answer, evidence_count=1)[0]
+
+    assert context.mode == "bounded"
+    assert "[1]" not in context.text
+    assert context.text.startswith("L")
+    assert context.text.endswith("R")
+
+
+def test_pipe_prose_without_gfm_separator_is_not_table() -> None:
+    """TD-449 复审 Major：普通含管道正文不得被误判为 GFM 表格。"""
+
+    single = local_reference_contexts("输入 | 输出 [1]。后续文本。", evidence_count=1)[0]
+    multi = local_reference_contexts(
+        "Line A | value A.\nLine B | value B.\nLine C | needs [1].",
+        evidence_count=1,
+    )[0]
+
+    assert single.mode == "sentence"
+    assert single.text == "输入 | 输出。"
+    assert multi.mode == "sentence"
+    assert multi.text == "Line C | needs."
+
+
+def test_local_reference_contexts_recognize_cr_only_line_breaks() -> None:
+    """TD-449 三轮 Minor：CR-only 行尾也必须保持局部句边界。"""
+
+    context = local_reference_contexts("目标内容 [1]\r无关后续", evidence_count=1)[0]
+
+    assert context.mode == "sentence"
+    assert context.text == "目标内容"
+
+
+def test_select_reference_citations_rejects_malformed_occurrences() -> None:
+    """TD-449 审查 Minor：checker 返回结构异常须抛出，由调用方统一 fail-open。"""
+
+    malformed = RefVerdict(
+        index=1,
+        chunk_id="c1",
+        similarity=0.9,
+        relevant=True,
+        occurrences=None,  # type: ignore[arg-type]
+        occurrence_count=1,
+        irrelevant_occurrence_count=0,
+        context_modes=("sentence",),
+    )
+    result = RefCheckResult(
+        cited=[1], verdicts=[malformed], removed=[], checked=True,
+    )
+
+    with pytest.raises(TypeError, match="occurrences must be a tuple"):
+        select_reference_citations("回答 [1]。", 1, result)
+
+
+def test_select_reference_citations_rejects_invalid_numeric_fields() -> None:
+    """TD-449 复审 Minor：数值字段与最小出现次数在 fail-open 边界内校验。"""
+
+    occurrence = RefOccurrenceVerdict(
+        index=1,
+        position=5,
+        mode="sentence",
+        similarity=0.9,
+        relevant=True,
+    )
+    zero_count = RefVerdict(
+        index=1,
+        chunk_id="c1",
+        similarity=0.9,
+        relevant=True,
+        occurrences=(occurrence,),
+        occurrence_count=0,
+        irrelevant_occurrence_count=0,
+        context_modes=("sentence",),
+    )
+    bad_similarity = RefVerdict(
+        index=1,
+        chunk_id="c1",
+        similarity="0.9",  # type: ignore[arg-type]
+        relevant=True,
+        occurrences=(occurrence,),
+        occurrence_count=1,
+        irrelevant_occurrence_count=0,
+        context_modes=("sentence",),
+    )
+    bad_index_type = RefVerdict(
+        index=True,
+        chunk_id="c1",
+        similarity=0.9,
+        relevant=True,
+        occurrences=(occurrence,),
+        occurrence_count=1,
+        irrelevant_occurrence_count=0,
+        context_modes=("sentence",),
+    )
+    bad_count_type = RefVerdict(
+        index=1,
+        chunk_id="c1",
+        similarity=0.9,
+        relevant=True,
+        occurrences=(occurrence,),
+        occurrence_count=1.0,  # type: ignore[arg-type]
+        irrelevant_occurrence_count=0,
+        context_modes=("sentence",),
+    )
+
+    with pytest.raises(ValueError, match="occurrence_count is inconsistent"):
+        select_reference_citations(
+            "回答 [1]。",
+            1,
+            RefCheckResult(cited=[1], verdicts=[zero_count], removed=[], checked=True),
+        )
+    with pytest.raises(TypeError, match="similarity must be a finite number"):
+        select_reference_citations(
+            "回答 [1]。",
+            1,
+            RefCheckResult(cited=[1], verdicts=[bad_similarity], removed=[], checked=True),
+        )
+    with pytest.raises(TypeError, match="index must be a positive integer"):
+        select_reference_citations(
+            "回答 [1]。",
+            1,
+            RefCheckResult(cited=[1], verdicts=[bad_index_type], removed=[], checked=True),
+        )
+    with pytest.raises(TypeError, match="occurrence_count must be an integer"):
+        select_reference_citations(
+            "回答 [1]。",
+            1,
+            RefCheckResult(cited=[1], verdicts=[bad_count_type], removed=[], checked=True),
+        )
+
+
+@pytest.mark.asyncio
+async def test_check_pure_marker_context_is_removed_conservatively() -> None:
+    """TD-449：纯标记没有实质上下文 → sim=0，保守剔除且只嵌入证据文本。"""
+
+    checker, embedder = _make_checker({"证据。": [1.0, 0.0]}, min_similarity=0.7)
+    ev = [evidence("c1", "证据。")]
+
+    contexts = local_reference_contexts("[1]", evidence_count=1)
+    result = await checker.check("[1]", ev)
+
+    assert contexts[0].text == ""
+    assert embedder.calls == [["证据。"]]
+    assert result.verdicts[0].relevant is False
+    assert result.verdicts[0].similarity == 0.0
+    assert [verdict.index for verdict in result.removed] == [1]
+
+
+def test_local_reference_contexts_prefer_nearby_text_boundaries() -> None:
+    """TD-449：超长窗口附近有标点时，避免从词语/长段中间硬切。"""
+
+    answer = (
+        "甲" * 520 + "，" + "乙" * 300 + " [1] "
+        + "丙" * 280 + "，" + "丁" * 400
+    )
+    contexts = local_reference_contexts(answer, evidence_count=1)
+
+    assert contexts[0].mode == "bounded"
+    assert len(contexts[0].text) <= 600
+    assert contexts[0].text.startswith("乙")
+    assert contexts[0].text.endswith("，")
+    assert "甲" not in contexts[0].text
+    assert "丁" not in contexts[0].text
+
+
+def test_local_reference_contexts_bound_long_unpunctuated_paragraph() -> None:
+    """TD-449：无标点超长文本以标记为中心有界截取，且不跨空行。"""
+
+    answer = "前文内容" * 300 + " [1] " + "后文内容" * 300
+    contexts = local_reference_contexts(answer, evidence_count=1)
+
+    assert len(contexts) == 1
+    assert contexts[0].mode == "bounded"
+    assert len(contexts[0].text) <= 600
+    assert "前文内容" in contexts[0].text
+    assert "后文内容" in contexts[0].text
+
+
 # ---- 余弦 ----
 
 
@@ -96,7 +387,6 @@ async def test_check_all_relevant_keeps_every_citation() -> None:
 
     topic_a = [1.0, 0.0]
     table = {
-        "报销需要发票 [1]。审批单要提前交 [2]。": topic_a,
         "报销需要发票。": topic_a,
         "审批单要提前交。": topic_a,
     }
@@ -109,7 +399,85 @@ async def test_check_all_relevant_keeps_every_citation() -> None:
     assert result.removed == []
     assert all(v.relevant for v in result.verdicts)
     assert embedder.calls == [
-        ["报销需要发票 [1]。审批单要提前交 [2]。", "报销需要发票。", "审批单要提前交。"],
+        ["报销需要发票。", "审批单要提前交。", "报销需要发票。", "审批单要提前交。"],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_check_multitopic_uses_local_contexts_instead_of_mixed_answer() -> None:
+    """TD-449：整段混合答案无法代表各主题时，局部句仍保留对应引用。"""
+
+    topic_a = [1.0, 0.0]
+    topic_b = [0.0, 1.0]
+    table = {
+        "报销需要发票。": topic_a,
+        "宿舍门禁在 22:30 关闭。": topic_b,
+    }
+    checker, embedder = _make_checker(table)
+    ev = [
+        evidence("c1", "报销需要发票。"),
+        evidence("c2", "宿舍门禁在 22:30 关闭。"),
+    ]
+
+    result = await checker.check(
+        "报销需要发票 [1]。宿舍门禁在 22:30 关闭 [2]。", ev,
+    )
+
+    assert result.removed == []
+    assert [item.index for item in result.verdicts] == [1, 2]
+    assert embedder.calls == [
+        [
+            "报销需要发票。",
+            "宿舍门禁在 22:30 关闭。",
+            "报销需要发票。",
+            "宿舍门禁在 22:30 关闭。",
+        ],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_check_repeated_evidence_requires_every_occurrence_relevant() -> None:
+    """TD-449：同一证据一处相关不能掩盖另一处无关。"""
+
+    table = {
+        "报销流程。": [1.0, 0.0],
+        "今天天气晴朗。": [0.0, 1.0],
+    }
+    checker, _ = _make_checker(table, min_similarity=0.4)
+    ev = [evidence("c1", "报销流程。")]
+
+    result = await checker.check("报销流程 [1]。今天天气晴朗 [1]。", ev)
+
+    assert [item.index for item in result.removed] == [1]
+    verdict = result.verdicts[0]
+    assert verdict.relevant is False
+    assert verdict.occurrence_count == 2
+    assert verdict.irrelevant_occurrence_count == 1
+    assert verdict.similarity == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_check_multiple_markers_in_sentence_share_one_context_embedding() -> None:
+    """TD-449：同句多个标记共享一次上下文嵌入，各自比较各自证据。"""
+
+    shared = [0.8, 0.6]
+    table = {
+        "报销要提交发票，审批单要提前交。": shared,
+        "报销要提交发票。": shared,
+        "审批单要提前交。": shared,
+    }
+    checker, embedder = _make_checker(table, min_similarity=0.7)
+    ev = [evidence("c1", "报销要提交发票。"), evidence("c2", "审批单要提前交。")]
+
+    result = await checker.check("报销要提交发票 [1]，审批单要提前交 [2]。", ev)
+
+    assert result.removed == []
+    assert embedder.calls == [
+        [
+            "报销要提交发票，审批单要提前交。",
+            "报销要提交发票。",
+            "审批单要提前交。",
+        ],
     ]
 
 
@@ -118,8 +486,8 @@ async def test_check_irrelevant_removed() -> None:
     """幻觉引用：[2] 与答案语义无关（正交）→ removed；verdicts 保留判定明细。"""
 
     table = {
-        "报销流程 [1]。考勤打卡 [2]。": [1.0, 0.0],
         "报销流程。": [1.0, 0.0],
+        "考勤打卡。": [1.0, 0.0],
         "考勤打卡时间。": [0.0, 1.0],
     }
     checker, _ = _make_checker(table)
@@ -132,6 +500,17 @@ async def test_check_irrelevant_removed() -> None:
     assert result.verdicts[1].relevant is False
     assert result.verdicts[1].similarity == pytest.approx(0.0, abs=1e-6)
     assert result.verdicts[1].chunk_id == "c2"
+
+
+@pytest.mark.asyncio
+async def test_check_embed_error_propagates_to_caller() -> None:
+    """TD-449：checker 不吞嵌入异常，由 loop 的统一 fail-open 路径处理。"""
+
+    checker, _ = _make_checker({}, fail=True)
+    ev = [evidence("c1", "报销流程。")]
+
+    with pytest.raises(RuntimeError, match="embedder boom"):
+        await checker.check("报销流程 [1]。", ev)
 
 
 @pytest.mark.asyncio
@@ -156,8 +535,8 @@ async def test_check_nav_entry_exempt_from_semantic_check() -> None:
     """
 
     table = {
-        "报销流程 [1]。考勤打卡 [2]。入口 [3]。": [1.0, 0.0],
         "报销流程。": [1.0, 0.0],
+        "考勤打卡。": [1.0, 0.0],
         "考勤打卡时间。": [0.0, 1.0],
     }
     checker, embedder = _make_checker(table)
@@ -172,7 +551,7 @@ async def test_check_nav_entry_exempt_from_semantic_check() -> None:
     assert result.cited == [1, 2, 3]
     # 只嵌入答案 + 两个 KB 块（nav 豁免不进嵌入批次）
     assert embedder.calls == [
-        ["报销流程 [1]。考勤打卡 [2]。入口 [3]。", "报销流程。", "考勤打卡时间。"],
+        ["报销流程。", "考勤打卡。", "报销流程。", "考勤打卡时间。"],
     ]
     assert [v.index for v in result.removed] == [2]
     nav_verdict = result.verdicts[2]
@@ -191,6 +570,7 @@ def test_min_similarity_bounds_validated() -> None:
 def test_embed_port_protocol_satisfied_by_fake() -> None:
     assert isinstance(FakeEmbedder(table={}), EmbedPort)
 
+
 @pytest.mark.asyncio
 async def test_check_similarity_equal_threshold_is_relevant() -> None:
     """sim 恰等于阈值 → 相关（>= 判据，简报 §5 步 1 的边界弧）。
@@ -199,7 +579,7 @@ async def test_check_similarity_equal_threshold_is_relevant() -> None:
     """
 
     table = {
-        "答案 [1]。": [1.0, 0.0],
+        "答案。": [1.0, 0.0],
         "答案块。": [1.0, 0.0],
     }
     checker, _ = _make_checker(table, min_similarity=1.0)

@@ -513,22 +513,52 @@ async def test_think_llm_error_maps_to_error_event() -> None:
 class StubRefChecker:
     """AI-04 stub：按 chunk_id 黑名单判无关。"""
 
-    def __init__(self, *, irrelevant: set[str] | None = None) -> None:
+    def __init__(
+        self, *, irrelevant: set[str] | None = None, malformed: bool = False,
+    ) -> None:
         self._irrelevant = irrelevant or set()
+        self._malformed = malformed
         self.min_similarity = 0.4
 
     async def check(self, answer_text: str, evidence: list[Any]) -> Any:
-        from app.harness.ref_semantics import RefCheckResult, RefVerdict, parse_cited
+        from app.harness.ref_semantics import (
+            RefCheckResult,
+            RefOccurrenceVerdict,
+            RefVerdict,
+            parse_cited,
+            parse_reference_occurrences,
+        )
 
         cited = parse_cited(answer_text, len(evidence))
+        if self._malformed:
+            return object()
         verdicts = []
         removed = []
         for index in cited:
             ev = evidence[index - 1]
             relevant = ev.chunk_id not in self._irrelevant
+            occurrence_verdicts = tuple(
+                RefOccurrenceVerdict(
+                    index=index,
+                    position=occurrence.start,
+                    mode="sentence",
+                    similarity=0.9 if relevant else 0.1,
+                    relevant=relevant,
+                )
+                for occurrence in parse_reference_occurrences(
+                    answer_text, len(evidence),
+                )
+                if occurrence.index == index
+            )
             verdict = RefVerdict(
-                index=index, chunk_id=ev.chunk_id,
-                similarity=0.9 if relevant else 0.1, relevant=relevant,
+                index=index,
+                chunk_id=ev.chunk_id,
+                similarity=0.9 if relevant else 0.1,
+                relevant=relevant,
+                occurrences=occurrence_verdicts,
+                occurrence_count=len(occurrence_verdicts),
+                irrelevant_occurrence_count=0 if relevant else len(occurrence_verdicts),
+                context_modes=("sentence",),
             )
             verdicts.append(verdict)
             if not relevant:
@@ -579,9 +609,59 @@ async def test_react_citation_filter_removes_irrelevant() -> None:
     semantics = next(s for s in verify_spans if s.name == "ref_semantics")
     assert consistency.attributes == {"unbound_count": 1, "unbound_indices": "2"}
     assert semantics.attributes["removed"] == 1
+    assert semantics.attributes["non_nav_occurrence_count"] == 2
+    assert semantics.attributes["removed_indices"] == "2"
+    assert semantics.attributes["removed_context_modes"] == "sentence"
+    assert str(semantics.attributes["irrelevant_occurrence_positions"]).isdigit()
     assert len(guard_sink.events) == 2
     assert guard_sink.events[0]["results"][0].rule == "output.ref_consistency"
     assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
+    assert "局部上下文" in guard_sink.events[1]["results"][0].reason
+
+
+@pytest.mark.asyncio
+async def test_react_citation_fail_open_when_checker_result_is_malformed() -> None:
+    """checker 返回结构异常 → citation 仍按正文解析保留（A7 防线）。"""
+
+    retriever = StubRetriever(
+        evidence=[evidence("c1", "报销需发票。"), evidence("c2", "考勤时间。")],
+    )
+    fake = FakeLlm(
+        complete_scripts=[
+            kb_response(
+                [tool_call("kb.search", json.dumps({"query": "差旅报销"}, ensure_ascii=False))]
+            ),
+            kb_response(text="DONE"),
+        ],
+        stream_scripts=[[
+            LlmStreamEvent(kind="delta", text_delta="报销需发票 [1]。考勤见 [2]。"),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+
+    class _CaptureGuardSink:
+        def __init__(self) -> None:
+            self.events: list[dict[str, Any]] = []
+
+        def append(self, **kwargs: Any) -> None:
+            self.events.append(kwargs)
+
+    guard_sink = _CaptureGuardSink()
+    loop, sink, _audit = build_loop(
+        fake,
+        retriever,
+        ref_checker=StubRefChecker(malformed=True),
+        guard_events_sink=guard_sink,
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="差旅报销", route=two_intent_route(),
+    ))
+
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [citation["index"] for citation in citations] == [1, 2]
+    assert guard_sink.events == []
+    assert all(span.name != "ref_semantics" for span in sink.turns[-1].spans)
 
 
 def five_intent_route() -> RouterOutcome:

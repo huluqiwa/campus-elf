@@ -1601,3 +1601,16 @@
 - **首轮独立审查：0 Blocker / 0 Major / 2 Minor，CHANGES_REQUIRED。** Minor：槽位 1 无效运行误写为 12/20 无 citation，实际产物为 20/20 零 citation（17 次 `SAFETY_UNAVAILABLE`、3 次 `REFUSAL`，仅 2/20 误通过）；`overall` 与 `refusal` 阈值合并成 95%，遗漏 overall 的 85%。
 - **修复与聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 运行证据已按产物纠正并注明 401/熔断来自 backend 容器日志；结果表拆为 overall 85% 与 refusal 95%。逐条结果、正文标记/`citation.index`、TD-444 前后通过变化和 SHA-256 均复核一致。
 - **复评结论**：`strict-repeat-v1` 严格 5 轮、`diagnostic_only=true`，refusal **12/20=60%**；003/018 转通过，001/006 转失败。001/006/010/020 的未绑定编号均由确定性门禁拦截，TD-446 真实链路生效；不宣称 A12 达标或 M4 退出，TD-449 仍未完成。
+
+### M4-A12-REFUSAL / TD-449 引用语义按局部上下文校验（首轮至第三轮审查）
+
+- 日期：2026-12-02。范围：`feature/TD-449-local-ref-context`，基线 `main @ 423d13b`；首轮对象为当时 staged diff（3 生产 + 4 测试 + 5 文档，共 12 文件），简报 `docs/design-briefs/M4-A12-TD449-local-ref-context.md`。
+- **首轮独立审查：0 Blocker / 0 Major / 4 Minor，PASS。** 4 项：①GFM 表省略首尾管道时未识别表头；②新增 span/guard 观测读取位于 `_resolve_citations()` 的 `try` 外，异常 checker 返回结构可绕过 fail-open；③handoff/README 未同步；④纯标记空上下文与 600 码点窗口侧边余量口径未固化。
+- **修复**：新增公共 `select_reference_citations()`，在两条 loop 的同一 fail-open 边界内校验 checker 结果并派生保留/剔除集合；表格行允许省略首尾管道；纯 `[n]` 明确为空上下文、`sim=0` 保守剔除且不嵌入空串；有界窗口按标记起止位置保证左右至少 16 个 Unicode 码点；补对应单测并回写文档。
+- **复测**：3 个受影响 harness 文件 **101 passed**；完整 harness + 真实 TEI BS-M4-06 **796 passed / 1 skipped / 15.93s**；`ruff check app tests scripts alembic` 通过、`mypy --no-incremental app tests`（348 files）通过、bandit（app/alembic）exit 0、`alembic check` 为 No new upgrade operations 且 `git diff --check` 通过。
+- **第二轮独立聚焦复审：0 Blocker / 1 Major / 4 Minor，CHANGES_REQUIRED。** Major：表格检测只检查当前行是否含管道，普通多行管道正文会被误判为 GFM 表格并丢失中间行。Minor 集中在 checker 异常返回值结构校验不足、`occurrence_count` 与“非 nav 出现次数”语义混淆、ReAct 缺少真实 guard/span 业务覆盖，以及测试固化了 Qdrant 混合检索编号顺序。
+- **第二轮修复**：GFM 表格识别要求真实分隔行且支持省略首尾管道；普通管道正文回退句级上下文；`select_reference_citations()` 在 fail-open 边界内校验有限数值、布尔、出现次数、索引与上下文模式一致性；span 字段改为 `non_nav_occurrence_count`；FastPath/ReAct 业务脚本从本轮 `format_evidence()` 解析真实编号，并补 ReAct 真实 guard/span 弧。
+- **第二轮后复测**：3 个受影响 harness 文件 + 真实 PG/Qdrant/TEI BS-M4-06 **106 passed / 49.58s**；其中 Streaming FastPath 四弧和 ReAct 动态证据编号均通过真实业务链。`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（348 files）、bandit（app/alembic）、`alembic check` 与 `git diff --check` 通过。
+- **第三轮独立聚焦复审：0 Blocker / 0 Major / 4 Minor，PASS。** 独立复跑 `ruff`、`mypy`（348 files）、三个 harness 文件（104 passed）与 `git diff --check`；BS-M4-06 收集 2 例，与主流程 106 合计口径一致。确认 GFM 表格须真实分隔行、普通管道正文回退句级、checker 结构异常在同一 fail-open 边界内保留正文引用且不写语义 span/guard、重复序号聚合与一次去重批量嵌入正确；FastPath 四弧和 ReAct guard/span 真实业务弧已消除检索编号顺序依赖；guard/span/日志不含正文、证据或 PII。
+- **第三轮 Minor 处置**：严格整数校验和 CR-only 行尾边界已修复并补测；非标准表格/嵌套列表退化登记 TD-451，真实改写引用覆盖登记 TD-452，同 chunk 多事实稀释归 TD-450。健壮性修改后最终合并测试升为 **107 passed / 49.91s**。
+- **当前状态**：三轮审查均无 Blocker/Major；代码与文档已具备提交、推送和 PR CI 条件，但合并仍须用户单独授权。上述证据不宣称 A12 达标，也不构成 M4 退出。
