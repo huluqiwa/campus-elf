@@ -1,6 +1,6 @@
 # M4-A12 TD-449 — 引用语义按局部上下文校验实现前设计简报
 
-> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**用户已确认开始编写简报；方案待用户确认后才能编码**。
+> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**用户已确认方案 C；首轮 0 Blocker / 0 Major / 4 Minor、第二轮 0 Blocker / 1 Major / 4 Minor、第三轮 0 Blocker / 0 Major / 4 Minor PASS；第三轮两项健壮性 Minor 已修复，另外两项登记 TD-451/TD-452；最终合并测试 107 passed；待提交、PR CI 与合并授权**。
 > 背景：TD-446 合入后 refusal 20 条严格 5 轮复评仍为 12/20=60%。001/006/010/020 的正文 `[n]` 与最终 `citation.index` 不一致，其中部分合法局部引用被整段答案语义校验误删。
 
 ## 1. 目标与验收
@@ -198,7 +198,8 @@ parse_reference_occurrences(answer_text, evidence_count)
 - checker 的嵌入异常仍原样抛出，由快路径/ReAct 现有 `except` 记录 warning 并按正文引用 fail-open；
 - 局部上下文提取是纯字符串操作，不吞异常；若实现缺陷导致异常，也走同一 fail-open，避免聊天硬失败；
 - 空白答案没有标记时直接返回空结果，不调用嵌入；
-- 只有引用标记、没有实质上下文时，仍按第 5.2 节段落/窗口规则生成可嵌入文本；不得用固定常量冒充相关证据。
+- 只有引用标记、没有实质上下文时，规范化上下文为空串；按 `similarity=0.0` 保守剔除该 citation。空串不进入嵌入批次，也不得用固定常量冒充相关证据；
+- checker 返回值结构异常（例如 verdict/occurrence 字段缺失或计数不一致）在调用方统一 fail-open，按正文可解析引用保留 citation，避免观测代码中断已开始流式的回合。
 
 ### 5.5 可观测性
 
@@ -209,9 +210,9 @@ parse_reference_occurrences(answer_text, evidence_count)
   - `checked`: verdict 数；
   - `removed`: 被剔序号数；
   - `min_similarity`: 阈值；
-  - `occurrence_count`: 非 nav 引用出现位置总数；
+  - `non_nav_occurrence_count`: 非 nav 引用出现位置总数；
   - `removed_indices`: 逗号分隔序号；
-  - `removed_context_modes`: 逗号分隔的 `sentence/list_item/table/paragraph_window` 等模式；
+  - `removed_context_modes`: 逗号分隔的 `sentence/neighbor_sentence/list_item/table/paragraph/bounded` 等模式；
   - `irrelevant_occurrence_positions`: 只记录脱敏后的字符位置或出现次序，不记录正文。
 - 不记录上下文文本、chunk 文本、问题正文、用户身份或 PII。
 - `output.ref_consistency` 仍按 TD-446 在语义结果之后比较正文标记与最终 citation.index。
@@ -282,9 +283,10 @@ parse_reference_occurrences(answer_text, evidence_count)
 
 ## 9. 预判技术债
 
-- **TD-450（新增，候选）**：句子/段落的确定性边界无法理解跨空行远指代、同义改写的复杂否定或多跳推理。影响是局部引用可能误删或误留少量边界样本。建议动作：若 TD-449 真实复评仍显示系统误差，以 BGE reranker 或独立 claim-evidence verifier 做离线探针对比，再决定是否进入主链。去向：M4-A12 后续评估点；在进入主链前不改 95% 门槛。
-- 表格/列表依赖 Markdown 结构信号；非标准表格、嵌套列表仍可能退化到段落窗口。由单测覆盖并保留为模式统计，不把未知模式静默当成相关。
-- 同一 chunk 可能包含多个事实，局部句与整 chunk 余弦仍可能被 chunk 内其他事实稀释。本点保持现有“答案局部 vs chunk 全文”协议，不在未评估前拆分证据文本。
+- **TD-450（已登记，已延后）**：句子/段落的确定性边界无法理解跨空行远指代、同义改写的复杂否定或多跳推理。影响是局部引用可能误删或误留少量边界样本。建议动作：若 TD-449 真实复评仍显示系统误差，以 BGE reranker 或独立 claim-evidence verifier 做离线探针对比，再决定是否进入主链。去向：M4-A12 后续评估点；在进入主链前不改 95% 门槛。
+- **TD-451（已登记，已采纳）**：表格/列表依赖 Markdown 结构信号；非标准表格、嵌套列表仍可能退化到段落窗口。由模式统计保留，不把未知模式静默当成相关。去向：TD-449 合入后的 M4-A12 refusal 复评；若出现系统误差再扩展解析并补真实 TEI 边界样本。
+- **TD-450（已登记，已延后）**：同一 chunk 可能包含多个事实，局部句与整 chunk 余弦仍可能被 chunk 内其他事实稀释。本点保持现有“答案局部 vs chunk 全文”协议，不在未评估前拆分证据文本。
+- **TD-452（已登记，已采纳）**：当前真实“全部保留”弧使用证据原句拼答案，接近自相似；定向 M4-A12 refusal 复评至少补一条真实改写回答的有效引用全保留断言，不把 CI 绑定到外部模型调用。
 
 ## 10. 回滚与风险
 
@@ -304,3 +306,16 @@ parse_reference_occurrences(answer_text, evidence_count)
 3. 独立审查无 Blocker/Major；修复后复跑受影响测试与业务链。
 4. PR CI 全绿；经用户单独授权后才可 squash/rebase 合并。
 5. 合入后跑 refusal 20 条严格 5 轮诊断复评，更新 handoff/README；在达到 95% 且全部门禁通过前，不宣称 A12 达标或 M4 退出。
+
+## 12. 实现结果与门禁证据（2026-12-02）
+
+- 已实现 `parse_reference_occurrences`、`local_reference_contexts` 与逐出现位置 verdict；普通句、相邻句、列表项、表格行+表头、段落和 600 码点有界窗口均去除引用标记后进入语义比较。
+- 同一规范化上下文只嵌入一次，证据文本按出现序号去重；一次 `EmbedPort.embed(...)` 批量调用完成全部比较。`nav:` 不进入嵌入。同一序号聚合为所有出现位置均相关才保留，相似度取最小值。
+- 两条 loop 的 citation 集合、`output.ref_irrelevant`、`output.ref_consistency` 与 verify span 落库一致；新增 span 字段只记录 `non_nav_occurrence_count`、序号、模式、位置和阈值，不记录答案上下文或证据正文。
+- 真实 TEI 业务回归：多主题合法引用 `[1]`/`[2]` 实测相似度为 `0.866718`/`0.864209`；局部幻觉、全失效和同一 chunk 一处相关一处无关均按预期剔除，正文保留且 guard/span 副作用正确。
+- 首轮独立审查为 **0 Blocker / 0 Major / 4 Minor**。已修复：GFM 表格省略首尾管道时仍识别表头；checker 异常返回结构纳入两条 loop 的统一 fail-open；纯标记空上下文明确为保守剔除；600 码点窗口按标记起止位置保留两侧至少 16 个码点。
+- 第二轮聚焦复审为 **0 Blocker / 1 Major / 4 Minor，CHANGES_REQUIRED**。Major：仅凭正文含 `|` 会把普通多行管道正文误判为 GFM 表格并丢弃中间行。已改为必须存在真实 GFM 分隔行；同时补齐 checker 数值、布尔、数量、索引和模式结构校验，补右侧窗口与异常返回值覆盖，将 span 字段改为 `non_nav_occurrence_count`，并新增 ReAct 真实 guard/span 业务弧、改为按本轮真实证据编号生成脚本以消除检索顺序依赖。
+- 第三轮独立聚焦复审为 **0 Blocker / 0 Major / 4 Minor，PASS**。独立复跑 ruff、mypy（348 files）、三个 harness 文件 104 passed 与 diff check；BS-M4-06 收集 2 例，与主流程 106 合计口径一致。审查确认 GFM 必须真实分隔行、普通管道正文回退句级、malformed checker 统一 fail-open、重复序号聚合和 FastPath/ReAct 副作用一致。
+- 第三轮 Minor 处置：严格整数校验与 CR-only 行尾边界已修复并补测；非标准表格/嵌套列表退化登记 TD-451，真实改写覆盖登记 TD-452；同 chunk 多事实稀释归 TD-450。
+- 修复后最终合并门禁：3 个受影响 harness 文件 + 真实 PG/Qdrant/TEI BS-M4-06 **107 passed / 49.91s**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（348 files）、bandit（app/alembic）、`alembic check` 与 `git diff --check` 通过。
+- 当前只剩提交/推送与 PR CI；本节证据不构成 A12 达标、M4 退出或合并授权。合入后仍须按 §11 跑 refusal 20 条严格 5 轮诊断复评。

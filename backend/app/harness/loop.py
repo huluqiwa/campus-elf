@@ -53,6 +53,8 @@ from app.harness.ref_semantics import (
     RefSemanticChecker,
     RefVerdict,
     parse_cited,
+    parse_reference_occurrences,
+    select_reference_citations,
     unbound_citation_indices,
 )
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
@@ -619,6 +621,26 @@ class FastPathLoop:
                 )
                 recorder.record_span(spans[-1])
             if removed_verdicts:
+                non_nav_occurrence_count = sum(
+                    1
+                    for item in parse_reference_occurrences(
+                        answer_text, len(evidence),
+                    )
+                    if not evidence[item.index - 1].chunk_id.startswith("nav:")
+                )
+                removed_context_modes = tuple(
+                    dict.fromkeys(
+                        mode
+                        for verdict in removed_verdicts
+                        for mode in verdict.context_modes
+                    )
+                )
+                irrelevant_positions = tuple(
+                    occurrence.position
+                    for verdict in removed_verdicts
+                    for occurrence in verdict.occurrences
+                    if not occurrence.relevant
+                )
                 spans.append(
                     TraceSpan(
                         trace_id=trace_id_resolved,
@@ -635,6 +657,14 @@ class FastPathLoop:
                                 if self._ref_checker is not None
                                 else None
                             ),
+                            "non_nav_occurrence_count": non_nav_occurrence_count,
+                            "removed_indices": ",".join(
+                                str(verdict.index) for verdict in removed_verdicts
+                            ),
+                            "removed_context_modes": ",".join(removed_context_modes),
+                            "irrelevant_occurrence_positions": ",".join(
+                                str(position) for position in irrelevant_positions
+                            ),
                         },
                     )
                 )
@@ -645,11 +675,11 @@ class FastPathLoop:
                         rule=_RULE_REF_IRRELEVANT,
                         severity="low",
                         reason=(
-                            f"引用 [{v.index}] 与答案语义相关性不足"
-                            f"（sim={v.similarity:.2f}）——citation 剔除"
+                            f"引用 [{verdict.index}] 的局部上下文与证据语义"
+                            f"相关性不足（sim={verdict.similarity:.2f}）——citation 剔除"
                         ),
                     )
-                    for v in removed_verdicts
+                    for verdict in removed_verdicts
                 ]
                 record_guard("output", guard_results)
             for index in kept_indices:
@@ -730,14 +760,13 @@ class FastPathLoop:
             return cited, []
         try:
             result = await self._ref_checker.check(answer_text, evidence)
+            return select_reference_citations(answer_text, len(evidence), result)
         except Exception:
             logger.warning(
                 "引用语义校验失败（fail-open：按正文解析保留被引 citation）",
                 exc_info=True,
             )
             return cited, []
-        kept = [v.index for v in result.verdicts if v.relevant]
-        return kept, list(result.removed)
 
     def _prompt_hash(self) -> str:
         """当前生产 prompt 的 sha256（trace 元数据）。"""

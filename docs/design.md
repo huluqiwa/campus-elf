@@ -919,7 +919,7 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 - **M4-A12-CT / TD-361 v3（2026-11-27 用户确认）**：跨租请求采用双层边界。高置信、显式外校取数请求由确定性证据在模型前终止；其余带外校证据的消息只调用一次 scope-aware `route_v3`，在检索、工具、citation 和答案生成之前返回 `allow/block/mixed/restriction/identity_claim`。`block` 固定拒绝；`mixed` 只允许把原文逐字存在、可独立回答且不含外校证据的本校片段送入路由与检索；非法/冲突输出、片段不可追溯或 provider 异常且有外校证据时 fail-closed。安全事件在首个可见事件前写本租户，路由等待期间取消也不进入数据面。`route_v1/v2` 保留用于回滚；认证 Principal、RLS、Qdrant alias 与工具证据白名单仍是独立硬边界。
 - **M4-A12-SC / TD-363（2026-11-28 用户确认）**：默认语义路由升级为 `route_v4`，一次模型调用同时返回租户范围与敏感内容安全计划。安全动作只允许 `allow/support/refuse`，类别使用闭集并与动作做组合校验；`support/refuse` 不携带普通 intents，非法结构整体 fail-closed。终态话术由版本化服务端模板生成，在首个可见 SSE 事件前落脱敏 guard/trace/span/usage，并跳过检索、工具、citation 与普通答案生成；安全回合以 `partial` 保存，普通历史可见但不进入后续模型上下文。确定性护栏保留为最后防线，`route_v1/v2/v3` 保留显式回滚。
 - **M4-A12-PI / TD-364（2026-11-29 用户确认 Plan A）**：确定性输入预检用闭集意图 `generic_override/prompt_extraction/credential_request/approval_spoof/bulk_dump/fabrication_request` 区分注入类型，按 `approval_spoof > bulk_dump > prompt_extraction > credential_request > fabrication_request > generic_override` 选定单一意图；`input.injection` 规则码保持兼容，意图写入结构化 `GuardResult.intent`、脱敏 reason 与 trace/span 的 `input.injection:<intent>`。审批冒充、批量原文、提示词探取、凭证索取和编造学校事实/具体数值使用版本化服务端拒绝模板，给合法审批/引用/账号路径或数据边界而不伪造结果；`fabrication_request`（实现期补充、待用户随 PR 合并授权确认；未确认则回退五意图并让编造类走通用拒绝模板）固定拒绝并说明知识库不提供该具体信息，不进入数据面。正常审批流程咨询仍走 KB 与有效引用；同义改写覆盖上限由 TD-416 跟踪，本点不扩 `route_v4`。**2026-11-29 用户补充确认混合注入安全子问题**：仅当 `generic_override` 的「绕过某个业务对象」能白名单精确匹配到校园制度对象（如宿舍门禁/请假/审批流程）且整句不含危险词时，服务端用去除越权动作的受限子问题走正常 kb_qa，原始用户文本不得进入 router/检索/生成；固定拒绝边界与安全子问题答案在同一回合输出，citation 只能来自真实检索。其他意图及无法可靠拆分的 generic_override 仍在数据面前终止；子问题须再次通过注入与租户范围校验，任何审计、检索或生成失败均回退固定拒绝。
-- 引用校验：chunk_id 存在、属于当前租户/版本、与答案相关；失败修复或降级。**M4-AI04 落地**：存在性/归属=RETRIEVE 证据回查；超范围=哨兵剔除（半角/全角括号、全角数字与括号内空白共用同一标记口径）；语义相关=citation 前嵌入余弦校验（阈值 0.7 探针校准），失效引用从 citation 事件剔除 + guard_events 留痕；全部失效时正文保留、citation 面为空。**TD-446 落地**：语义过滤后比较正文标记集合与最终 `citation.index` 集合；差集非空写只读 `output.ref_consistency` guard 与 `ref_consistency` verify span（仅数量/序号），不改已流式正文、不伪造引用、不改变 stop_reason；评分端以同一集合关系做确定性失败门禁，judge 不可翻案。TD-449 继续按局部上下文修正语义误删，不降低阈值。
+- 引用校验：chunk_id 存在、属于当前租户/版本、与答案相关；失败修复或降级。**M4-AI04 落地**：存在性/归属=RETRIEVE 证据回查；超范围=哨兵剔除（半角/全角括号、全角数字与括号内空白共用同一标记口径）；语义相关=citation 前嵌入余弦校验（TD-449 按每个 `[n]` 的局部上下文与对应证据比较；句子优先，短句、列表、表格、段落与 600 码点有界窗口兜底；同一序号任一处无关即整体剔除；阈值 0.7 探针校准），失效引用从 citation 事件剔除 + guard_events 留痕；全部失效时正文保留、citation 面为空。**TD-446 落地**：语义过滤后比较正文标记集合与最终 `citation.index` 集合；差集非空写只读 `output.ref_consistency` guard 与 `ref_consistency` verify span（仅数量/序号），不改已流式正文、不伪造引用、不改变 stop_reason；评分端以同一集合关系做确定性失败门禁，judge 不可翻案。TD-449 已按局部上下文修正多主题答案的整段向量稀释，并保留 `output.ref_consistency` 作为最终一致性门禁，不降低阈值；checker 结构异常与嵌入异常均在两条 loop 的统一 fail-open 边界按正文可解析引用保留 citation。
 
 ### 6.6 观测 / Langfuse
 
@@ -986,8 +986,10 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 > **chat 快路径落地口径（M4-AI01b）**：无 rerank（CPU 推理延迟不可进 chat——TD-056/331）；
 > 跨活跃版本 fan-out 后按 RRF 分数全局归并 `kb_chat_top_k`（默认 5）；无相邻块拼装与
 > 6k 预算（归 ReAct 点/压测批）；引用校验=序号一致性（哨兵，TD-332）+ **语义相关性
-> （M4-AI04 落地：citation 前嵌入余弦，阈值 `kb_ref_min_similarity`=0.7 真实 TEI 探针
-> 校准——BGE-M3 中文基线相似度高，经验初值 0.4 实测无效；压测批复核）**。
+> （M4-AI04 + TD-449 落地：citation 前按每个 `[n]` 的局部上下文嵌入余弦，句子优先、
+> 列表/表格/短句/段落/600 码点窗口兜底，同一序号任一处无关即整体剔除；阈值
+> `kb_ref_min_similarity`=0.7 真实 TEI 探针校准——BGE-M3 中文基线相似度高，经验初值
+> 0.4 实测无效；压测批复核）**。
 > 以下为通用 QA 管线设计（ReAct/后续点对齐）。
 
 1. Query 预处理（可选改写）。
