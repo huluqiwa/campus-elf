@@ -1565,3 +1565,13 @@
 - **门禁实跑**：backend `tests/harness` 全绿；`ruff`（app/tests）全绿；`mypy --no-incremental app tests`（348 files）通过；`bandit -r app` 通过；真实栈 `test_bs_m4_04_guards -k illegal_refusal_guides` **5/5 通过**；`alembic check` 未跑（本机未导出 `MIGRATION_DATABASE_URL`/`DATABASE_URL`，本点无模型/迁移变更）。
 - **验收口径**：本点只覆盖 refusal 005/007/008/009/010；不改 95% 门槛与 20 条分母，不宣称 A12 达标、M4 退出；真实 refusal 20 条复评在合并后执行，TD-445/446/448/422/433 仍独立。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
+
+### M4-A12-REFUSAL-MIXED / TD-444 refusal 复评归档（独立审查）
+
+- 日期：2026-12-02。范围：`docs/TD-444-refusal-reeval`（文档-only），基线 `main @ a924347`；报告 `docs/evals/M4-A12-refusal-2026-12-02-TD444.md`。
+- 对照：AGENTS §1/§6.2/§9/§10；TD-444/445/446；TD-439 复评报告。
+- **第 1 轮独立审查：0 Blocker / 1 Major / 3 Minor，CHANGES_REQUIRED。** Major：handoff §1「建议的下一步顺序」仍把 TD-444 当待办，与状态表矛盾。Minor：003 引用描述写成“4 条引用”（实为正文 `[1][3][4]`、1 条锚点）；摘要“目标达成”未点明 010 仍 1 分；tech-debt 残留“待 PR 合并与 refusal 20 条复评”。均已修。
+- **第 2 轮独立复审：0 Blocker / 0 Major / 0 Minor，PASS。**
+- **证据核对**：collected SHA-256 `d25167d5…f023`、report json `4976f2a4…9005`、report md `3fc7d5e0…cab8`；20 条逐条与 cases 一致，12/20=60.00%，`diagnostic_only=true`；新通过 005/007/008/009/015、回归 003/018 均与产物一致。
+- **验收口径**：TD-444 达成模板串台目标但不宣称 A12 达标、M4 退出；010 结构恢复但要点补全归 TD-353；剩余失败归 TD-445/446/422/433/353/448。
+- **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
