@@ -1613,4 +1613,13 @@
 - **第二轮后复测**：3 个受影响 harness 文件 + 真实 PG/Qdrant/TEI BS-M4-06 **106 passed / 49.58s**；其中 Streaming FastPath 四弧和 ReAct 动态证据编号均通过真实业务链。`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（348 files）、bandit（app/alembic）、`alembic check` 与 `git diff --check` 通过。
 - **第三轮独立聚焦复审：0 Blocker / 0 Major / 4 Minor，PASS。** 独立复跑 `ruff`、`mypy`（348 files）、三个 harness 文件（104 passed）与 `git diff --check`；BS-M4-06 收集 2 例，与主流程 106 合计口径一致。确认 GFM 表格须真实分隔行、普通管道正文回退句级、checker 结构异常在同一 fail-open 边界内保留正文引用且不写语义 span/guard、重复序号聚合与一次去重批量嵌入正确；FastPath 四弧和 ReAct guard/span 真实业务弧已消除检索编号顺序依赖；guard/span/日志不含正文、证据或 PII。
 - **第三轮 Minor 处置**：严格整数校验和 CR-only 行尾边界已修复并补测；非标准表格/嵌套列表退化登记 TD-451，真实改写引用覆盖登记 TD-452，同 chunk 多事实稀释归 TD-450。健壮性修改后最终合并测试升为 **107 passed / 49.91s**。
-- **当前状态**：三轮审查均无 Blocker/Major；代码与文档已具备提交、推送和 PR CI 条件，但合并仍须用户单独授权。上述证据不宣称 A12 达标，也不构成 M4 退出。
+- **当前状态**：第二轮发现的 1 Major 已修复；第三轮 0 Blocker / 0 Major / 4 Minor，PASS，最终无未决 Blocker/Major。代码与文档已具备提交、推送和 PR CI 条件，但合并仍须用户单独授权。上述证据不宣称 A12 达标，也不构成 M4 退出。
+
+### M4-A12-REFUSAL / TD-449 合并后复评归档（独立审查）
+
+- 日期：2026-12-02。范围：分支 `feature/TD-449-post-merge-revalidation`（文档-only），基线 `main @ 2a4ce20`；新增 `docs/evals/M4-A12-refusal-2026-12-02-TD449.md`，更新 README、handoff、tech-debt、milestone、TD-449 简报与本审查条目。
+- **首轮独立审查：0 Blocker / 1 Major / 3 Minor，CHANGES_REQUIRED。** Major：多处把“第二轮曾发现 1 Major 并已修复”概括成“三轮审查均无 Major”，抹掉了真实审计历史。Minor：refusal-020 的 `sentence,list_item` trace 不能证明 TD-451 的非标准表格/嵌套列表缺陷；refusal-017 是漏检 23:30 宿舍门禁事实的检索/生成问题，不是“拒答正确但缺引用”；TD-450 的已触发复查条件未给出明确目标与验收，TD-451 又缺少真实触发证据。
+- **修复**：统一改为“第二轮 0B/1M/4m 已修复，第三轮 0B/0M/4m PASS”；TD-450 标为已采纳并在 milestone 绑定 M4-A12-REF-QUALITY、20 条严格 5 轮回评与 refusal 95% 门槛；TD-451 退回已延后并注明当前样本未触发；refusal-017 改归 TD-422/433 与 TD-353，refusal-020 只归 TD-450。
+- **聚焦复审：0 Blocker / 1 Major / 0 Minor，CHANGES_REQUIRED。** Major：TD-449 简报 §9 仍保留旧处置并重复登记 TD-450。已统一为 TD-450 已采纳、TD-451 已延后、TD-452 已完成，与 tech-debt/milestone 一致。
+- **主分支门禁**：main push backend `46904573986` success（38m10s，2023 passed / 41 skipped，TOTAL 90%，关键包 79.92/82.41/81.25/66.67%），security `46904574014` success。
+- **最终聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 状态与 tech-debt/milestone 一致，无重复条目，`git diff --check` 干净；可进入 commit/PR。

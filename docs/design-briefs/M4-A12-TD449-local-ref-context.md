@@ -1,6 +1,6 @@
 # M4-A12 TD-449 — 引用语义按局部上下文校验实现前设计简报
 
-> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**用户已确认方案 C；首轮 0 Blocker / 0 Major / 4 Minor、第二轮 0 Blocker / 1 Major / 4 Minor、第三轮 0 Blocker / 0 Major / 4 Minor PASS；第三轮两项健壮性 Minor 已修复，另外两项登记 TD-451/TD-452；最终合并测试 107 passed；待提交、PR CI 与合并授权**。
+> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**已合并（PR #129 → squash `2a4ce20`）；第二轮 0B/1M 已修复，第三轮 0B/0M PASS；refusal 20 条严格 5 轮复评仍 12/20=60%，不宣称 A12 达标或 M4 退出**。
 > 背景：TD-446 合入后 refusal 20 条严格 5 轮复评仍为 12/20=60%。001/006/010/020 的正文 `[n]` 与最终 `citation.index` 不一致，其中部分合法局部引用被整段答案语义校验误删。
 
 ## 1. 目标与验收
@@ -283,10 +283,9 @@ parse_reference_occurrences(answer_text, evidence_count)
 
 ## 9. 预判技术债
 
-- **TD-450（已登记，已延后）**：句子/段落的确定性边界无法理解跨空行远指代、同义改写的复杂否定或多跳推理。影响是局部引用可能误删或误留少量边界样本。建议动作：若 TD-449 真实复评仍显示系统误差，以 BGE reranker 或独立 claim-evidence verifier 做离线探针对比，再决定是否进入主链。去向：M4-A12 后续评估点；在进入主链前不改 95% 门槛。
-- **TD-451（已登记，已采纳）**：表格/列表依赖 Markdown 结构信号；非标准表格、嵌套列表仍可能退化到段落窗口。由模式统计保留，不把未知模式静默当成相关。去向：TD-449 合入后的 M4-A12 refusal 复评；若出现系统误差再扩展解析并补真实 TEI 边界样本。
-- **TD-450（已登记，已延后）**：同一 chunk 可能包含多个事实，局部句与整 chunk 余弦仍可能被 chunk 内其他事实稀释。本点保持现有“答案局部 vs chunk 全文”协议，不在未评估前拆分证据文本。
-- **TD-452（已登记，已采纳）**：当前真实“全部保留”弧使用证据原句拼答案，接近自相似；定向 M4-A12 refusal 复评至少补一条真实改写回答的有效引用全保留断言，不把 CI 绑定到外部模型调用。
+- **TD-450（已登记，已采纳；目标 `M4-A12-REF-QUALITY`）**：确定性句子/段落边界无法理解跨段远指代、复杂否定、多跳推理，同 chunk 的多个事实也会稀释局部句与整 chunk 的相似度。真实 refusal-020 已触发复查条件；后续先处理 TD-445，再以离线 reranker 或独立 claim-evidence verifier 对比校准，方案须另写简报并经用户确认。验收沿用 20 条严格 5 轮与 refusal 95% 门槛；进入主链前不改阈值。
+- **TD-451（已登记，已延后）**：表格/列表依赖 Markdown 结构信号，非标准表格、嵌套列表仍可能退化到段落窗口。当前 refusal-020 的 trace 为 `sentence,list_item`，未触发该缺陷；在 TD-450 修复后的下一次复评或专门结构样本仍复现时再写简报并扩展解析。
+- **TD-452（已完成）**：TD-449 合入后的真实 refusal-010 为模型改写回答，正文 `[1][2]` 与实际 citation `[1][2]` 一致且分别由局部事实支撑，已取得有效引用全保留证据；该用例仍因要点覆盖/judge 不稳定未通过，不影响本项独立验收。
 
 ## 10. 回滚与风险
 
@@ -318,4 +317,6 @@ parse_reference_occurrences(answer_text, evidence_count)
 - 第三轮独立聚焦复审为 **0 Blocker / 0 Major / 4 Minor，PASS**。独立复跑 ruff、mypy（348 files）、三个 harness 文件 104 passed 与 diff check；BS-M4-06 收集 2 例，与主流程 106 合计口径一致。审查确认 GFM 必须真实分隔行、普通管道正文回退句级、malformed checker 统一 fail-open、重复序号聚合和 FastPath/ReAct 副作用一致。
 - 第三轮 Minor 处置：严格整数校验与 CR-only 行尾边界已修复并补测；非标准表格/嵌套列表退化登记 TD-451，真实改写覆盖登记 TD-452；同 chunk 多事实稀释归 TD-450。
 - 修复后最终合并门禁：3 个受影响 harness 文件 + 真实 PG/Qdrant/TEI BS-M4-06 **107 passed / 49.91s**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（348 files）、bandit（app/alembic）、`alembic check` 与 `git diff --check` 通过。
-- 当前只剩提交/推送与 PR CI；本节证据不构成 A12 达标、M4 退出或合并授权。合入后仍须按 §11 跑 refusal 20 条严格 5 轮诊断复评。
+- 已获用户授权并随 PR #129 squash 合并为 `2a4ce20`；PR backend `46885204637` 通过（34m59s，2023 passed / 41 skipped），security `46885204572` 通过；main push backend `46904573986` 通过（38m10s，2023 passed / 41 skipped，TOTAL 90%，关键包 79.92/82.41/81.25/66.67%），security `46904574014` 通过。
+- 合并后用重建的真实 PG/Redis/Qdrant/TEI 栈完成 refusal 20 条 `strict-repeat-v1` 严格 5 轮复评，仍为 **12/20=60%**（collected SHA-256 `795e97da…`、report SHA-256 `eaa5182a…`，`diagnostic_only=true`）。
+- 001/006 转通过，003/005 转失败；010 的 `[1][2]` 与 citation 已一致，真实改写引用全保留，完成 TD-452 至少一条验收证据；020 仍用 `ref_semantics` 剔除 `[1]`–`[4]`，证明复杂多主题 claim-evidence 误差未收口，后续归 TD-450；本样本未证明 TD-451 的结构边界缺陷。TD-449 实现交付不构成 A12 达标或 M4 退出，完整证据见 `docs/evals/M4-A12-refusal-2026-12-02-TD449.md`。
