@@ -318,16 +318,34 @@ async def test_bs_m4_06_ref_semantics_arcs(
         assert removed_rows[0]["severity"] == "low"
         assert removed_rows[0]["action"] == "redact"
         assert "[2]" in str(removed_rows[0]["excerpt_redacted"])
+        consistency_rows = await rows(
+            "select rule, severity, action, excerpt_redacted from guard_events "
+            "where trace_id = :t and rule = 'output.ref_consistency'",
+            t=trace2,
+        )
+        assert len(consistency_rows) == 1
+        assert consistency_rows[0]["severity"] == "low"
+        assert consistency_rows[0]["action"] == "allow"
+        consistency_excerpt = str(consistency_rows[0]["excerpt_redacted"])
+        assert "2" in consistency_excerpt
+        assert "今天天气" not in consistency_excerpt
         # verify span 落库（A6：removed=1 数值型 attributes）
         span_rows = await rows(
-            "select attributes_json::text as attrs from chat_trace_spans "
+            "select name, attributes_json::text as attrs from chat_trace_spans "
             "where trace_id = :t and span_type = 'verify'",
             t=trace2,
         )
-        assert len(span_rows) == 1
-        attrs = json.loads(str(span_rows[0]["attrs"]))
-        assert attrs["checked"] == 2
-        assert attrs["removed"] == 1
+        assert {str(row["name"]) for row in span_rows} == {
+            "ref_consistency", "ref_semantics",
+        }
+        attrs_by_name = {
+            str(row["name"]): json.loads(str(row["attrs"])) for row in span_rows
+        }
+        assert attrs_by_name["ref_consistency"] == {
+            "unbound_count": 1, "unbound_indices": "2",
+        }
+        assert attrs_by_name["ref_semantics"]["checked"] == 2
+        assert attrs_by_name["ref_semantics"]["removed"] == 1
 
         # 弧 3：全部引用失效 → 零 citation 事件 + 两条 guard 行（A2 边界）
         trace3, stop3, citations3 = await turn("今天天气怎么样？")

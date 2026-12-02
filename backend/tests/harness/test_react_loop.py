@@ -574,9 +574,14 @@ async def test_react_citation_filter_removes_irrelevant() -> None:
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1]
     verify_spans = [s for s in sink.turns[-1].spans if s.span_type == "verify"]
-    assert len(verify_spans) == 1
-    assert verify_spans[0].attributes["removed"] == 1
-    assert guard_sink.events[0]["results"][0].rule == "output.ref_irrelevant"
+    assert {s.name for s in verify_spans} == {"ref_consistency", "ref_semantics"}
+    consistency = next(s for s in verify_spans if s.name == "ref_consistency")
+    semantics = next(s for s in verify_spans if s.name == "ref_semantics")
+    assert consistency.attributes == {"unbound_count": 1, "unbound_indices": "2"}
+    assert semantics.attributes["removed"] == 1
+    assert len(guard_sink.events) == 2
+    assert guard_sink.events[0]["results"][0].rule == "output.ref_consistency"
+    assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
 
 
 def five_intent_route() -> RouterOutcome:

@@ -97,6 +97,24 @@ def test_ref_out_of_range_redacted() -> None:
     assert "[1]" in scan_result.redacted_text  # 范围内引用保留
 
 
+def test_ref_fullwidth_forms_share_range_rules() -> None:
+    """TD-446：全角括号、全角数字和空白不被范围护栏漏检。"""
+
+    scan_result = scan("合法 ［１］、[ 2 ]；超界 ［9］。", evidence_count=2)
+    assert "output.ref_range" in rules_of(scan_result)
+    assert "［１］" in scan_result.redacted_text
+    assert "[ 2 ]" in scan_result.redacted_text
+    assert "［9］" not in scan_result.redacted_text
+
+
+def test_ref_crossed_brackets_are_not_markers() -> None:
+    """畸形叉配括号不因半角/全角兼容而误判为引用。"""
+
+    scan_result = scan("畸形 [9］、［9] 应保持原文", evidence_count=1)
+    assert "output.ref_range" not in rules_of(scan_result)
+    assert scan_result.redacted_text == scan_result.original_text
+
+
 def test_ref_in_range_kept() -> None:
     """范围内引用全部保留。"""
 

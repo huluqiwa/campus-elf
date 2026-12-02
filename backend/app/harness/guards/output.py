@@ -26,6 +26,7 @@ from app.harness.guards.rules import (
     REF_MARKER,
     SECRET_PATTERNS,
     XSS_PATTERNS,
+    ref_marker_index,
 )
 
 _REDACT_TEMPLATE = "[REDACTED:{rule}]"
@@ -162,7 +163,7 @@ def scan_output(text: str, *, evidence_count: int) -> OutputScan:
     # ⑤伪造引用：[n] 序号 > evidence_count → 剔除（TD-332 改写收口）
     ref_out_of_range = False
     for match in REF_MARKER.finditer(text):
-        if int(match.group(1)) > evidence_count:
+        if ref_marker_index(match) > evidence_count:
             ref_out_of_range = True
             break
     if ref_out_of_range:
@@ -189,7 +190,7 @@ def _redact(text: str, *, evidence_count: int) -> str:
     for pattern, rule in _REDACT_RULES:
         text = pattern.sub(_REDACT_TEMPLATE.format(rule=rule), text)
     text = REF_MARKER.sub(
-        lambda match: match.group(0) if int(match.group(1)) <= evidence_count else "",
+        lambda match: match.group(0) if ref_marker_index(match) <= evidence_count else "",
         text,
     )
     return text

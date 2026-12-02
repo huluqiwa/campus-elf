@@ -11,6 +11,7 @@ from app.harness.ref_semantics import (
     RefSemanticChecker,
     cosine_similarity,
     parse_cited,
+    unbound_citation_indices,
 )
 from app.kb.chat_retrieval import ChatEvidence
 
@@ -56,9 +57,25 @@ def test_parse_cited_dedup_sorted_and_bounds() -> None:
     assert parse_cited(text, evidence_count=3) == [1, 2]
 
 
+def test_parse_cited_accepts_fullwidth_brackets_digits_and_spacing() -> None:
+    """TD-446：正文与评分端使用同一全角/空白标记口径。"""
+
+    text = "见 ［１］、[ 2 ]、［3］。"
+    assert parse_cited(text, evidence_count=3) == [1, 2, 3]
+    assert parse_cited("畸形 [1］、［2] 不得计入", evidence_count=3) == []
+
+
 def test_parse_cited_empty_and_zero_evidence() -> None:
     assert parse_cited("没有任何引用", evidence_count=3) == []
     assert parse_cited("见 [1]", evidence_count=0) == []
+
+
+def test_unbound_citation_indices_reports_markers_missing_from_final_citations() -> None:
+    """TD-446：正文标记与最终 citation.index 的差集按升序返回。"""
+
+    assert unbound_citation_indices("见 [1]、[3]、[5]。", 5, [3, 4]) == [1, 5]
+    assert unbound_citation_indices("引用 [2]。[4]", 4, [2, 4]) == []
+    assert unbound_citation_indices("见 [9]（超界由哨兵处理）", 4, []) == []
 
 
 # ---- 余弦 ----

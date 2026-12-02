@@ -27,6 +27,7 @@ def build_default_registry() -> PromptRegistry:
     registry = PromptRegistry()
     load_prompt(registry, "kb_qa", "v1")
     load_prompt(registry, "kb_qa", "v2")
+    load_prompt(registry, "kb_qa", "v3")
     load_prompt(registry, "route", "v1")
     load_prompt(registry, "route", "v2")
     load_prompt(registry, "route", "v3")
@@ -36,4 +37,5 @@ def build_default_registry() -> PromptRegistry:
     load_prompt(registry, "react_think", "v2")
     load_prompt(registry, "react", "v1")
     load_prompt(registry, "react", "v2")
+    load_prompt(registry, "react", "v3")
     return registry

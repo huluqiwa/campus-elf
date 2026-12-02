@@ -1575,3 +1575,14 @@
 - **证据核对**：collected SHA-256 `d25167d5…f023`、report json `4976f2a4…9005`、report md `3fc7d5e0…cab8`；20 条逐条与 cases 一致，12/20=60.00%，`diagnostic_only=true`；新通过 005/007/008/009/015、回归 003/018 均与产物一致。
 - **验收口径**：TD-444 达成模板串台目标但不宣称 A12 达标、M4 退出；010 结构恢复但要点补全归 TD-353；剩余失败归 TD-445/446/422/433/353/448。
 - **交付门禁**：PR CI 全绿 + 用户明确授权后才合并（squash）；合并后 main push CI 须全绿。
+
+### M4-A12-REFUSAL / TD-446 正文引用序号一致性（独立审查）
+
+- 日期：2026-12-02。范围：`feature/TD-446-citation-consistency`，基线 `main @ f5b7cc2`；简报 `docs/design-briefs/M4-A12-TD446-citation-consistency.md`。审查对象为 TD-446 全部 staged diff（23 文件）。
+- 对照：spec AI-04、design §6.5 M4-AI04、AGENTS §3/§5/§6.2/§11、TD-444 refusal 复评报告；用户已确认简报方案 A。
+- **首轮独立审查：0 Blocker / 0 Major / 3 Minor，PASS。** 核验评分端 `[n]` 集合与 `citation.index` 集合关系、拒答豁免/judge 不可翻案、后端只读 guard/span、提示词 v3/回滚与脱敏边界均正确。
+- **Minor 处置**：①业务场景补真实 PG `guard_events` 断言（恰好 1 行、allow/low、只含序号不含正文）；②后端与评分端正则改为严格半角/全角分别配对，叉配括号不计引用，并补三端回归；③两 loop 注释明确先记录最终集合一致性、再记录语义剔除原因。
+- **聚焦复审：0 Blocker / 0 Major，PASS。** 三处修复正确且未引入新问题；残留的叉配括号按“非标记”透出是严格口径的预期结果，`consistency_excerpt` 的弱序号断言由精确 span `unbound_indices == "2"` 兜底。
+- **门禁实跑**：受影响的 backend harness、评分测试、真实栈 BS-M4-06 三条弧通过；backend/evals `ruff` 通过；backend `mypy --no-incremental app tests` 348 files 通过；`bandit -r app` exit 0；`alembic check` 无漂移；`git diff --check` 通过。
+- **验收口径**：本点只实现评分确定性与引用纪律，并让后端误删可见；不改变流式时序、相似度阈值或 citation 内容。TD-449 保留为局部上下文语义校验的独立后续点；合入后 refusal 20 条复评仍须标 `diagnostic_only=true`，不得据此宣称 A12 达标或 M4 退出。
+- **交付门禁**：PR CI 全绿后仍需用户明确授权才能 squash 合并；合并后 main push CI 必须全绿。

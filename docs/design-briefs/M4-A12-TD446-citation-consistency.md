@@ -1,6 +1,6 @@
 # M4-A12 TDs 446 — 引用序号一致性（评分 + 生成）实现前设计简报
 
-> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**待用户确认后编码**。
+> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**用户已确认方案 A；实现完成，独立审查通过，待 PR CI/合并**（2026-12-02）。
 > 触发：TD-444 合入后 refusal 20 条严格 5 轮复评 12/20=60%，其中 003/010/018/020 的正文 `[n]` 与最终 `citation` 事件不一致（报告 `docs/evals/M4-A12-refusal-2026-12-02-TD444.md`）。
 
 ## 1. 目标与验收
@@ -115,3 +115,17 @@
 ## 8. 高风险确认
 
 本点涉及 **AI 引用护栏 + 评估评分契约**，按 `AGENTS.md` §11.7 属高风险功能：编码前需用户确认本简报（方案 A、TD-449 另列、不改阈值/分母/流式时序）。确认后再实现；实现完成需独立审查、PR CI 全绿、用户授权合并，合并后 main push CI 全绿。
+
+## 9. 实现结果（2026-12-02，独立审查通过，待 PR CI）
+
+| 验收 | 实现 | 当前状态 |
+|---|---|---|
+| TD446-A1 | 后端与评分端统一识别半角/全角方括号、全角数字及括号内空白；`REF_MARKER` 同口径覆盖正文解析与超范围剔除 | 已实现；门禁通过、复审确认 |
+| TD446-A2/A3/A4 | `qa_score.py` 从正文提取 `[n]` 集合，与本回合 `citation.index` 集合比较；失败码 `citation_marker_unbound:n`；拒答豁免和 judge 均不能翻案；非连续 index 按集合匹配 | 已实现；门禁通过、复审确认 |
+| TD446-A5 | 新增并注册 `kb_qa/v3`、`react/v3`；快路径与 ReAct 生产切到 v3，`v2` 保留回滚 | 已实现；门禁通过、复审确认 |
+| TD446-A6 | 语义过滤后写只读 `output.ref_consistency` guard 与 `ref_consistency` span；仅记录数量/序号，不改 delta/citation/stop_reason | 快路径、ReAct、真实业务链均已覆盖 |
+| TD446-A7 | 评分、提示词、纯函数、两条 loop 与 BS-M4-06 均已补测试；复评仍为诊断口径 | 合入后执行 refusal 20 条严格 5 轮复评，不据此宣称 A12/M4 达标 |
+
+本地门禁：受影响 harness 与评分测试、真实 BS-M4-06、backend/evals ruff、mypy 348 files、bandit、alembic check、`git diff --check` 均通过。独立审查首轮 0 Blocker/0 Major/3 Minor，三条 Minor（真实 guard_events 断言、严格配对括号、事件顺序说明）修复后聚焦复审 0 Blocker/0 Major PASS。
+
+实现中没有新增迁移、SSE 字段或前端行为。TD-449 保持独立后续点：TD-446 只让正文与 citation 面不一致确定性可见，不改变整段答案相似度判定。

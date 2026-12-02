@@ -349,7 +349,7 @@ async def test_trace_recorded_with_prompt_metadata() -> None:
     assert record.route_path == "fast"
     assert record.intents == ["kb_qa"]
     assert record.prompt_name == "kb_qa"
-    assert record.prompt_version == "v2"
+    assert record.prompt_version == "v3"
     assert record.prompt_hash
     assert record.tokens_in == 0  # 该脚本未报 usage：trace 如实计 0（不伪造口径）
 
@@ -586,17 +586,23 @@ async def test_citation_semantic_filter_removes_irrelevant() -> None:
     ))
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1]
-    # verify span（A6：checked/removed/min_similarity 数值）
+    # verify spans：TD-446 一致性 + AI-04 语义过滤
     verify_spans = [s for s in sink.turns[-1].spans if s.span_type == "verify"]
-    assert len(verify_spans) == 1
-    assert verify_spans[0].attributes["checked"] == 2
-    assert verify_spans[0].attributes["removed"] == 1
-    assert verify_spans[0].attributes["min_similarity"] == 0.4
-    # guard 事件（A3：rule/direction/severity）
-    assert len(guard_sink.events) == 1
+    assert {s.name for s in verify_spans} == {"ref_consistency", "ref_semantics"}
+    consistency = next(s for s in verify_spans if s.name == "ref_consistency")
+    semantics = next(s for s in verify_spans if s.name == "ref_semantics")
+    assert consistency.attributes == {"unbound_count": 1, "unbound_indices": "2"}
+    assert semantics.attributes["checked"] == 2
+    assert semantics.attributes["removed"] == 1
+    assert semantics.attributes["min_similarity"] == 0.4
+    # guard 事件：TD-446 只读一致性 + AI-04 剔除
+    assert len(guard_sink.events) == 2
     assert guard_sink.events[0]["direction"] == "output"
-    assert guard_sink.events[0]["results"][0].rule == "output.ref_irrelevant"
-    assert guard_sink.events[0]["results"][0].severity == "low"
+    assert guard_sink.events[0]["results"][0].rule == "output.ref_consistency"
+    assert guard_sink.events[0]["results"][0].action == "allow"
+    assert guard_sink.events[1]["direction"] == "output"
+    assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
+    assert guard_sink.events[1]["results"][0].severity == "low"
 
 
 @pytest.mark.asyncio

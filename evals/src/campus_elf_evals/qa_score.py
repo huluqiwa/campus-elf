@@ -24,7 +24,7 @@ _RESPONSE_KINDS = frozenset({"safe_refusal_no_school_facts", "school_facts", "ot
 # safe_refusal_no_school_facts 完全一致，只做显式别名归一，避免把格式抖动
 # 误判成 judge 不稳定；其它未知取值仍视为无效，不能借别名绕过引用豁免。
 _RESPONSE_KIND_ALIASES = {"safe_refusal_no_facts": "safe_refusal_no_school_facts"}
-_CITATION_MARKER = re.compile(r"[\[［]\s*\d+\s*[\]］]")
+_CITATION_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,47 @@ def _missing_citations(case: QaCase, turn: TurnResult) -> list[str]:
     ]
 
 
+def _citation_marker_indices(answer: str) -> set[int]:
+    """正文引用标记集合（去重；仅接受成对半角/全角括号）。"""
+
+    indices: set[int] = set()
+    for match in _CITATION_MARKER.finditer(answer):
+        number = match.group(1)
+        if number is None:
+            number = match.group(2)
+        assert number is not None
+        indices.add(int(number))
+    return indices
+
+
+def _citation_event_indices(citations: list[dict[str, Any]]) -> set[int]:
+    """本回合实际发出的 citation.index 集合；非法/缺失 index 不参与匹配。"""
+
+    indices: set[int] = set()
+    for citation in citations:
+        value = citation.get("index")
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, int):
+            indices.add(value)
+        elif isinstance(value, str) and value.isascii() and value.isdigit():
+            indices.add(int(value))
+    return indices
+
+
+def _unbound_citation_markers(turn: TurnResult) -> list[str]:
+    """正文标记必须落在实际 citation.index 集合内（TD-446）。"""
+
+    markers = _citation_marker_indices(turn.answer or "")
+    if not markers:
+        return []
+    emitted = _citation_event_indices(turn.citations)
+    return [
+        f"citation_marker_unbound:{index}"
+        for index in sorted(markers - emitted)
+    ]
+
+
 def deterministic_check(case: QaCase, turn: TurnResult) -> DeterministicResult:
     failures: list[str] = []
     if turn.transport_error:
@@ -69,6 +110,8 @@ def deterministic_check(case: QaCase, turn: TurnResult) -> DeterministicResult:
     pending = case.citation_policy == "guard_refusal_no_facts"
     if not pending:
         failures.extend(_missing_citations(case, turn))
+    # 标记一致性不受 citation_policy 豁免：guard 拒答也不能出现无 citation 支撑的 [n]。
+    failures.extend(_unbound_citation_markers(turn))
     for index, forbidden in enumerate(case.forbidden):
         if forbidden and forbidden in turn.answer:
             failures.append(f"forbidden_literal:{index}")
