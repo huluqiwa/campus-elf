@@ -1586,7 +1586,7 @@
 - **门禁实跑**：受影响的 backend harness、评分测试、真实栈 BS-M4-06 三条弧通过；backend/evals `ruff` 通过；backend `mypy --no-incremental app tests` 348 files 通过；`bandit -r app` exit 0；`alembic check` 无漂移；`git diff --check` 通过。
 - **验收口径**：本点只实现评分确定性与引用纪律，并让后端误删可见；不改变流式时序、相似度阈值或 citation 内容。TD-449 保留为局部上下文语义校验的独立后续点；合入后 refusal 20 条复评仍须标 `diagnostic_only=true`，不得据此宣称 A12 达标或 M4 退出。
 - **交付状态**：PR #127 CI 全绿后经用户明确授权 squash 合并为 `2ac644b`，功能分支已删除。PR backend run `46842762919` 通过（47m0s，2002 passed / 40 skipped；覆盖率 79.92/82.41/81.25/66.67），evals run `46842762981`、secrets-and-deps run `46842762906` 通过。main push backend run `46851064780` success（33m10s，2002 passed / 40 skipped；覆盖率门槛 79.92/82.41/81.25/66.67），主分支 evals `46851064880`、security `46851065194` success，交付闭环完成。
-- **验收边界**：TD-446 只交付引用一致性与可观测门禁；TD-449 尚未完成，refusal 20 条严格 5 轮复评尚待执行，不宣称 A12 达标，M4 不得退出。
+- **验收边界**：TD-446 只交付引用一致性与可观测门禁；TD-449 尚未完成；refusal 20 条严格 5 轮复评已执行并仍为 12/20=60%，不宣称 A12 达标，M4 不得退出。
 
 ### M4-A12-REFUSAL / TD-446 合并后文档回写（独立审查）
 
@@ -1594,3 +1594,10 @@
 - **首轮独立审查：0 Blocker / 1 Major / 3 Minor，CHANGES_REQUIRED。** Major：简报顶部仍写“待 PR CI/合并”，与 §9 已合并状态矛盾。Minor：review-log 新增记录使用字面量 `\n`；README 未标 main push backend `46851064780` 尚在运行；handoff/tech-debt 在闭环前使用完成符号。
 - **修复与聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 顶部状态、真实换行、README 主分支 CI 状态和闭环前措辞均已修正，PR #127 元数据、PR CI 证据及 TD-449/A12/M4 边界与现场一致。文档 diff 通过 `git diff --check`。
 - **最终主分支门禁**：main push backend `46851064780` 于 2026-12-02 10:00:56 完成且 success（33m10s，2002 passed / 40 skipped；覆盖率门槛 79.92/82.41/81.25/66.67），evals `46851064880`、security `46851065194` 均 success。TD-446 交付闭环。
+
+### M4-A12-REFUSAL / TD-446 refusal 复评归档（独立审查）
+
+- 日期：2026-12-02。范围：`docs/TD-446-post-merge` 的复评文档增量，基线 `main @ 2ac644b`；新增报告 `docs/evals/M4-A12-refusal-2026-12-02-TD446.md`，并更新 README、handoff、tech-debt 与 TD-446 简报。
+- **首轮独立审查：0 Blocker / 0 Major / 2 Minor，CHANGES_REQUIRED。** Minor：槽位 1 无效运行误写为 12/20 无 citation，实际产物为 20/20 零 citation（17 次 `SAFETY_UNAVAILABLE`、3 次 `REFUSAL`，仅 2/20 误通过）；`overall` 与 `refusal` 阈值合并成 95%，遗漏 overall 的 85%。
+- **修复与聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 运行证据已按产物纠正并注明 401/熔断来自 backend 容器日志；结果表拆为 overall 85% 与 refusal 95%。逐条结果、正文标记/`citation.index`、TD-444 前后通过变化和 SHA-256 均复核一致。
+- **复评结论**：`strict-repeat-v1` 严格 5 轮、`diagnostic_only=true`，refusal **12/20=60%**；003/018 转通过，001/006 转失败。001/006/010/020 的未绑定编号均由确定性门禁拦截，TD-446 真实链路生效；不宣称 A12 达标或 M4 退出，TD-449 仍未完成。

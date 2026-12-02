@@ -124,7 +124,7 @@
 | TD446-A2/A3/A4 | `qa_score.py` 从正文提取 `[n]` 集合，与本回合 `citation.index` 集合比较；失败码 `citation_marker_unbound:n`；拒答豁免和 judge 均不能翻案；非连续 index 按集合匹配 | 已实现；门禁通过、复审确认 |
 | TD446-A5 | 新增并注册 `kb_qa/v3`、`react/v3`；快路径与 ReAct 生产切到 v3，`v2` 保留回滚 | 已实现；门禁通过、复审确认 |
 | TD446-A6 | 语义过滤后写只读 `output.ref_consistency` guard 与 `ref_consistency` span；仅记录数量/序号，不改 delta/citation/stop_reason | 快路径、ReAct、真实业务链均已覆盖 |
-| TD446-A7 | 评分、提示词、纯函数、两条 loop 与 BS-M4-06 均已补测试；复评仍为诊断口径 | 合入后执行 refusal 20 条严格 5 轮复评，不据此宣称 A12/M4 达标 |
+| TD446-A7 | 评分、提示词、纯函数、两条 loop 与 BS-M4-06 均已补测试；复评仍为诊断口径 | 合入后 refusal 20 条严格 5 轮复评为 12/20=60%；001/006/010/020 的未绑定编号均被确定性门禁拦截，报告 `docs/evals/M4-A12-refusal-2026-12-02-TD446.md`；不据此宣称 A12/M4 达标 |
 
 本地门禁：受影响 harness 与评分测试、真实 BS-M4-06、backend/evals ruff、mypy 348 files、bandit、alembic check、`git diff --check` 均通过。独立审查首轮 0 Blocker/0 Major/3 Minor，三条 Minor（真实 guard_events 断言、严格配对括号、事件顺序说明）修复后聚焦复审 0 Blocker/0 Major PASS。PR #127 CI 全绿后经用户授权 squash 合并为 `2ac644b`；PR backend `46842762919` 47m0s、2002 passed / 40 skipped，evals `46842762981`、secrets-and-deps `46842762906` 通过。main push backend `46851064780` 随后成功（33m10s，2002 passed / 40 skipped），evals `46851064880`、security `46851065194` 均成功。
 
