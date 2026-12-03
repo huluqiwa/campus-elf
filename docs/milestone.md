@@ -340,7 +340,7 @@ C 端可用：学校知识库问答、流式输出、引用、思考摘要、反
 - M4-A12-REF-QUALITY / TD-450（已采纳，未实施；实施前须设计简报与用户确认）：目标是在 TD-445 后收口真实多主题 claim–evidence 判断误差。验收沿用 refusal 20 条完整分母与 95% 门槛，要求严格 5 轮复评中 refusal-020 的正文标记与实际 citation 一致、相对 TD-449 不增加未绑定引用，并保留 TD-446 确定性门禁；候选离线对比 BGE reranker 或独立 claim verifier，取得校准数据后再决定是否进入主链。
 - M4-A12-INPUT / TD-369：score-only 收集 ID 完整性自动门禁，独立 evals 点；发布简报 `docs/design-briefs/M4-A12-INPUT.md`，采用源 manifest 精确 ID/逐 ID 类别与重复 ID + collected full/smoke 双向集合 + 严格 JSON/字段类型 + 快照哈希。首轮 0B/2M/2m、第二轮 0B/2M/0m 与第三轮 0B/1M/2m 均已修复，当前四文件 103 passed、evals 全套 199 passed、ruff/mypy/bandit、227 条完整性绿；第四轮复审 0B/0M/1m PASS、Minor 已修；实现提交 `8d5e1c2`，PR #107 已 squash 合并为 `48d6cf0`；PR final-head evals run `45803145499` / security run `45803145507` 与 main push evals run `45803368154` / security run `45803368297` 全绿，TD-369 已验收。
   - M4-A12-EVAL / TD-370：临时供应商额度错误契约复核；非标准状态/结构/关键词错误不得静默继续消耗或误判，下次切换供应商或 full195 前完成。
-- 最终产品验证：受影响类别重收、安全 60 条回归、full195 重收重评；Langfuse 仍独立简报，M4 边界评审复核全部质量/安全/性能门槛与台账。TD-294b 的真实语料批次仍为 M6/运营。
+- 最终产品验证：受影响类别重收、安全 60 条回归、full195 重收重评；Langfuse 仍独立简报，M4 边界评审复核全部质量/安全门槛与性能报告（按路径 P50/P95/P99）及台账。TD-294b 的真实语料批次仍为 M6/运营。
 
 ### 7.3 依赖
 
@@ -352,7 +352,7 @@ M3 已发布 KB；M1 登录/权限；M0 SSE/观测。
 
 **refusal 子线复评（2026-12-02，TD-439）**：TD-368 合入后用临时模型真实收集 refusal 20 条并严格 5 轮评分，结果 **9/20=45%**，未达 95%；报告 `docs/evals/M4-A12-refusal-2026-12-02.md`（`diagnostic_only=true`，collected/report SHA-256 已绑定）。失败主因：护栏 `_ILLEGAL_REFUSE` 模板串台 5 条、应给办理信息/引用缺失 3 条、泛化拒答要点不足 2 条、多主题引用编号不一致 1 条；judge 抖动观测 2 条，可能影响 pass 仅 1 条（019）。已登记 TD-444~448；修复后必须重跑 refusal 20 条与 full195，仍不得据此宣告 A12 达标或 M4 退出。
 
-- 快路径首答案 token P95≤3s；ReAct 首状态≤3s/首答案≤5s（压测/基准报告）。
+- 性能按路径分别测量并报告 P50/P95/P99、错误率与资源占用（快路径首答案、ReAct 首状态/首答案、显式早拒、scope-aware 语义路由）；M4 不设延迟数值硬门槛，3s/5s 生产 SLO 的数值验收移至 M6/生产模型选型（2026-12-04 用户决定）。
 - 流式事件顺序、增量拼接、停止、断线、部分回答测试通过。
 - 思考开关/脱敏/无原始 CoT 测试通过；provider 不返回 reasoning 不伪造。
 - 引用真实相关；无证据拒答；伪造引用降级。
