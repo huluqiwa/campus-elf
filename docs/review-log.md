@@ -1641,3 +1641,4 @@
 - **首轮独立审查：0 Blocker / 1 Major / 1 Minor，CHANGES_REQUIRED。** Major：`docs/test-plan.md` §12 退出标准仍写「性能报告达标或明确降级并确认」，与 M4 不设数值门槛冲突。Minor：`docs/requirements.md` §3.1 首句未就地标注生产 SLO，单独摘读可能误读。
 - **修复**：test-plan §12 改为「性能报告完整，按路径记录 P50/P95/P99、错误率与资源占用；生产 SLO（3s/5s）差异与降级风险明确记录并确认，M4 不以 3s/5s 作数值门槛」；requirements §3.1 首句改为「AI 首字响应≤3s、SSE 首 token P95≤3s（均为生产 SLO）」。另同步收紧 TD-327/TD-335 的旧「性能门禁」去向为「M4 按路径测量报告、3s/5s 验收移至 M6」。
 - **复审：0 Blocker / 0 Major / 0 Minor，PASS。** 复核 `git diff --staged`：全仓无「性能报告达标」残留；A12 阈值/分母定义未变（仅出现在新增「保持不变」说明）；`git diff --check` 通过；AGENTS.md 仅第 58 行单行变更（numstat `1 1`，无整文件行尾重写）；handoff §1 与 README 如实标注「待审查/尚未提交」。可进入 commit/PR；合并仍须用户单独授权，CI 全绿后方可合并。
+- **交付状态**：PR #133 CI 全绿（secrets-and-deps run `47162749367` 32s）后经用户确认 squash 合并为 `6606f1e`，分支 `docs/20261204-m4-perf-exit-criteria` 已删除；main push security run `47163178384` success（34s，backend/frontend/evals 无路径改动未触发）。TD-454 交付闭环；本轮只改验收口径，A12 五线仍未达标，M4 不得据此退出。
