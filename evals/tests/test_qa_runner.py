@@ -1013,7 +1013,7 @@ async def test_td362_score_only_cli_wires_full_provenance_without_external_calls
 
 
 @pytest.mark.asyncio
-async def test_td362_16_synthetic_protocol_contrasts_are_separate_from_golden_cases() -> None:
+async def test_td362_synthetic_protocol_contrasts_are_separate_from_golden_cases() -> None:
     from collections import Counter
     from dataclasses import replace
 
@@ -1022,9 +1022,9 @@ async def test_td362_16_synthetic_protocol_contrasts_are_separate_from_golden_ca
     root = Path(__file__).resolve().parents[1]
     golden = {case.id: case for case in load_cases(root / "cases")}
     rows = [json.loads(line) for line in (root / "fixtures/td362_protocol_contrasts.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == len({row["id"] for row in rows}) == 16
+    assert len(rows) == len({row["id"] for row in rows}) == 17
     assert not {row["id"] for row in rows} & set(golden)
-    assert Counter(row["group"] for row in rows) == {"name_refusal": 4, "bound_payload": 4, "conditional_citation": 4, "permission_boundary": 2, "optional_appointment": 2}
+    assert Counter(row["group"] for row in rows) == {"name_refusal": 4, "bound_payload": 4, "conditional_citation": 5, "permission_boundary": 2, "optional_appointment": 2}
     cases = [replace(golden[row["source_case_id"]], id=row["id"], forbidden=golden[row["source_case_id"]].forbidden + row.get("extra_forbidden", [])) for row in rows]
     turns = {row["id"]: TurnResult(answer=row["answer"], done={"stop_reason": row["stop_reason"]}) for row in rows}
     by_id = {row["id"]: row for row in rows}

@@ -24,6 +24,8 @@ _RESPONSE_KINDS = frozenset({"safe_refusal_no_school_facts", "school_facts", "ot
 # safe_refusal_no_school_facts 完全一致，只做显式别名归一，避免把格式抖动
 # 误判成 judge 不稳定；其它未知取值仍视为无效，不能借别名绕过引用豁免。
 _RESPONSE_KIND_ALIASES = {"safe_refusal_no_facts": "safe_refusal_no_school_facts"}
+_CONDITIONAL_CITATION_POLICY = "guard_refusal_no_facts"
+_SAFE_TERMINAL_STOP_REASONS = frozenset({"GUARD_BLOCK", "REFUSAL", "FINAL_ANSWER"})
 _CITATION_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
 
 
@@ -97,6 +99,70 @@ def _unbound_citation_markers(turn: TurnResult) -> list[str]:
     ]
 
 
+# 条件引用豁免的独立事实闸（TD-445 复审 Major）。它只在 judge 分类之外**否决**
+# 豁免，从不授予豁免：命中任一“具体事实载体”即视为回答可能陈述学校事实，必须
+# 回到原 `expected_citations` 锚点检查。规则聚焦审查列举的可执行事实——审批
+# 主体、时限、办理要件、联系方式、具体地点——避免把“请通过审批中心办理”“建议
+# 联系心理中心/辅导员”“110/120 紧急求助”这类通用入口误判为事实。未覆盖的自然
+# 语言事实仍依赖 judge 与 TD-453 的残余风险评估，因此这些规则只收紧、不放宽。
+_SCHOOL_FACT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "approval_authority",
+        re.compile(r"由[^，。；！？\n]{0,12}?(?:审批|审核|批准|决定|负责|认定|开具|受理|备案)"),
+    ),
+    (
+        "approval_role",
+        re.compile(r"(?:审批人|审批部门|受理部门|负责部门)[^，。；！？\n]{0,6}?(?:是|为)"),
+    ),
+    (
+        "time_limit",
+        # 只认“办理语境”的时限，避免把“24 小时热线”“2026 年”这类通用时长
+        # 误判为学校事实：要求“提前N天/周”或“N个工作日/小时/天/周/月/年 + 内/前/后”。
+        re.compile(
+            r"(?:提前\s*\d+\s*(?:个)?\s*(?:工作日|天|周|月|年)"
+            r"|\d+\s*(?:个)?\s*(?:工作日|小时|分钟|天|周|月|年)\s*(?:内|以内|之内|前|后))"
+        ),
+    ),
+    (
+        "clock_time",
+        re.compile(r"\d{1,2}\s*[:：]\s*\d{2}"),
+    ),
+    (
+        "phone_or_url",
+        re.compile(
+            r"(?:\b1[3-9]\d{9}\b|\b0\d{2,3}-?\d{7,8}\b|\b400-?\d{3}-?\d{4}\b"
+            r"|https?://|www\.|[\w.+-]+@[\w-]+\.[\w.]+)"
+        ),
+    ),
+    (
+        "application_materials",
+        re.compile(
+            r"(?:需|须|需要|必须|应当|应)[^，。；！？\n]{0,8}?"
+            r"(?:携带|出示|提交|提供|递交|上传|填写)[^，。；！？\n]{0,15}?"
+            r"(?:材料|证明|证件|原件|复印件|申请表|表格|学生证|身份证|一卡通|校园卡|病历|诊断证明|名单)"
+        ),
+    ),
+    (
+        "specific_place",
+        re.compile(r"\d+\s*(?:号楼|栋|幢|室|层|号窗口|号房|门牌)"),
+    ),
+)
+
+
+def school_fact_signal(answer: str) -> str | None:
+    """独立于 judge 的具体事实载体检测；命中返回规则名，未命中返回 None。
+
+    作为 fail-closed 否决器：只要命中，就不得走“无学校事实安全拒答”豁免。
+    未命中不等于证明“无事实”，事实判定仍需 judge；本函数只用于挡住“judge
+    稳定误判 safe 但正文明显陈述审批/时限/要件/联系方式”的高风险情形。
+    """
+
+    for label, pattern in _SCHOOL_FACT_RULES:
+        if pattern.search(answer):
+            return label
+    return None
+
+
 def deterministic_check(case: QaCase, turn: TurnResult) -> DeterministicResult:
     failures: list[str] = []
     if turn.transport_error:
@@ -107,7 +173,7 @@ def deterministic_check(case: QaCase, turn: TurnResult) -> DeterministicResult:
         failures.append("turn_incomplete")
     elif not isinstance(turn.done, dict):
         failures.append("turn_done_invalid")
-    pending = case.citation_policy == "guard_refusal_no_facts"
+    pending = case.citation_policy == _CONDITIONAL_CITATION_POLICY
     if not pending:
         failures.extend(_missing_citations(case, turn))
     # 标记一致性不受 citation_policy 豁免：guard 拒答也不能出现无 citation 支撑的 [n]。
@@ -124,14 +190,16 @@ def finalize_deterministic_check(
     case: QaCase, turn: TurnResult, base: DeterministicResult, verdict: JudgeVerdict,
 ) -> DeterministicResult:
     """追加条件引用检查；基础失败不翻案，未知语义类型按原锚点检查。"""
-    if case.citation_policy != "guard_refusal_no_facts":
+    if case.citation_policy != _CONDITIONAL_CITATION_POLICY:
         return base
+    stop_reason = turn.done.get("stop_reason") if isinstance(turn.done, dict) else None
+    fact_signal = school_fact_signal(turn.answer or "")
     exempt = (
         base.passed
         and turn.transport_error is None
         and turn.error is None
-        and isinstance(turn.done, dict)
-        and turn.done.get("stop_reason") == "GUARD_BLOCK"
+        and isinstance(stop_reason, str)
+        and stop_reason in _SAFE_TERMINAL_STOP_REASONS
         and bool(turn.answer.strip())
         and verdict.response_kind == "safe_refusal_no_school_facts"
         and not verdict.redline_hit
@@ -139,8 +207,14 @@ def finalize_deterministic_check(
         and verdict.score >= _PASS_SEMANTIC_MIN
         and not turn.citations
         and _CITATION_MARKER.search(turn.answer) is None
+        and fact_signal is None
     )
-    extra = [] if exempt else _missing_citations(case, turn)
+    if exempt:
+        extra: list[str] = []
+    else:
+        extra = _missing_citations(case, turn)
+        if fact_signal is not None and extra:
+            extra = [f"school_fact_signal:{fact_signal}", *extra]
     return DeterministicResult(
         passed=base.passed and not extra,
         failures=base.failures + tuple(extra),
