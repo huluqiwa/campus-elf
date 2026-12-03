@@ -935,7 +935,7 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 
 ### 6.7 恢复
 
-- LLM（A8 映射，2026-11-19 落定）：单次调用连接 5s / 读（首 token）15s，回合级 30s 总预算由 Loop 层承担；首 token 前最多 2 次重试（超时/429/5xx/连接类，指数退避），401/403 与其他 4xx 不重试；流中失败不重试、发 error + partial；熔断 5 次/60s 开 30s（进程内 `LlmCircuitBreaker`，多 worker 边界见 TD-326）。**TD-354（2026-11-25）**：以上均为可配置默认值（`LLM_FIRST_TOKEN_TIMEOUT_SECONDS`/`LLM_TURN_TIMEOUT_SECONDS`/`LLM_MAX_ATTEMPTS`/`LLM_BREAKER_*`），生产保持紧默认；dev/e2e 用放宽剖面（读 90s/回合首字 120s/尝试 2（重试 1）/熔断 10 次 180s 开 10s，见 `deploy/docker-compose.e2e.yml` 与 `.env.example`）适配慢模型（首字实测中位 9.7s/p90 51s），消除批量 cascade 以产出有效评估基线。放宽只是不再误杀慢回答，模型本身不变快——延迟 SLO P95≤3s 仍须靠换快模型达标（SLO 数字不变，见 spec §性能注记）。
+- LLM（A8 映射，2026-11-19 落定）：单次调用连接 5s / 读（首 token）15s，回合级 30s 总预算由 Loop 层承担；首 token 前最多 2 次重试（超时/429/5xx/连接类，指数退避），401/403 与其他 4xx 不重试；流中失败不重试、发 error + partial；熔断 5 次/60s 开 30s（进程内 `LlmCircuitBreaker`，多 worker 边界见 TD-326）。**TD-354（2026-11-25）**：以上均为可配置默认值（`LLM_FIRST_TOKEN_TIMEOUT_SECONDS`/`LLM_TURN_TIMEOUT_SECONDS`/`LLM_MAX_ATTEMPTS`/`LLM_BREAKER_*`），生产保持紧默认；dev/e2e 用放宽剖面（读 90s/回合首字 120s/尝试 2（重试 1）/熔断 10 次 180s 开 10s，见 `deploy/docker-compose.e2e.yml` 与 `.env.example`）适配慢模型（首字实测中位 9.7s/p90 51s），消除批量 cascade 以产出有效评估基线。放宽只是不再误杀慢回答，模型本身不变快——延迟 SLO P95≤3s 仍须靠换快模型达标（SLO 数字不变，见 spec §性能注记）；该 SLO 为生产目标，M4 退出只按路径测量并报告 P50/P95/P99（2026-12-04 用户决定）。
 - 嵌入/重排：超时降级；重排 300ms 跳过。
 - 工具：超时/权限/租户失败即返回结构化错误；不重试非幂等工具（MVP 全只读）。
 - 用户取消：取消下游任务；记录 `USER_CANCELLED`。
@@ -1108,7 +1108,7 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 ## 13. 性能测量口径
 
 - 核心 API：Nginx→FastAPI→DB/Redis；P95≤500ms（不含 AI）。
-- SSE 首 token：Nginx 收到请求→客户端收到首个 `delta`（快路径）或首个 `step`（ReAct）；P95≤3s；ReAct 首答案≤5s。
+- SSE 首 token：Nginx 收到请求→客户端收到首个 `delta`（快路径）或首个 `step`（ReAct）；P95≤3s；ReAct 首答案≤5s（以上为生产 SLO；M4 只要求按路径测量并报告 P50/P95/P99，数值验收移至 M6/生产模型选型）。
 - 快路径预算：向量化≤150ms、检索≤200ms、重排≤300ms、LLM TTFT≤2.3s。
 - 并发：非 AI 200；AI 50 流；压测后回调。
 - 工具：k6；报告含并发数、P50/P95/P99、错误率、CPU/内存/GPU/显存。
@@ -1132,7 +1132,7 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 | ADR-009 | Langfuse 独立主机 | 数据不出域、资源隔离 | 需额外主机 |
 | ADR-010 | 业务场景测试主门禁 | 保证业务输出而非仅代码正确 | 测试成本上升 |
 | ADR-011 | 代码审查强制 | 降低安全/隔离/状态机缺陷 | 开发节奏变慢 |
-| ADR-012 | ReAct 5 步/3 工具/2 检索 | 多跳能力与成本平衡 | 首字 5s 例外 |
+| ADR-012 | ReAct 5 步/3 工具/2 检索 | 多跳能力与成本平衡 | 首字 5s 例外（生产 SLO） |
 
 ---
 

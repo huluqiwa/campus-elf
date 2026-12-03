@@ -55,7 +55,7 @@
 
 - 只读工具：`kb.search`、`kb.read_chunk`、`campus.navigate`；MVP 不注册写工具。
 - 快路径 + 多步 ReAct：最多 5 次模型决策、3 次工具、2 次检索、30s、12k token 预算。
-- 快路径首答案 token P95≤3s；ReAct 首状态≤3s、首答案≤5s；两套指标分开统计。
+- 快路径首答案 token P95≤3s；ReAct 首状态≤3s、首答案≤5s；两套指标分开统计。以上为生产 SLO：M4 只按路径测量并报告 P50/P95/P99、错误率与资源占用，不作开发模型退出门槛；3s/5s 数值验收在 M6/生产模型选型（2026-12-04 用户决定）。
 - 多意图：`RouteResult.intents[]`，一次合并作答，逐项兜底，不能整题拒答。
 - SSE 事件：`meta/step/tool_call/tool_result/reasoning_summary/delta/citation/done/error`。
 - 只展示脱敏后的步骤/摘要；不展示原始 chain-of-thought、系统提示词、工具参数、内部地址、PII、密钥；不伪造思考内容。
