@@ -200,6 +200,16 @@ class Settings(BaseSettings):
     kb_retrieval_test_rerank_pool: int = Field(default=20, ge=1, le=50)
     # chat 快路径最终引用条数（M4-AI01b：跨版本 fan-out 全局归并后的 top_k）。
     kb_chat_top_k: int = Field(default=5, ge=1, le=20)
+    # chat 跨 collection 融合模式（TD-422/433/353）：
+    #   global_raw = 每 collection 并行 dense-only + sparse-only，用跨集合可比的原始
+    #                分做全局融合（dense 全局 min-max 主键，sparse 集合内 min-max 小权重）；
+    #   legacy_rrf = 旧行为（每 collection 内 RRF 后按融合分全局归并），仅作回滚开关。
+    kb_chat_fusion: Literal["global_raw", "legacy_rrf"] = "global_raw"
+    # 每 collection 单路候选池（实际取 max(kb_chat_top_k*2, 本值)）。
+    kb_chat_fusion_pool: int = Field(default=20, ge=1, le=100)
+    # 融合权重（dense 主导；w_dense + w_sparse 必须等于 1，见 _validate_chat_fusion_weights）。
+    kb_chat_dense_weight: float = Field(default=0.7, ge=0.0, le=1.0)
+    kb_chat_sparse_weight: float = Field(default=0.3, ge=0.0, le=1.0)
     # 引用语义校验阈值（M4-AI04；BGE-M3 余弦）。相关判定 = sim >= 阈值。
     # 0.7 为真实 TEI 探针校准值（2026-11-22，dev TEI 实测：相关对 0.82~0.85、
     # 无关对 0.56~0.68、同域不同主题 0.64~0.68——0.4 初值实测完全无效，
@@ -453,6 +463,22 @@ class Settings(BaseSettings):
         ]
         if missing_s3:
             raise ValueError(f"production 环境缺少对象存储配置: {', '.join(missing_s3)}")
+        return self
+
+    @model_validator(mode="after")
+    def _validate_chat_fusion_weights(self) -> "Settings":
+        """chat 跨 collection 融合权重须为凸组合（w_dense + w_sparse = 1）。
+
+        两权重各自被 Field 约束在 [0,1]；这里额外要求加起来为 1，避免
+        「都填 0.7」之类让融合分整体失真（TD-422/433/353）。
+        """
+
+        total = self.kb_chat_dense_weight + self.kb_chat_sparse_weight
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(
+                "KB_CHAT_DENSE_WEIGHT + KB_CHAT_SPARSE_WEIGHT 必须等于 1.0"
+                f"（当前为 {total:.6f}）"
+            )
         return self
 
 

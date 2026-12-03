@@ -1642,3 +1642,13 @@
 - **修复**：test-plan §12 改为「性能报告完整，按路径记录 P50/P95/P99、错误率与资源占用；生产 SLO（3s/5s）差异与降级风险明确记录并确认，M4 不以 3s/5s 作数值门槛」；requirements §3.1 首句改为「AI 首字响应≤3s、SSE 首 token P95≤3s（均为生产 SLO）」。另同步收紧 TD-327/TD-335 的旧「性能门禁」去向为「M4 按路径测量报告、3s/5s 验收移至 M6」。
 - **复审：0 Blocker / 0 Major / 0 Minor，PASS。** 复核 `git diff --staged`：全仓无「性能报告达标」残留；A12 阈值/分母定义未变（仅出现在新增「保持不变」说明）；`git diff --check` 通过；AGENTS.md 仅第 58 行单行变更（numstat `1 1`，无整文件行尾重写）；handoff §1 与 README 如实标注「待审查/尚未提交」。可进入 commit/PR；合并仍须用户单独授权，CI 全绿后方可合并。
 - **交付状态**：PR #133 CI 全绿（secrets-and-deps run `47162749367` 32s）后经用户确认 squash 合并为 `6606f1e`，分支 `docs/20261204-m4-perf-exit-criteria` 已删除；main push security run `47163178384` success（34s，backend/frontend/evals 无路径改动未触发）。TD-454 交付闭环；本轮只改验收口径，A12 五线仍未达标，M4 不得据此退出。
+
+### M4-A12-RETR / TD-422+TD-433+TD-353 跨 collection 检索融合（首轮独立审查 0B/0M/5m，全部处置）
+
+- 日期：2026-12-04。范围：`feat/td422-433-353-global-retrieval-fusion`，基线 `main @ a2dd049`；审查对象为 20 个已改文件（实现/测试/文档）+ 2 个新增文档（简报、诊断报告）。简报 `docs/design-briefs/TD-422-433-353-cross-collection-retrieval.md`、诊断 `docs/evals/M4-A12-TD422-433-353-2026-12-04.md`。
+- **实现**：默认 `KB_CHAT_FUSION=global_raw`，每 collection 并行 dense-only / sparse-only 两路（同一 ACL filter），dense 原始余弦分跨集合全局 min-max 作主键，sparse 集合内 min-max 后按 0.7:0.3 加权，融合分降序 + `chunk_id` 升序取 top_k；保留 `legacy_rrf` 回滚；权重和必须为 1；空 ACL token fail-closed 不发查询；单 collection 任一路失败整条跳过，全部失败抛 `CHAT_SEARCH_FAILED`。同 PR 收口 TD-457（chunker 按实际 `(level,title)` 栈修正 section_path）与 TD-458（列表引导句引用合并紧邻列表块，0.70 阈值不变）。
+- **首轮独立审查：0 Blocker / 0 Major / 5 Minor，PASS（可提交）。** ①sparse 单候选归一为 1.0 有噪声风险；②`sparse_weight=0` 时 sparse-only 零分候选残留；③单 collection 内两路 `gather` 可能产生孤儿异常；④TD-458 不识别纯空格/Tab 空白行；⑤ACL 测试只断言 filter 非空。
+- **处置**：①保留为 Minor，归 TD-455/TD-456 观测与标定；②`fuse_global_raw` 只丢弃“纯 sparse 且融合分为 0”的候选，dense 真实命中即使归一为 0 仍保留；③内层 `asyncio.gather(..., return_exceptions=True)`，任一路异常则整条 collection 失败；④改为 `not body.strip()`；⑤增加断言两路 ACL filter 相等。新增两条测试锁定 ② 与 ④。
+- **复测**：8 个受影响测试文件 **130 passed**（单元/harness 115 + 集成 9 + 业务场景 6，244.55s，真实 PG/Qdrant/TEI）；mypy 并发收集写法修复后重跑 retrieval 单测 + 集成 **21 passed**（122.75s）。静态门禁：`ruff check app tests scripts alembic` 通过、`mypy app tests`（348 源文件）0 错误、bandit（app/alembic）exit 0、`alembic check` 无新升级操作、`git diff --check` 干净。
+- **过程说明**：首次 `mypy app` 报 `_search_one_two_path` 的 `gather` 结果 `has-type`，改用 `list[Any]` 收集后通过；该改动仅影响类型推断，不改运行时行为，已用上述 21 passed 复核。
+- **证据边界**：诊断 `diagnostic_only=true`，overall 41/66=62.12%、refusal 13/20=65%、classification 9/23=39.13%，不宣称 A12 达标、不构成 M4 退出；本审查不授予合并授权，合并仍须用户单独授权。

@@ -132,6 +132,89 @@ def test_local_reference_contexts_keep_markdown_list_item() -> None:
     assert contexts[0].text == "- 提交申请\n  附上发票。"
 
 
+def test_local_reference_contexts_merge_list_lead_in_with_following_list() -> None:
+    """TD-458：列表引导句上的标记并入紧邻列表块，覆盖真正的答案要点。"""
+
+    answer = (
+        "根据学校知识库，奖学金申请条件包括 [2]：\n"
+        "- 全日制在校本科生，上一学年无不及格课程；\n"
+        "- 综合素质测评排名本专业前 30%；\n"
+        "- 无记过及以上处分。"
+    )
+    contexts = local_reference_contexts(answer, evidence_count=3)
+
+    assert len(contexts) == 1
+    assert contexts[0].mode == "paragraph"
+    assert contexts[0].text == (
+        "根据学校知识库，奖学金申请条件包括：\n"
+        "- 全日制在校本科生，上一学年无不及格课程；\n"
+        "- 综合素质测评排名本专业前 30%；\n"
+        "- 无记过及以上处分。"
+    )
+
+
+def test_local_reference_contexts_list_lead_in_stops_before_unrelated_block() -> None:
+    """TD-458：列表块在首个非列表非缩进行处截止，不并入无关后续内容。"""
+
+    answer = (
+        "奖学金申请条件包括 [1]：\n"
+        "- 条件A\n"
+        "- 条件B\n\n"
+        "宿舍门禁在 22:30 关闭 [2]。"
+    )
+    contexts = local_reference_contexts(answer, evidence_count=2)
+
+    assert contexts[0].index == 1
+    assert contexts[0].mode == "paragraph"
+    assert "条件B" in contexts[0].text
+    assert "宿舍门禁" not in contexts[0].text
+    assert contexts[1].index == 2
+    assert contexts[1].mode == "paragraph"
+    assert contexts[1].text == "宿舍门禁在 22:30 关闭。"
+
+
+def test_local_reference_contexts_list_lead_in_allows_single_blank_line() -> None:
+    """TD-458：引导句与列表之间允许至多一个空行（Markdown 宽松排版）。"""
+
+    answer = "申请材料如下 [1]：\n\n- 身份证\n- 成绩单"
+    context = local_reference_contexts(answer, evidence_count=1)[0]
+
+    assert context.mode == "paragraph"
+    assert "申请材料如下：" in context.text
+    assert "身份证" in context.text and "成绩单" in context.text
+
+
+def test_local_reference_contexts_list_lead_in_tolerates_whitespace_only_blank_line() -> None:
+    """TD-458：仅含空格/Tab 的空白行也视作空行，不阻断引导句与列表合并（审查 Minor #4）。"""
+
+    answer = "申请材料如下 [1]：\n \t\n- 身份证\n- 成绩单"
+    context = local_reference_contexts(answer, evidence_count=1)[0]
+
+    assert context.mode == "paragraph"
+    assert "申请材料如下：" in context.text
+    assert "身份证" in context.text and "成绩单" in context.text
+
+
+def test_local_reference_contexts_lead_in_without_list_falls_back_to_sentence() -> None:
+    """TD-458：冒号句后不是列表时，不误并后续正文，仍按普通句处理。"""
+
+    answer = "注意事项 [1]：\n这是一段普通说明。"
+    context = local_reference_contexts(answer, evidence_count=1)[0]
+
+    assert context.mode == "sentence"
+    assert context.text == "注意事项："
+
+
+def test_local_reference_contexts_marker_inside_list_item_unaffected() -> None:
+    """TD-458 回归：列表项内部的标记仍走 list_item，不触发引导句合并。"""
+
+    answer = "申请条件：\n- 条件一 [1]\n- 条件二"
+    context = local_reference_contexts(answer, evidence_count=1)[0]
+
+    assert context.mode == "list_item"
+    assert context.text == "- 条件一"
+
+
 def test_local_reference_contexts_include_table_header_and_current_row_only() -> None:
     """TD-449：表格引用携带表头解释，不混入其他数据行。"""
 

@@ -371,10 +371,20 @@ async def search_points(
     return results
 
 
-def _points_to_hits(response: Any) -> list[dict[str, Any]]:
-    """查询响应 → `[{"chunk_id", "score"}]`（保持 Qdrant 的降序）。"""
+def _points_to_hits(response: Any, *, with_payload: bool = False) -> list[dict[str, Any]]:
+    """查询响应 → `[{"chunk_id", "score", "payload"?}]`（保持 Qdrant 的降序）。
 
-    return [{"chunk_id": str(point.id), "score": float(point.score)} for point in response.points]
+    `with_payload` 为真时附带 `payload`（chat 融合需要 `doc_title`/`section_path`
+    等元数据；KB-07 逐路旁路只需 id+分，保持不带 payload 以免无谓传输）。
+    """
+
+    hits: list[dict[str, Any]] = []
+    for point in response.points:
+        hit: dict[str, Any] = {"chunk_id": str(point.id), "score": float(point.score)}
+        if with_payload:
+            hit["payload"] = point.payload or {}
+        hits.append(hit)
+    return hits
 
 
 async def search_dense(
@@ -384,6 +394,7 @@ async def search_dense(
     dense: list[float],
     limit: int,
     query_filter: qmodels.Filter | None = None,
+    with_payload: bool = False,
 ) -> list[dict[str, Any]]:
     """单路 dense 检索（KB-07 逐路分数旁路；与融合查询同 collection 定域）。
 
@@ -400,12 +411,12 @@ async def search_dense(
             using="dense",
             limit=limit,
             query_filter=query_filter,
-            with_payload=False,
+            with_payload=with_payload,
         )
     except Exception as exc:
         logger.warning("Qdrant dense 检索失败：%s.%s", type(exc).__module__, type(exc).__name__)
         raise IndexError_("SEARCH_FAILED", "向量检索失败") from exc
-    return _points_to_hits(response)
+    return _points_to_hits(response, with_payload=with_payload)
 
 
 async def search_sparse(
@@ -415,6 +426,7 @@ async def search_sparse(
     sparse: SparseVector,
     limit: int,
     query_filter: qmodels.Filter | None = None,
+    with_payload: bool = False,
 ) -> list[dict[str, Any]]:
     """单路 sparse（BM25）检索（KB-07 逐路分数旁路）；返回形状同 `search_dense`。"""
 
@@ -425,9 +437,9 @@ async def search_sparse(
             using="sparse",
             limit=limit,
             query_filter=query_filter,
-            with_payload=False,
+            with_payload=with_payload,
         )
     except Exception as exc:
         logger.warning("Qdrant sparse 检索失败：%s.%s", type(exc).__module__, type(exc).__name__)
         raise IndexError_("SEARCH_FAILED", "向量检索失败") from exc
-    return _points_to_hits(response)
+    return _points_to_hits(response, with_payload=with_payload)

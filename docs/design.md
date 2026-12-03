@@ -983,8 +983,13 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 
 ### 7.5 检索 / 重排 / 引用
 
-> **chat 快路径落地口径（M4-AI01b）**：无 rerank（CPU 推理延迟不可进 chat——TD-056/331）；
-> 跨活跃版本 fan-out 后按 RRF 分数全局归并 `kb_chat_top_k`（默认 5）；无相邻块拼装与
+> **chat 快路径落地口径（M4-AI01b，2026-12-04 修订跨集合融合）**：无 rerank（CPU 推理延迟不可进 chat——TD-056/331）；
+> 跨活跃版本 fan-out 后**跨 collection 全局原始分融合**取 `kb_chat_top_k`（默认 5）：每
+> collection 并行 dense-only + sparse-only 两路（同一 ACL filter），dense 用跨集合可比的
+> 原始余弦分做全局主键，sparse 在各自 collection 内 min-max 归一后作小权重
+> （默认 `0.7:0.3`，`KB_CHAT_FUSION=global_raw`）；旧「每 collection 内 RRF 后按融合分
+> 全局归并」保留为 `KB_CHAT_FUSION=legacy_rrf` 回滚开关——RRF 分只在各自候选池内可比，
+> 跨集合直接比较会让无关小集合头名挤掉相关块（TD-422/433/353）。无相邻块拼装与
 > 6k 预算（归 ReAct 点/压测批）；引用校验=序号一致性（哨兵，TD-332）+ **语义相关性
 > （M4-AI04 + TD-449 落地：citation 前按每个 `[n]` 的局部上下文嵌入余弦，句子优先、
 > 列表/表格/短句/段落/600 码点窗口兜底，同一序号任一处无关即整体剔除；阈值

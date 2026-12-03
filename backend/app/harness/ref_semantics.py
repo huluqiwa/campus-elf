@@ -279,6 +279,8 @@ def local_reference_contexts(
         if context is None:
             context = _table_context(answer_text, paragraph_start, paragraph_end, occurrence)
         if context is None:
+            context = _list_lead_in_context(answer_text, occurrence)
+        if context is None:
             context = _sentence_context(answer_text, paragraph_start, paragraph_end, occurrence)
         contexts.append(context)
     return contexts
@@ -303,6 +305,18 @@ def _line_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
         cursor = match.end()
     if cursor < end:
         spans.append((cursor, end))
+    return spans
+
+
+def _all_line_spans(text: str) -> list[tuple[int, int]]:
+    """全文所有行区间（含空行，start==end）；供跨段列表引导句结构识别。"""
+
+    spans: list[tuple[int, int]] = []
+    cursor = 0
+    for match in _LINE_BREAK.finditer(text):
+        spans.append((cursor, match.start()))
+        cursor = match.end()
+    spans.append((cursor, len(text)))
     return spans
 
 
@@ -344,6 +358,71 @@ def _list_item_context(
     raw = text[raw_start:raw_end]
     return _build_context(
         occurrence, raw, occurrence.start - raw_start, "list_item",
+    )
+
+
+_LEAD_IN_PHRASES = ("如下", "以下", "包括")
+
+
+def _list_lead_in_context(
+    text: str, occurrence: RefMarkerOccurrence,
+) -> LocalReferenceContext | None:
+    """列表引导句上的标记：把引导句与紧邻列表块合并为局部上下文（TD-458）。
+
+    例如「申请条件包括 [2]：」后紧跟四个「- …」列表项时，单看引导句余弦不足
+    （真实栈 sim=0.63 < 0.70），真正支撑答案的是后续列表块。这里做确定性结构
+    识别：引导句（去除标记后以冒号结尾，或含 如下/以下/包括）且其后（至多隔一个
+    空行）紧跟列表项时，把「引导句 + 紧邻列表块（列表项及其缩进续行）」作为上下文，
+    列表块在首个非列表且非缩进的行处截止，避免并入无关后续内容。
+    """
+
+    lines = _all_line_spans(text)
+    line_index = _containing_line(lines, occurrence.start)
+    if line_index is None:
+        return None
+    line_start, line_end = lines[line_index]
+    line_text = text[line_start:line_end]
+    # 标记本身位于列表项：交给 _list_item_context（已先行处理）。
+    if _LIST_ITEM.match(line_text) is not None:
+        return None
+    stripped = REF_MARKER.sub("", line_text).strip()
+    is_lead_in = stripped.endswith("：") or stripped.endswith(":") or any(
+        phrase in stripped for phrase in _LEAD_IN_PHRASES
+    )
+    if not is_lead_in:
+        return None
+
+    next_index = line_index + 1
+    blank_lines = 0
+    while next_index < len(lines) and not text[slice(*lines[next_index])].strip():
+        blank_lines += 1
+        if blank_lines > 1:
+            return None
+        next_index += 1
+    if next_index >= len(lines):
+        return None
+    if _LIST_ITEM.match(text[slice(*lines[next_index])]) is None:
+        return None
+
+    last_index = next_index
+    cursor = next_index + 1
+    while cursor < len(lines):
+        span_start, span_end = lines[cursor]
+        body = text[span_start:span_end]
+        if not body.strip():
+            break  # 空行（含纯空白行）结束列表块
+        if _LIST_ITEM.match(body) is not None:
+            last_index = cursor
+        elif body[:1] in (" ", "\t"):
+            last_index = cursor  # 列表项的缩进续行
+        else:
+            break
+        cursor += 1
+
+    raw_start = line_start
+    raw_end = lines[last_index][1]
+    return _build_context(
+        occurrence, text[raw_start:raw_end], occurrence.start - raw_start, "paragraph",
     )
 
 

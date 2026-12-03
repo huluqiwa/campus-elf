@@ -8,7 +8,7 @@ Qdrant 端到端检索质量与真实 ACL 召回由 BS-M4-01/02（真实栈）�
 
 import hashlib
 import os
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -92,9 +92,16 @@ class _Response:
 
 
 class StubQdrant:
-    """按 collection 名路由的 stub（记录调用与 filter；可注入异常）。"""
+    """按 collection 名路由的 stub（记录调用与 filter；可注入异常）。
 
-    def __init__(self, routes: dict[str, list[Any] | Exception]) -> None:
+    路由值可以是列表（dense/sparse 两路返回同一批），也可以是
+    `{"dense": [...], "sparse": [...]}`（按 `using` 区分两路，用于融合排序用例）。
+    """
+
+    def __init__(
+        self,
+        routes: Mapping[str, list[Any] | Mapping[str, list[Any]] | Exception],
+    ) -> None:
         self.routes = routes
         self.calls: list[tuple[str, object]] = []
 
@@ -103,6 +110,8 @@ class StubQdrant:
         result = self.routes.get(collection)
         if isinstance(result, Exception):
             raise result
+        if isinstance(result, dict):
+            result = result.get(str(kwargs.get("using")))
         return _Response(points=list(result or []))
 
 
@@ -298,11 +307,13 @@ async def test_search_returns_evidence_with_text_and_filter(env: KbEnv, chat_use
     assert evidence[0].doc_title == "校历"
     assert evidence[0].section_path == "第一章"
     assert evidence[0].version_id == str(version_id)
-    # Qdrant 调用：预期 collection + ACL filter 非空（人群 token 下沉）
-    assert len(stub.calls) == 1
-    called_collection, called_filter = stub.calls[0]
-    assert called_collection == collection_name(tenant_id, version_id)
-    assert called_filter is not None
+    # Qdrant 调用：dense-only + sparse-only 两路，均预期 collection + ACL filter 非空
+    assert len(stub.calls) == 2
+    for called_collection, called_filter in stub.calls:
+        assert called_collection == collection_name(tenant_id, version_id)
+        assert called_filter is not None
+    # 两路必须下同一 ACL filter（不是各下一半或漏传）：防止未来重构让某一路绕过人群过滤。
+    assert stub.calls[0][1] == stub.calls[1][1]
 
 
 async def test_unknown_user_is_fail_closed_without_qdrant(env: KbEnv, chat_user_id: UUID) -> None:
@@ -394,6 +405,85 @@ async def test_payload_chunk_missing_in_pg_is_dropped(env: KbEnv, chat_user_id: 
     assert evidence == []
 
 
+def _scored_point(
+    chunk_id: str, score: float, version_id: UUID, *, title: str, section: str | None
+) -> _Point:
+    """构造带分数的命中（供两路 per-using 路由做融合排序断言）。"""
+
+    return _Point(
+        id=chunk_id,
+        score=score,
+        payload={
+            "tenant_id_hash": "hash",
+            "document_id": "d",
+            "version_id": str(version_id),
+            "chunk_id": chunk_id,
+            "parent_id": None,
+            "doc_title": title,
+            "section_path": section,
+            "page_start": None,
+            "page_end": None,
+            "chunk_type": "child",
+            "text_hash": "h",
+            "acl_tokens": ["all"],
+            "is_human_edited": False,
+            "is_published": True,
+        },
+    )
+
+
+async def test_global_fusion_surfaces_relevant_block_over_unrelated_collection(
+    env: KbEnv, chat_user_id: UUID
+) -> None:
+    """跨 collection 融合回归（TD-422/433/353）：相关块不被无关小集合头名挤出。
+
+    模拟 kb_qa-001：无关小集合（社团活动）在 sparse 上拿到高词面分，其 dense 分却低；
+    相关集合（奖学金评定办法）的「申请条件」块 dense 分最高。按集合内归一的旧 RRF
+    会让无关头名虚高；`global_raw` 用跨集合可比原始 dense 分，把「申请条件」排在前。
+    """
+
+    tenant_id = env.tenant_a
+    rel_version, rel_chunks = await _seed_published_doc(tenant_id, chat_user_id, "奖学金评定办法")
+    irr_version, irr_chunks = await _seed_published_doc(tenant_id, chat_user_id, "学生社团活动")
+    rel_cond, rel_material = rel_chunks
+    irr_head, irr_tail = irr_chunks
+
+    routes = {
+        collection_name(tenant_id, rel_version): {
+            "dense": [
+                _scored_point(rel_cond, 0.7628, rel_version, title="奖学金评定办法", section="申请条件"),
+                _scored_point(rel_material, 0.7322, rel_version, title="奖学金评定办法", section="申请材料"),
+            ],
+            "sparse": [
+                _scored_point(rel_material, 5.0, rel_version, title="奖学金评定办法", section="申请材料"),
+            ],
+        },
+        collection_name(tenant_id, irr_version): {
+            "dense": [
+                _scored_point(irr_head, 0.55, irr_version, title="学生社团活动", section="活动审批"),
+                _scored_point(irr_tail, 0.53, irr_version, title="学生社团活动", section="社团注册"),
+            ],
+            "sparse": [
+                _scored_point(irr_head, 9.0, irr_version, title="学生社团活动", section="活动审批"),
+            ],
+        },
+    }
+    stub = StubQdrant(routes=routes)
+    retriever = ChatRetriever(
+        embedder=StubEmbedder(),
+        qdrant_url="http://127.0.0.1:9999",
+        top_k=3,
+        client=stub,  # type: ignore[arg-type]
+    )
+
+    hits = await retriever.search_hits(tenant_id=tenant_id, user_id=chat_user_id, query="申请条件")
+    evidence = await retriever.load_texts(tenant_id, hits)
+    ids = [item.chunk_id for item in evidence]
+
+    assert rel_cond in ids, "「申请条件」块必须进入 top_k"
+    assert ids.index(rel_cond) < ids.index(irr_head), "相关块应排在无关集合头名之前"
+
+
 async def test_tenant_a_never_queries_or_reads_tenant_b_collection(
     env: KbEnv, chat_user_id: UUID
 ) -> None:
@@ -435,7 +525,8 @@ async def test_tenant_a_never_queries_or_reads_tenant_b_collection(
     evidence = await retriever.load_texts(env.tenant_a, hits)
 
     assert {hit["chunk_id"] for hit in hits} == set(chunks_a)
-    assert [call[0] for call in stub.calls] == [collection_a]
+    # dense-only + sparse-only 两路都只访问 A collection（B collection 零调用）
+    assert [call[0] for call in stub.calls] == [collection_a, collection_a]
     assert collection_b not in [call[0] for call in stub.calls]
     assert {item.text for item in evidence} == {"A校校历第一条内容。", "A校校历第二条内容。"}
 
@@ -523,7 +614,7 @@ async def test_tenant_a_real_qdrant_never_queries_tenant_b_collection(
         )
         evidence = await retriever.load_texts(env.tenant_a, hits)
 
-        assert recorder.calls == [collection_a]
+        assert recorder.calls == [collection_a, collection_a]
         assert {hit["chunk_id"] for hit in hits} == set(chunks_a)
         assert {item.text for item in evidence} == {
             "A校校历第一条内容。",

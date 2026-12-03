@@ -105,7 +105,9 @@ def split_into_blocks(markdown: str) -> list[Block]:
 
     blocks: list[Block] = []
     section_path: str | None = None
-    heading_stack: list[str] = []
+    # 记录实际遇到的 (level, title) 相对栈，而非按级别回退：Markdown 不保证从 H1 起，
+    # 例如每篇文档以 H2 文档根开始时，按 `level-1` 截断会把同级 H3 串成父子（TD-457）。
+    heading_stack: list[tuple[int, str]] = []
     paragraph: list[str] = []
     table_lines: list[str] = []
     code_lines: list[str] | None = None
@@ -153,10 +155,12 @@ def split_into_blocks(markdown: str) -> list[Block]:
             flush_table()
             level = len(heading.group(1))
             title = heading.group(2).strip()
-            heading_stack = heading_stack[: level - 1]
-            heading_stack.append(title)
+            # 弹出所有层级 >= 当前标题的旧标题：同级标题互不成为父子；跳级照实际顺序展开。
+            while heading_stack and heading_stack[-1][0] >= level:
+                heading_stack.pop()
+            heading_stack.append((level, title))
             # 路径最多 3 层（design §5.7 的 section_path 形态）
-            section_path = " > ".join(heading_stack[:3]) or None
+            section_path = " > ".join(title for _level, title in heading_stack[:3]) or None
             continue
         if _TABLE_LINE_RE.match(line):
             flush_paragraph()
