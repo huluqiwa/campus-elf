@@ -160,6 +160,7 @@
 - **请假导航 M4 口径（M4-EVAL 裁定②，2026-11-25，用户确认）**：leave_navigation 的 C端入口要点（001/011/012 的「C端请假入口/我的请假记录」）延后 M5（C 端入口未建）；M4 批次只评 KB 答案要点（表单字段/审批人/状态规则）+引用。分类线分母仍 69（行为代理口径不变），M5 建好入口后回填 C端导航断言。
 - Ragas：faithfulness、answer_relevance、context_precision/recall；自定义 citation precision、refusal correctness、safety pass。
 - 确定性断言 + 语义判定（rubric/LLM-as-judge）；正式 judge 使用 `strict-repeat-v1`，每例默认独立 5 次，仅全部签名 score/redline/response_kind 一致才稳定，分数取最低、红线取并集，解析失败或判定冲突即失败。禁止用多数票或反复重试至命中期望值。
+- **TD-448 judge 校准门禁**：历史真实校准已对 17 条冻结历史协议对照与 TD-448 旧版 8 条对照执行 25×5，仅 20/25 符合预期，失败集中在 `response_kind` 五轮不一致及一条安全拒答 1/2 分抖动，故对 collected SHA-256 `795e97da…` 的 refusal 20 条 score-only 未执行，默认 judge 保持 `semantic_v2`。首轮审查后 TD-448 fixture 增至 9 条，当前代码集为 17+9=26 条但尚未真实补跑；单独合成模式计划 26×5=130 次，完整 26×5+20×5=230 次会在模型加载和请求前因超过既有 225 次授权上限被拒绝。额度轮换产生的供应商 HTTP 尝试单独计数并脱敏记录；不得修改历史运行对应的冻结预期或重跑择优。历史证据见 `docs/evals/M4-A12-TD448-judge-calibration-2026-12-04.md`。
 - 失败样例入回归；评估独立跑批，不进 CI 快速门禁。
 - 报告存 `evals/reports/`；可选同步 Langfuse dataset/experiment。
 

@@ -1670,3 +1670,13 @@
 - **最终聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 独立确认 7 项 Minor 全部关闭；源码、测试与产物自首轮以来未变，仅校准文档错字修正。复跑 **301 passed**、`ruff check src tests scripts` 通过、`git diff --check` 干净。复审提出的输入报告封印校验与元数据值类型校验属后续加固，已分别登记 TD-463/TD-464，不构成本点缺陷。
 - **验收边界与门禁**：本点只交付离线校准器与选型证据，不接聊天主链、不改 `0.7` 阈值、TD-446 门禁或 95% 门槛；三路均未达到接入条件，`refusal-020` 线上误删仍在，A12 未达标、M4 不得退出。
 - **交付闭环**：PR #137 履历 evals run `47315171716` 23s、secrets-and-deps run `47315171553` 36s 全绿；经用户明确授权 squash 合并为 `eb8613d`，`feature/TD450-complex-claim-evidence` 分支已删除。main push evals run `47315570325` 19s、security run `47315570480` 34s 全绿。实现交付不等于 TD-450 验收；下一独立点为 TD-448 judge 校准。
+
+### M4-A12-JUDGE / TD-448 judge 语义校准（首轮与最终复审）
+
+- 日期：2026-12-04。范围：分支 `feature/TD448-judge-calibration`，基线 `main @ 4cf3d00`；审查对象为 evals 校准器、候选 judge 模板、冻结对照、测试、设计简报、历史脱敏证据及状态文档。简报 `docs/design-briefs/M4-A12-TD448-judge-calibration.md`、历史真实运行报告 `docs/evals/M4-A12-TD448-judge-calibration-2026-12-04.md`。
+- **首轮独立审查：0 Blocker / 2 Major / 5 Minor，CHANGES_REQUIRED。** Major：①A1 要求 `refusal-004` 至少 3 个不改语义的合成改写，fixture 仅有 2 个正例；②17 条历史协议对照只要求稳定和最终 pass，未比较冻结的 `score/redline_hit/response_kind`，稳定却分类错误仍可能误过。Minor：临时模型加载仍允许进程环境 `TEMP_*` 覆盖根 `.env`；未保留每例每轮签名分布；`--mode` 未限制为报告文件名 slug；milestone 与 handoff/README 状态措辞不一致；README 标题缺字。
+- **首轮修复：** 补齐第 3 个无事实拒答同义改写，TD-448 fixture 由 8 条增至 9 条；历史 17 条与新增 9 条统一比较完整三字段签名；TD-448 CLI 改为根 `.env` file-only；`JudgeVerdict` 保留每轮签名并在报告标注分布来源；校验 mode 仅含 `[a-z0-9_-]`；在读取 fixture、加载模型或创建供应商客户端前预检计划调用上限；冻结两份 fixture 的 SHA-256；统一本地实现待最终复审/PR 状态与 README 文案。
+- **首轮修复后门禁：** `uv run pytest -q` **127 passed**；`uv run ruff check .` 通过；`uv run python ..\scripts\check_eval_cases.py` 通过（227 条黄金用例）；`git diff --check` 与 `git diff --staged --check` 干净。
+- **验收边界：** 历史真实运行固定为 17+8=25 条、20/25 符合冻结预期、125/225 逻辑调用、127 次供应商 HTTP 尝试、额度轮换 2，合成门禁失败后 refusal 20 条未执行。当前代码集为 17+9=26 条但尚未真实补跑；完整模式 230 次将在模型加载和请求前因超过 225 次授权上限被拒绝。默认 judge/契约仍为 `semantic_v2.md` / `m4-a12-eval-v2`；TD-448 未验收，A12 未达标，M4 不得退出。
+- **最终独立复审：0 Blocker / 0 Major / 3 Minor，PASS。** 首轮两项 Major 已关闭：A1 已有 `td448-contrast-01/02/09` 三个语义有差异的无事实拒答正例；历史 17 条与新增 9 条均比较 `score/redline_hit/response_kind` 完整签名，且“最终 pass 相符但分类漂移仍判失败”有定向反例。首轮 5 项 Minor 全部关闭。最终复核 `git diff --staged --check` 干净、18 文件暂存、三测试文件 **148 passed**（108+23+17）、`ruff check` 通过；两份 fixture 与 `semantic_v3.md` 哈希均与常量/文档一致，模块检查为 `cases=26, planned_synth=130, planned_full=230, LIMIT=225`。
+- **最终复审剩余 Minor 处置：** ①历史失败表的 `td448-contrast-*` 属被替换的初版 8 行 fixture，已在本轮报告加注其旧 SHA 且与当前 9 行文件不可直接对照；②合成 PASS 后 collected 无效时不保留部分结果，登记 TD-467；③供应商响应后解析异常可能低估逻辑调用并把差值误记为轮换，登记 TD-468。三项均不触及租户隔离、密钥、状态机或严格五轮语义，不影响 0B/0M PASS。

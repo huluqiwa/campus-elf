@@ -94,12 +94,17 @@ def load_temp_model_settings(
     dotenv_path: Path | None = None,
     *,
     environ: Mapping[str, str] | None = None,
+    file_only: bool = False,
 ) -> TempModelSettings:
     """Load—and validate—the temporary model pool without exposing secret values."""
 
     path = dotenv_path or PROJECT_ROOT / ".env"
     file_values = _parse_dotenv(path)
-    process_values = os.environ if environ is None else environ
+    process_values = (
+        {}
+        if file_only
+        else (os.environ if environ is None else environ)
+    )
     api_keys = SecretKeyPool(
         tuple(
             dict.fromkeys(
@@ -189,6 +194,7 @@ class RotatingAsyncOpenAI(AsyncOpenAI):
         self._temp_api_keys = keys
         self._active_key_index = 0
         self._rotation_lock = asyncio.Lock()
+        self._provider_attempt_count = 0
         super().__init__(
             api_key=keys[0],
             base_url=base_url,
@@ -208,6 +214,12 @@ class RotatingAsyncOpenAI(AsyncOpenAI):
     def key_slot_count(self) -> int:
         return len(self._temp_api_keys)
 
+    @property
+    def provider_attempt_count(self) -> int:
+        """Number of HTTP provider attempts, including credential rotations."""
+
+        return self._provider_attempt_count
+
     async def _advance_after_failure(self, failed_index: int) -> bool:
         async with self._rotation_lock:
             if failed_index != self._active_key_index:
@@ -223,6 +235,7 @@ class RotatingAsyncOpenAI(AsyncOpenAI):
         while True:
             failed_index = self._active_key_index
             try:
+                self._provider_attempt_count += 1
                 return await super().post(path, **kwargs)
             except Exception as exc:
                 if not is_credential_or_quota_error(exc):

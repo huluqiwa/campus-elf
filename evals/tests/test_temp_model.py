@@ -72,6 +72,34 @@ def test_process_environment_overrides_temp_values_in_dotenv(tmp_path: Path) -> 
     assert settings.model == "process-model"
 
 
+def test_file_only_ignores_all_process_temp_values(tmp_path: Path) -> None:
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(
+        "\n".join(
+            [
+                "TEMP_API_KEY_1=file-key",
+                "TEMP_BASE_URL=https://file.invalid/v1",
+                "TEMP_MODEL=file-model",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    settings = load_temp_model_settings(
+        dotenv,
+        environ={
+            "TEMP_API_KEY_1": "process-key",
+            "TEMP_BASE_URL": "https://process.invalid/v1",
+            "TEMP_MODEL": "process-model",
+        },
+        file_only=True,
+    )
+
+    assert settings.api_keys == ("file-key",)
+    assert settings.base_url == "https://file.invalid/v1"
+    assert settings.model == "file-model"
+
+
 def test_missing_temp_config_error_names_variables_without_values(tmp_path: Path) -> None:
     dotenv = tmp_path / ".env"
     dotenv.write_text("LLM_MODEL=wrong-model\n", encoding="utf-8")
@@ -158,6 +186,7 @@ async def test_rotating_client_switches_once_on_insufficient_balance() -> None:
     assert response.choices[0].message.content == "ok"
     assert seen_keys == ["Bearer temp-key-1", "Bearer temp-key-2"]
     assert client.active_key_slot == 2
+    assert client.provider_attempt_count == 2
 
 
 @pytest.mark.asyncio
@@ -186,6 +215,7 @@ async def test_rotating_client_does_not_switch_on_ordinary_rate_limit() -> None:
 
     assert seen_keys == ["Bearer temp-key-1"]
     assert client.active_key_slot == 1
+    assert client.provider_attempt_count == 1
 
 
 @pytest.mark.asyncio
@@ -211,6 +241,7 @@ async def test_rotating_client_stops_after_all_temp_key_slots_fail() -> None:
 
     assert seen_keys == ["Bearer temp-key-1", "Bearer temp-key-2"]
     assert client.active_key_slot == 2
+    assert client.provider_attempt_count == 2
 
 
 @pytest.mark.asyncio
