@@ -1668,4 +1668,5 @@
 - **Minor 处置**：①固定断言 30 条、10 类各 3、金标 12/15/3；②新增 `normalize_report()`，校验旧 schema/契约/输入哈希/诊断标记，从快照重建预测、全量与已决指标及 reranker 网格，不重新调用 TEI/模型，合成路径常规测试 + 本机 ignored v1→v2 精确哈希测试；③补非 JSON verifier 回复直接得到 `status=error` / `verifier_parse_error` 且不回显原文；④JSON/Markdown 统一临时文件 + replace；⑤`write_report()` 每次重算 `output_sha256`；⑥三类方法元数据按白名单校验；⑦修正指标函数说明。
 - **复测**：`uv run pytest tests/test_ref_claim_evidence.py -q` **29 passed**；`uv run pytest -q` **301 passed**；`uv run ruff check .` 通过。规范化复算与 ignored v2 产物逐字段相等并得到 `fc4fb1b1…`；测试没有读取或输出 `.env`、密钥、base URL、claim/evidence 原文或原始模型响应。
 - **最终聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 独立确认 7 项 Minor 全部关闭；源码、测试与产物自首轮以来未变，仅校准文档错字修正。复跑 **301 passed**、`ruff check src tests scripts` 通过、`git diff --check` 干净。复审提出的输入报告封印校验与元数据值类型校验属后续加固，已分别登记 TD-463/TD-464，不构成本点缺陷。
-- **验收边界与门禁**：本点只交付离线校准器与选型证据，不接聊天主链、不改 `0.7` 阈值、TD-446 门禁或 95% 门槛；三路均未达到接入条件，`refusal-020` 线上误删仍在，A12 未达标、M4 不得退出。PR 远端 CI 全绿后仍须用户明确授权 squash 合并。
+- **验收边界与门禁**：本点只交付离线校准器与选型证据，不接聊天主链、不改 `0.7` 阈值、TD-446 门禁或 95% 门槛；三路均未达到接入条件，`refusal-020` 线上误删仍在，A12 未达标、M4 不得退出。
+- **交付闭环**：PR #137 履历 evals run `47315171716` 23s、secrets-and-deps run `47315171553` 36s 全绿；经用户明确授权 squash 合并为 `eb8613d`，`feature/TD450-complex-claim-evidence` 分支已删除。main push evals run `47315570325` 19s、security run `47315570480` 34s 全绿。实现交付不等于 TD-450 验收；下一独立点为 TD-448 judge 校准。
