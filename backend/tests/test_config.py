@@ -467,3 +467,30 @@ def test_llm_blank_strings_do_not_bypass_group_check() -> None:
         kwargs[field] = value
         with pytest.raises(ValidationError, match="成组出现"):
             Settings(_env_file=None, **kwargs)  # type: ignore[arg-type]
+
+
+def test_chat_fusion_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """chat 跨 collection 融合默认：global_raw + 0.7/0.3（dense 主导）。"""
+
+    for name in (
+        "KB_CHAT_FUSION",
+        "KB_CHAT_FUSION_POOL",
+        "KB_CHAT_DENSE_WEIGHT",
+        "KB_CHAT_SPARSE_WEIGHT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    settings = Settings(_env_file=None)
+    assert settings.kb_chat_fusion == "global_raw"
+    assert settings.kb_chat_dense_weight == 0.7
+    assert settings.kb_chat_sparse_weight == 0.3
+
+
+def test_chat_fusion_weights_must_sum_to_one() -> None:
+    """融合权重非凸组合（和≠1）启动即失败，避免整体失真。"""
+
+    with pytest.raises(ValidationError, match="KB_CHAT_DENSE_WEIGHT"):
+        Settings(
+            _env_file=None,
+            kb_chat_dense_weight=0.7,
+            kb_chat_sparse_weight=0.7,
+        )

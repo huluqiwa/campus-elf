@@ -6,8 +6,12 @@
   collection 列表（D4：全表一次发现，避免 N+1）；
 - **人群解析 fail-closed**（AI-10）：`resolve_audience_tokens` 异常/空集 → 返回
   空结果且**不发 Qdrant 查询**（空 Filter 匹配全部点，绝不能下发）；
-- **多版本 fan-out**：每版本一个 collection，并行检索后按 RRF 分数全局归并
-  （分数跨 collection 可比；tie-break chunk_id 升序钉确定性——TD-P4）；
+- **多版本 fan-out**：每版本一个 collection，并行检索后跨 collection 全局归并。
+  默认 `global_raw`（TD-422/433/353）：每 collection 分两路 dense-only / sparse-only
+  查询，用**跨集合可比的原始 dense 余弦分**做全局主键、sparse 集合内归一后作小权重；
+  旧 `legacy_rrf`（每 collection 内 RRF 后按融合分全局归并）保留为回滚开关——
+  RRF 分只在各自候选池内可比，跨 collection 归并会让无关小集合的头名挤掉相关块。
+  tie-break chunk_id 升序钉确定性（TD-P4）；
 - **证据文本 PG 回查**：payload 只有 `text_hash`，文本在 `kb_chunks.text`；回查
   即引用存在性校验（索引在、库行不在的块直接丢弃）。
 
@@ -20,7 +24,7 @@ collection 失败跳过（记 warning，码不透传细节），全部失败才�
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -40,7 +44,13 @@ from app.kb.embedding import (
     embed_input_text,
     version_sparse_weights,
 )
-from app.kb.indexer import acl_query_filter, collection_name, search_points
+from app.kb.indexer import (
+    acl_query_filter,
+    collection_name,
+    search_dense,
+    search_points,
+    search_sparse,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,15 +82,97 @@ class ChatEvidence:
 
 
 def merge_hits(hits: Sequence[dict[str, Any]], *, top_k: int) -> list[dict[str, Any]]:
-    """跨 collection 命中归并：分数降序 + chunk_id 升序 tie-break → 截 top_k。
+    """`legacy_rrf` 回滚路径的跨 collection 归并：分数降序 + chunk_id 升序 → 截 top_k。
 
-    RRF 分数跨 collection 可比（秩的倒数）；Qdrant 对同分候选的返回序不保证
-    跨调用稳定（KB-07A 集成实测），统一 app 侧 tie-break 钉确定性。
+    **注意**：这里直接比较各命中自带的 `score`。只有 `legacy_rrf`（每 collection
+    内 RRF 分）与「单 collection」场景才可直接比较；多 collection 下 RRF 分只在
+    各自候选池内可比，跨集合直接比较就是 TD-422/433/353 的根因。默认路径改用
+    `fuse_global_raw`（跨集合原始分融合）。Qdrant 同分返回序不稳（KB-07A 实测），
+    统一 app 侧 tie-break 钉确定性。
     """
 
     return sorted(
         hits, key=lambda hit: (-float(str(hit["score"])), str(hit["chunk_id"]))
     )[:top_k]
+
+
+def _minmax_span(values: Sequence[float]) -> float:
+    """一组分数的极差（空集/单值 → 0，调用方按「全 1.0」退化处理）。"""
+
+    if not values:
+        return 0.0
+    return max(values) - min(values)
+
+
+def fuse_global_raw(
+    dense_by_collection: Sequence[Sequence[dict[str, Any]]],
+    sparse_by_collection: Sequence[Sequence[dict[str, Any]]],
+    *,
+    top_k: int,
+    dense_weight: float,
+    sparse_weight: float,
+) -> list[dict[str, Any]]:
+    """跨 collection 全局原始分融合（方案 A，TD-422/433/353）。
+
+    - **dense**：全池原始余弦分做**全局** min-max 到 [0,1]——余弦分同一 BGE-M3
+      模型跨 collection 天然可比，作为全局主键，避免「集合内归一 1.0」虚高；
+    - **sparse**：BM25 分只在各自 collection 内可比（IDF 按版本语料），先做
+      **集合内** min-max 到 [0,1]，再乘权重；
+    - 融合分 `S = w_dense * norm_dense + w_sparse * norm_sparse`，降序 + chunk_id
+      升序 tie-break，截 top_k。`w_sparse=0` 退化为纯全局 dense 序（方案 C）。
+
+    返回 `[{"chunk_id", "score", "payload"}]`；payload 取首个携带者（dense 优先），
+    缺省 `{}`（下游 `load_texts` 用 payload 取标题/章节，缺省也不崩）。
+    """
+
+    dense_values = [float(h["score"]) for col in dense_by_collection for h in col]
+    dense_span = _minmax_span(dense_values)
+    dense_lo = min(dense_values) if dense_values else 0.0
+
+    norm_dense: dict[str, float] = {}
+    norm_sparse: dict[str, float] = {}
+    payload_by_chunk: dict[str, dict[str, Any]] = {}
+
+    for col in dense_by_collection:
+        for hit in col:
+            chunk_id = str(hit["chunk_id"])
+            raw = float(hit["score"])
+            # 全池极差为 0（只有一个候选或全同分）时统一记 1.0，保留命中而非清零
+            norm_dense[chunk_id] = 1.0 if dense_span <= 0 else (raw - dense_lo) / dense_span
+            payload_by_chunk.setdefault(chunk_id, hit.get("payload") or {})
+
+    for col in sparse_by_collection:
+        values = [float(hit["score"]) for hit in col]
+        span = _minmax_span(values)
+        lo = min(values) if values else 0.0
+        for hit in col:
+            chunk_id = str(hit["chunk_id"])
+            raw = float(hit["score"])
+            norm = 1.0 if span <= 0 else (raw - lo) / span
+            if norm > norm_sparse.get(chunk_id, 0.0):
+                norm_sparse[chunk_id] = norm
+            payload_by_chunk.setdefault(chunk_id, hit.get("payload") or {})
+
+    fused: list[dict[str, Any]] = []
+    for chunk_id in set(norm_dense) | set(norm_sparse):
+        score = (
+            dense_weight * norm_dense.get(chunk_id, 0.0)
+            + sparse_weight * norm_sparse.get(chunk_id, 0.0)
+        )
+        # 只丢弃「纯 sparse 且融合分为 0」的候选：`w_sparse=0` 时即方案 C 纯 dense；
+        # 其余权重下避免集合内 min-max 为 0 的弱 sparse 命中补进 top_k 尾部。
+        # dense 候选即使归一为 0 也保留（它是真实向量命中，不能因极差丢失）。
+        if score <= 0.0 and chunk_id not in norm_dense:
+            continue
+        fused.append(
+            {
+                "chunk_id": chunk_id,
+                "score": score,
+                "payload": payload_by_chunk.get(chunk_id, {}),
+            }
+        )
+    fused.sort(key=lambda hit: (-hit["score"], hit["chunk_id"]))
+    return fused[:top_k]
 
 
 class ChatRetriever:
@@ -90,6 +182,9 @@ class ChatRetriever:
         embedder: 查询向量化端口（dense）；sparse 与索引侧同款函数本地计算。
         qdrant_url: Qdrant 地址；未配置时检索抛 `QDRANT_UNAVAILABLE`。
         top_k: 全局归并后的最终引用条数（Settings `kb_chat_top_k`）。
+        fusion: `global_raw`（默认，跨集合原始分融合）或 `legacy_rrf`（回滚）。
+        fusion_pool: 每 collection 单路候选池（实际取 max(top_k*2, 本值)）。
+        dense_weight / sparse_weight: `global_raw` 融合权重（和为 1，dense 主导）。
         client: 测试注入的 Qdrant 客户端（缺省按 url 构建并自行关闭）。
     """
 
@@ -99,11 +194,19 @@ class ChatRetriever:
         embedder: EmbeddingPort,
         qdrant_url: str | None,
         top_k: int = 5,
+        fusion: str = "global_raw",
+        fusion_pool: int = 20,
+        dense_weight: float = 0.7,
+        sparse_weight: float = 0.3,
         client: AsyncQdrantClient | None = None,
     ) -> None:
         self._embedder = embedder
         self._qdrant_url = qdrant_url
         self._top_k = top_k
+        self._fusion = fusion
+        self._fusion_pool = fusion_pool
+        self._dense_weight = dense_weight
+        self._sparse_weight = sparse_weight
         self._client = client
 
     async def search_hits(
@@ -191,10 +294,11 @@ class ChatRetriever:
         sparse: SparseVector,
         tokens: list[str],
     ) -> list[dict[str, Any]]:
-        """多 collection 并行检索 → 归并截 top_k。
+        """多 collection 并行检索 → 全局融合 → 截 top_k。
 
         单个 collection 失败跳过（记 warning，码不透传细节）；全部失败才抛
         `CHAT_SEARCH_FAILED`——健康集合的部分结果仍可服务（诚实降级）。
+        `fusion=legacy_rrf` 走旧「每 collection 内 RRF 后全局归并」路径（回滚开关）。
         """
 
         client = self._client
@@ -205,34 +309,64 @@ class ChatRetriever:
             client = AsyncQdrantClient(url=self._qdrant_url)
             owns_client = True
         query_filter = acl_query_filter(tokens)
+        pool = max(self._top_k * 2, self._fusion_pool)
         try:
-            results = await asyncio.gather(
-                *(
-                    self._search_one(
+            if self._fusion == "legacy_rrf":
+                ok = await self._gather_ok(
+                    [
+                        self._search_one_fused(
+                            client, tenant_id, version_id, dense=dense, sparse=sparse,
+                            query_filter=query_filter,
+                        )
+                        for version_id in version_ids
+                    ]
+                )
+                if not ok:
+                    raise ChatRetrievalError("CHAT_SEARCH_FAILED")
+                return merge_hits(
+                    [hit for hits in ok for hit in hits], top_k=self._top_k
+                )
+            per_collection = await self._gather_ok(
+                [
+                    self._search_one_two_path(
                         client, tenant_id, version_id, dense=dense, sparse=sparse,
-                        query_filter=query_filter,
+                        query_filter=query_filter, limit=pool,
                     )
                     for version_id in version_ids
-                ),
-                return_exceptions=True,
+                ]
             )
         finally:
             if owns_client:
                 await client.close()
-        ok: list[list[dict[str, object]]] = []
-        failed = 0
-        for result in results:
-            if isinstance(result, BaseException):
-                failed += 1
-            else:
-                ok.append(result)
+        if not per_collection:
+            raise ChatRetrievalError("CHAT_SEARCH_FAILED")
+        dense_by_collection = [dense_hits for dense_hits, _ in per_collection]
+        sparse_by_collection = [sparse_hits for _, sparse_hits in per_collection]
+        return fuse_global_raw(
+            dense_by_collection,
+            sparse_by_collection,
+            top_k=self._top_k,
+            dense_weight=self._dense_weight,
+            sparse_weight=self._sparse_weight,
+        )
+
+    async def _gather_ok(
+        self, coros: Sequence[Awaitable[Any]]
+    ) -> list[Any]:
+        """并行执行并丢弃失败项（记 warning）；返回成功结果列表。
+
+        只在 collection 粒度聚合成败：单个 collection 的任一路失败即整条跳过
+        （诚实降级，不混入半个集合的偏差候选）。
+        """
+
+        results = await asyncio.gather(*coros, return_exceptions=True)
+        ok = [result for result in results if not isinstance(result, BaseException)]
+        failed = len(results) - len(ok)
         if failed:
             logger.warning("chat 检索部分 collection 失败：failed=%s ok=%s", failed, len(ok))
-        if not ok:
-            raise ChatRetrievalError("CHAT_SEARCH_FAILED")
-        return merge_hits([hit for hits in ok for hit in hits], top_k=self._top_k)
+        return ok
 
-    async def _search_one(
+    async def _search_one_fused(
         self,
         client: AsyncQdrantClient,
         tenant_id: UUID,
@@ -242,7 +376,7 @@ class ChatRetriever:
         sparse: SparseVector,
         query_filter: qmodels.Filter | None,
     ) -> list[dict[str, Any]]:
-        """单版本 collection 检索（ACL filter 下沉到融合查询，KB-09B 口径）。"""
+        """legacy_rrf：单版本 collection 内融合检索（ACL filter 下沉，KB-09B 口径）。"""
 
         from app.kb.indexer import IndexError_
 
@@ -258,6 +392,51 @@ class ChatRetriever:
             )
         except IndexError_ as exc:
             raise ChatRetrievalError("CHAT_SEARCH_FAILED") from exc
+
+    async def _search_one_two_path(
+        self,
+        client: AsyncQdrantClient,
+        tenant_id: UUID,
+        version_id: UUID,
+        *,
+        dense: list[float],
+        sparse: SparseVector,
+        query_filter: qmodels.Filter | None,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """global_raw：单版本 collection 并行 dense-only + sparse-only（同一 ACL filter）。
+
+        返回 `(dense_hits, sparse_hits)`，两路都带 payload（下游取标题/章节）。
+        """
+
+        collection = collection_name(tenant_id, version_id)
+        # `return_exceptions=True`：任一路失败后仍等待兄弟任务收尾，避免孤儿协程在
+        # client 关闭后才抛 "Task exception was never retrieved" 覆盖真实失败原因。
+        raw_results: list[Any] = list(
+            await asyncio.gather(
+                search_dense(
+                    client,
+                    collection=collection,
+                    dense=dense,
+                    limit=limit,
+                    query_filter=query_filter,
+                    with_payload=True,
+                ),
+                search_sparse(
+                    client,
+                    collection=collection,
+                    sparse=sparse,
+                    limit=limit,
+                    query_filter=query_filter,
+                    with_payload=True,
+                ),
+                return_exceptions=True,
+            )
+        )
+        dense_hits, sparse_hits = raw_results
+        if isinstance(dense_hits, BaseException) or isinstance(sparse_hits, BaseException):
+            raise ChatRetrievalError("CHAT_SEARCH_FAILED")
+        return dense_hits, sparse_hits
 
     async def load_texts(
         self, tenant_id: UUID, hits: Sequence[dict[str, Any]]

@@ -132,9 +132,22 @@ async def _chain_to_published(
 ) -> UUID:
     """上传 → 提交审批 → 通过 → 配人群 → 真实构建 READY → TEST_PASSED → 发布。"""
 
+    from app.kb import build_task
+    from app.kb.embedding import TEIEmbedder
     from app.main import create_app
 
     patch_ports(monkeypatch, FakeParser(ParsedDocument(markdown=MARKDOWN)))
+    # 构建侧改用与查询侧同源的真实 TEI 嵌入：FakeEmbedder 的哈希向量与查询侧
+    # TEI 向量不在同一空间，跨 collection 原始分融合下 dense 会退化为噪声。
+    monkeypatch.setattr(
+        build_task,
+        "_build_embedder",
+        lambda settings: TEIEmbedder(
+            base_url=settings.tei_embed_url,
+            timeout_seconds=settings.tei_embed_timeout_seconds,
+            batch_size=settings.kb_embed_batch_size,
+        ),
+    )
     chain_app = create_app()
     client = AsyncClient(
         transport=ASGITransport(app=chain_app), base_url="http://test"

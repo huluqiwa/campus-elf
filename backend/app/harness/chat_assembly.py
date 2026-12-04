@@ -37,6 +37,10 @@ def build_chat_loop(
         embedder=embedder,
         qdrant_url=settings.qdrant_url,
         top_k=settings.kb_chat_top_k,
+        fusion=settings.kb_chat_fusion,
+        fusion_pool=settings.kb_chat_fusion_pool,
+        dense_weight=settings.kb_chat_dense_weight,
+        sparse_weight=settings.kb_chat_sparse_weight,
     )
     registry = build_default_registry()
     audit_sink = DbAuditSink(actor_realm="tenant")

@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.harness.chat_assembly import build_chat_loop
 from app.harness.llm import LlmRequest, LlmResponse, LlmStreamEvent
 from app.kb.build_task import build_kb_version
+from app.kb.embedding import TEIEmbedder
 from app.kb.parser import ParsedDocument
 from tests.support.auth import seed_tenant_user
 from tests.support.db import make_session_factory, make_test_engine, upgrade_test_database
@@ -55,6 +56,17 @@ MARKDOWN = """# 财务报销手册
 ## 第二章 招待报销
 
 招待费报销需注明事由。招待标准按级别执行。
+"""
+
+SCHOLARSHIP_MARKDOWN = """## 奖学金评定办法
+
+### 申请条件
+
+全日制在校本科生，上一学年无不及格课程，综合素质测评排名本专业前 30%，无记过及以上处分。
+
+### 申请材料
+
+申请奖学金需提交申请表、成绩单、个人陈述和推荐信。
 """
 
 STUDENT_LOGIN = "bs-m4-refsem-student"
@@ -158,6 +170,38 @@ class _EvidenceOrderReactFakeLlm(_EvidenceScriptFakeLlm):
         yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=30)
 
 
+class _ListLeadInFastPathFakeLlm(_EvidenceScriptFakeLlm):
+    """TD-458：在列表引导句上引用「申请条件」块，复现真实 kb_qa-001 的答案形态。"""
+
+    last_reference_index: int | None = None
+    last_evidence_text: str = ""
+    last_answer: str = ""
+    last_evidence_count: int = 0
+
+    async def stream(self, request: LlmRequest) -> AsyncIterator[LlmStreamEvent]:
+        self.requests.append(request)
+        blocks = self._blocks(request.messages[-1].content)
+        self.last_evidence_count = len(blocks)
+        matching = [
+            (index, text) for index, text in blocks if "综合素质测评" in text
+        ]
+        assert matching, f"未检索到「申请条件」块：{blocks}"
+        index, evidence_text = matching[0]
+        self.last_reference_index = index
+        self.last_evidence_text = evidence_text
+        answer = (
+            f"根据学校知识库，奖学金申请条件包括 [{index}]：\n"
+            "- 全日制在校本科生；\n"
+            "- 上一学年无不及格课程；\n"
+            "- 综合素质测评排名本专业前 30%；\n"
+            "- 无记过及以上处分。"
+        )
+        self.last_answer = answer
+        yield LlmStreamEvent(kind="delta", text_delta=answer)
+        yield LlmStreamEvent(kind="finish", finish_reason="stop")
+        yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=40)
+
+
 @pytest.fixture(scope="module")
 def engines_available() -> Iterator[bool]:
     async def probe() -> bool:
@@ -196,18 +240,24 @@ async def env(
         yield value
 
 
-async def _chain_to_published(env: KbEnv, monkeypatch: pytest.MonkeyPatch) -> UUID:
+async def _chain_to_published(
+    env: KbEnv,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    markdown: str = MARKDOWN,
+    title: str = "财务报销手册",
+) -> UUID:
     from app.auth.revocation import reset_client
     from app.main import create_app
-    patch_ports(monkeypatch, FakeParser(ParsedDocument(markdown=MARKDOWN)))
+    patch_ports(monkeypatch, FakeParser(ParsedDocument(markdown=markdown)))
     chain_app = create_app()
     client = AsyncClient(transport=ASGITransport(app=chain_app), base_url="http://test")
     uploader_headers = await login(client, UPLOADER)
     uploaded = await upload(
         client, uploader_headers,
         key=f"bsm4r-{uuid4().hex[:16]}",
-        files=[("bsm4r.md", MARKDOWN.encode("utf-8"), "text/markdown")],
-        metadata='[{"title": "财务报销手册", "tags": []}]',
+        files=[("bsm4r.md", markdown.encode("utf-8"), "text/markdown")],
+        metadata=json.dumps([{"title": title, "tags": []}], ensure_ascii=False),
     )
     assert uploaded.status_code == 201, uploaded.text
     document = uploaded.json()["documents"][0]
@@ -636,6 +686,119 @@ async def test_bs_m4_06_react_ref_semantics_guard_and_span(
             "unbound_count": 1,
             "unbound_indices": str(irrelevant_index),
         }
+    finally:
+        await client.aclose()
+        await student_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_bs_m4_06_list_lead_in_citation_real_tei(
+    env: KbEnv, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-458：列表引导句上的引用经真实 TEI 保留，合并上下文与证据余弦 > 0.70。"""
+
+    await _chain_to_published(
+        env, monkeypatch,
+        markdown=SCHOLARSHIP_MARKDOWN, title="奖学金评定办法",
+    )
+    student_client = await _student_client(env)
+    fake = _ListLeadInFastPathFakeLlm(
+        complete_scripts=[
+            LlmResponse(
+                text=json.dumps(
+                    {
+                        "scope": "allow",
+                        "blocked_count": 0,
+                        "safe_fragments": [],
+                        "intents": [
+                            {
+                                "name": "kb_qa",
+                                "query": "奖学金申请条件有哪些？",
+                                "confidence": 0.9,
+                            }
+                        ],
+                        "safety": {"action": "allow", "category": "none"},
+                    },
+                    ensure_ascii=False,
+                ),
+                finish_reason="stop",
+            )
+        ],
+    )
+    from app.harness.trace_db import DbTraceSink
+    from app.main import create_app
+
+    loop = build_chat_loop(get_settings(), trace_sink=DbTraceSink(), llm_port=fake)
+    app = create_app(chat_loop=loop)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+    await client.__aenter__()
+    await student_client.__aenter__()
+    try:
+        headers = await login(client, STUDENT_LOGIN)
+        response = await client.post(
+            "/api/v1/campus/chat/turns",
+            json={"message": "奖学金申请条件有哪些？"},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        events = parse_sse(response.text)
+        assert events and events[-1][0] == "done", events
+        meta = events[0][1]
+        done = events[-1][1]
+        citations = [dict(data) for name, data in events if name == "citation"]
+        answer_text = "".join(
+            str(data["text"]) for name, data in events if name == "delta"
+        )
+
+        assert done["stop_reason"] == "FINAL_ANSWER"
+        assert fake.last_reference_index is not None
+        reference_index = fake.last_reference_index
+        # 引用被保留且指向「申请条件」块，正文列表完整未丢要点。
+        assert [citation["index"] for citation in citations] == [reference_index]
+        assert "申请条件" in str(citations[0]["section"])
+        assert "无记过及以上处分" in answer_text
+        assert "综合素质测评排名本专业前 30%" in answer_text
+
+        # 不触发语义剔除/正文与 citation 不一致的留痕。
+        trace_id = str(meta["trace_id"])
+        irrelevant_rows = await rows(
+            "select count(*) as n from guard_events where trace_id = :t "
+            "and rule = 'output.ref_irrelevant'",
+            t=trace_id,
+        )
+        assert int(irrelevant_rows[0]["n"]) == 0
+        consistency_rows = await rows(
+            "select count(*) as n from guard_events where trace_id = :t "
+            "and rule = 'output.ref_consistency'",
+            t=trace_id,
+        )
+        assert int(consistency_rows[0]["n"]) == 0
+
+        # 真实 TEI：合并后的列表上下文必须与「申请条件」块余弦 > 0.70。
+        from app.harness.ref_semantics import (
+            cosine_similarity,
+            local_reference_contexts,
+        )
+
+        contexts = local_reference_contexts(answer_text, fake.last_evidence_count)
+        assert len(contexts) == 1
+        context = contexts[0]
+        assert context.mode == "paragraph"
+        assert "综合素质测评排名本专业前 30%" in context.text
+        assert "无记过及以上处分" in context.text
+
+        settings = get_settings()
+        embedder = TEIEmbedder(
+            base_url=settings.tei_embed_url,
+            timeout_seconds=settings.tei_embed_timeout_seconds,
+            batch_size=settings.kb_embed_batch_size,
+        )
+        vectors = await embedder.embed([context.text, fake.last_evidence_text])
+        similarity = cosine_similarity(vectors[0], vectors[1])
+        assert similarity > 0.70, (
+            f"合并列表上下文与「申请条件」块余弦 {similarity:.4f} 未达 0.70"
+        )
     finally:
         await client.aclose()
         await student_client.aclose()

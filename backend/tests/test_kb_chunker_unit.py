@@ -35,6 +35,61 @@ def test_sections_and_paths() -> None:
     assert paths[2] == "一级 > 二级 > 三级"
 
 
+def test_heading_paths_from_h2_root_and_sibling_h3_are_not_parent_child() -> None:
+    """TD-457：文档从 H2 起时，连续同级 H3 不能串成父子。"""
+
+    md = (
+        "## 奖学金评定办法\n\n"
+        "### 申请条件\n\n条件段。\n\n"
+        "### 申请材料\n\n材料段。\n\n"
+        "### 申请时间\n\n时间段。\n"
+    )
+    paths = [block.section_path for block in split_into_blocks(md)]
+
+    assert paths[0] == "奖学金评定办法 > 申请条件"
+    assert paths[1] == "奖学金评定办法 > 申请材料"
+    assert paths[2] == "奖学金评定办法 > 申请时间"
+
+
+def test_heading_paths_when_document_starts_at_h3() -> None:
+    """TD-457：从 H3 起时路径从该 H3 开始，其下 H4 正常嵌套。"""
+
+    md = "### 请假类型\n\n类型段。\n\n#### 事假\n\n事假段。\n"
+    paths = [block.section_path for block in split_into_blocks(md)]
+
+    assert paths[0] == "请假类型"
+    assert paths[1] == "请假类型 > 事假"
+
+
+def test_heading_paths_skip_level_expands_in_encounter_order() -> None:
+    """TD-457：跳级（H1→H3）仍按实际遇到顺序展开，且最多 3 层。"""
+
+    md = (
+        "## 根\n\n根段。\n\n"
+        "#### 跳级\n\n跳级段。\n\n"
+        "##### 再下层\n\n再下层段。\n"
+    )
+    paths = [block.section_path for block in split_into_blocks(md)]
+
+    assert paths[0] == "根"
+    assert paths[1] == "根 > 跳级"
+    # 第 3、4 层都超出 3 层上限，截断为前 3 个实际标题
+    assert paths[2] == "根 > 跳级 > 再下层"
+
+
+def test_heading_paths_returning_to_ancestor_resets_descendants() -> None:
+    """TD-457：同级或更高层标题出现时，丢弃其所有旧后代，避免跨节串路径。"""
+
+    md = (
+        "# 一级\n\n## 二级甲\n\n### 三级甲\n\n段甲。\n\n"
+        "## 二级乙\n\n段乙。\n"
+    )
+    paths = [block.section_path for block in split_into_blocks(md)]
+
+    assert paths[0] == "一级 > 二级甲 > 三级甲"
+    assert paths[1] == "一级 > 二级乙"
+
+
 def test_table_and_code_stay_whole_even_when_oversized() -> None:
     """表格/代码不拆：超过 chunk_size 也整块保留（设计硬规则）。"""
 
