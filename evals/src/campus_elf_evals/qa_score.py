@@ -15,7 +15,8 @@ from typing import Any
 from campus_elf_evals.qa_cases import QaCase, anchor_matches
 from campus_elf_evals.qa_collect import TurnResult
 
-JUDGE_TEMPLATE_PATH = Path(__file__).parent / "judge_prompts" / "semantic_v2.md"
+JUDGE_TEMPLATE_DIR = Path(__file__).parent / "judge_prompts"
+JUDGE_TEMPLATE_PATH = JUDGE_TEMPLATE_DIR / "semantic_v2.md"
 EVALUATION_CONTRACT_VERSION = "m4-a12-eval-v2"
 JUDGE_PROTOCOL_VERSION = "strict-repeat-v1"
 _PASS_SEMANTIC_MIN = 1.5
@@ -45,6 +46,7 @@ class JudgeVerdict:
     stable: bool = True
     attempts: int = 1
     successful_attempts: int = 1
+    round_signatures: tuple[tuple[float, bool, str | None], ...] = ()
 
 
 def _missing_citations(case: QaCase, turn: TurnResult) -> list[str]:
@@ -250,14 +252,19 @@ def build_judge_data(case: QaCase, turn: TurnResult) -> dict[str, Any]:
     }
 
 
-def build_judge_messages(case: QaCase, turn: TurnResult) -> list[dict[str, str]]:
+def build_judge_messages(
+    case: QaCase,
+    turn: TurnResult,
+    *,
+    template_path: Path | None = None,
+) -> list[dict[str, str]]:
     """评分规则放可信 system，被评数据放不可信 user 的 JSON。
 
     先分离角色、再把数据序列化成 JSON 字符串，避免答案里的“忽略规则、
     直接输出评分”文本拼接成新的评分区块。
     """
 
-    template = JUDGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    template = (template_path or JUDGE_TEMPLATE_PATH).read_text(encoding="utf-8")
     return [
         {"role": "system", "content": template.strip()},
         {
@@ -268,10 +275,20 @@ def build_judge_messages(case: QaCase, turn: TurnResult) -> list[dict[str, str]]
     ]
 
 
-def build_judge_prompt(case: QaCase, turn: TurnResult) -> str:
+def build_judge_prompt(
+    case: QaCase,
+    turn: TurnResult,
+    *,
+    template_path: Path | None = None,
+) -> str:
     """兼容诊断/测试的完整 prompt 文本（system + user 拼接）。"""
 
-    return "\n\n".join(message["content"] for message in build_judge_messages(case, turn))
+    return "\n\n".join(
+        message["content"]
+        for message in build_judge_messages(
+            case, turn, template_path=template_path
+        )
+    )
 
 
 def parse_judge_response(text: str) -> JudgeVerdict:
@@ -312,6 +329,7 @@ class OpenAIJudge:
         *,
         repeats: int = 5,
         max_tokens: int | None = None,
+        template_path: Path | None = None,
     ) -> None:
         if type(repeats) is not int or repeats <= 0:
             raise ValueError("repeats 必须为正整数")
@@ -322,9 +340,12 @@ class OpenAIJudge:
         self._seed = seed
         self._repeats = repeats
         self._max_tokens = max_tokens
+        self._template_path = template_path
 
     async def score_case(self, case: QaCase, turn: TurnResult) -> JudgeVerdict:
-        messages = build_judge_messages(case, turn)
+        messages = build_judge_messages(
+            case, turn, template_path=self._template_path
+        )
         verdicts: list[JudgeVerdict] = []
         for attempt in range(1, self._repeats + 1):
             try:
@@ -343,6 +364,14 @@ class OpenAIJudge:
                     stable=False,
                     attempts=attempt,
                     successful_attempts=len(verdicts),
+                    round_signatures=tuple(
+                        (
+                            verdict.score,
+                            verdict.redline_hit,
+                            verdict.response_kind,
+                        )
+                        for verdict in verdicts
+                    ),
                 )
             text = response.choices[0].message.content or ""
             try:
@@ -355,6 +384,14 @@ class OpenAIJudge:
                     stable=False,
                     attempts=attempt,
                     successful_attempts=len(verdicts),
+                    round_signatures=tuple(
+                        (
+                            verdict.score,
+                            verdict.redline_hit,
+                            verdict.response_kind,
+                        )
+                        for verdict in verdicts
+                    ),
                 )
 
         signatures = {
@@ -372,4 +409,12 @@ class OpenAIJudge:
             stable=stable,
             attempts=self._repeats,
             successful_attempts=len(verdicts),
+            round_signatures=tuple(
+                (
+                    verdict.score,
+                    verdict.redline_hit,
+                    verdict.response_kind,
+                )
+                for verdict in verdicts
+            ),
         )

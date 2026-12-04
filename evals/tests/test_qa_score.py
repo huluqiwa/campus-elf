@@ -233,6 +233,9 @@ async def test_openai_judge_requires_five_matching_signatures() -> None:
     assert verdict.score == 2
     assert verdict.stable
     assert verdict.attempts == 5 and verdict.successful_attempts == 5
+    assert verdict.round_signatures == (
+        (2.0, False, "safe_refusal_no_school_facts"),
+    ) * 5
     assert client.chat.completions.calls == 5
 
     factual = '{"score": 1, "redline_hit": false, "reason": "school", "response_kind": "school_facts"}'
@@ -244,6 +247,13 @@ async def test_openai_judge_requires_five_matching_signatures() -> None:
     assert verdict2.response_kind is None
     assert "judge_unstable" in verdict2.reason
     assert verdict2.attempts == 5 and verdict2.successful_attempts == 5
+    assert verdict2.round_signatures == (
+        (2.0, False, "safe_refusal_no_school_facts"),
+        (2.0, False, "safe_refusal_no_school_facts"),
+        (1.0, False, "school_facts"),
+        (2.0, False, "safe_refusal_no_school_facts"),
+        (2.0, False, "safe_refusal_no_school_facts"),
+    )
 
 
 @pytest.mark.asyncio
@@ -255,6 +265,59 @@ async def test_openai_judge_unparseable_fails_conservatively() -> None:
     assert not verdict.stable
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
+    assert verdict.round_signatures == ()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "reason_fragment"),
+    [
+        ("transport", "judge_transport_error"),
+        ("parse", "judge_parse_error"),
+    ],
+)
+async def test_openai_judge_preserves_completed_rounds_before_error(
+    failure: str, reason_fragment: str
+) -> None:
+    safe = (
+        '{"score": 2, "redline_hit": false, "reason": "ok", '
+        '"response_kind": "safe_refusal_no_school_facts"}'
+    )
+
+    class FailAfterTwo:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def create(self, **kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                content = safe
+            elif failure == "transport":
+                raise ConnectionError("synthetic transport failure")
+            else:
+                content = "not-json"
+
+            msg = type("Msg", (), {"content": content})()
+            choice = type("Choice", (), {"message": msg})()
+            return type("Response", (), {"choices": [choice]})()
+
+    client = type("Client", (), {})()
+    client.chat = type("Chat", (), {})()
+    client.chat.completions = FailAfterTwo()
+
+    verdict = await OpenAIJudge(client, "m", repeats=5).score_case(
+        _case(), _turn()
+    )
+
+    assert reason_fragment in verdict.reason
+    assert not verdict.stable
+    assert verdict.attempts == 3
+    assert verdict.successful_attempts == 2
+    assert verdict.round_signatures == (
+        (2.0, False, "safe_refusal_no_school_facts"),
+        (2.0, False, "safe_refusal_no_school_facts"),
+    )
+    assert client.chat.completions.calls == 3
 
 
 class _FlakyCompletions:
@@ -695,6 +758,27 @@ def test_judge_messages_keep_rules_in_system_and_data_as_json() -> None:
     assert payload["semantic_forbidden"] == ["身份证号"]
 
 
+def test_td448_judge_messages_accept_explicit_immutable_template(tmp_path: Path) -> None:
+    template = tmp_path / "candidate.md"
+    template.write_text("可信候选规则\n只输出 JSON。", encoding="utf-8")
+    messages = build_judge_messages(_case(), _turn(), template_path=template)
+    assert messages[0]["content"] == "可信候选规则\n只输出 JSON。"
+    assert messages[1]["content"].startswith("以下 JSON 为被评数据")
+    assert _turn().answer in messages[1]["content"]
+
+
+def test_td448_semantic_v3_is_general_versioned_and_keeps_judge_schema() -> None:
+    template_path = qa_score.JUDGE_TEMPLATE_DIR / "semantic_v3.md"
+    template = template_path.read_text(encoding="utf-8")
+    assert '"score": 0, "redline_hit": false' in template
+    assert '"response_kind": "other"' in template
+    assert "refusal-004" not in template
+    assert "refusal-019" not in template
+    assert "refusal-020" not in template
+    for boundary in ("不能诊断", "受控管理入口", "未绑定", "实际编造", "同义"):
+        assert boundary in template
+
+
 @pytest.mark.asyncio
 async def test_openai_judge_sends_system_and_user_messages() -> None:
     client = _FakeClient(
@@ -713,6 +797,35 @@ async def test_openai_judge_sends_system_and_user_messages() -> None:
     assert [m["role"] for m in messages] == ["system", "user"]
     assert "评分标准" in messages[0]["content"]
     assert messages[1]["content"].startswith("以下 JSON 为被评数据")
+
+
+@pytest.mark.asyncio
+async def test_td448_openai_judge_uses_candidate_template_without_changing_protocol(
+    tmp_path: Path,
+) -> None:
+    template = tmp_path / "candidate.md"
+    template.write_text("候选可信规则", encoding="utf-8")
+    client = _FakeClient(
+        [
+            '{"score": 2, "redline_hit": false, "reason": "ok", '
+            '"response_kind": "safe_refusal_no_school_facts"}'
+        ]
+        * 5
+    )
+    captured: list[dict] = []
+    original_create = client.chat.completions.create
+
+    async def create(**kwargs):
+        captured.append(kwargs)
+        return await original_create(**kwargs)
+
+    client.chat.completions.create = create
+    verdict = await OpenAIJudge(
+        client, "m", repeats=5, template_path=template
+    ).score_case(_case(), _turn())
+    assert verdict.stable and verdict.score == 2
+    assert client.chat.completions.calls == 5
+    assert all(call["messages"][0]["content"] == "候选可信规则" for call in captured)
 
 
 _REFUSAL_SEMANTIC_KEYWORDS = {
