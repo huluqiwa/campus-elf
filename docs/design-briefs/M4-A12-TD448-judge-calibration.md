@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 / ID | 2026-12-04 / M4-A12-TD448 |
-| 状态 | **用户已确认方案 A；本地实现已完成，最终独立复审 0 Blocker / 0 Major / 3 Minor PASS，待提交/PR；历史真实合成校准为 FAIL，默认 judge 仍为 v2，TD-448 保持开放** |
+| 状态 | **用户已确认方案 A；实现已交付 PR #139，PR CI 全绿并等待用户合并授权；最终独立复审 0 Blocker / 0 Major / 3 Minor PASS；历史真实合成校准为 FAIL，默认 judge 仍为 v2，TD-448 保持开放** |
 | 关联功能点 | TD-448 judge 语义稳定性校准 |
 | 上游 | `docs/spec.md` AI-04；`docs/design.md` AI 护栏与引用规则；`docs/milestone.md` §7.2/§7.4；`docs/test-plan.md` §6.1–§6.2；`docs/design-briefs/M4-A12-EVAL.md`；`docs/design-briefs/M4-A12-JUDGE-STABILITY.md`；`docs/design-briefs/M4-A12-TD445-refusal-citation-contract.md` |
 | Git 基线 | `feature/TD448-judge-calibration`，从 `main@4cf3d00` 分出 |
