@@ -1660,3 +1660,12 @@
 - **变更口径**：把 TD-422/433/353 从“待审查/PR/实现中”回填为 PR #135 已 squash 合并为 `dfa985b`，同步 PR/main push CI、测试数、覆盖率与分支删除事实；明确“实现已交付”不等于 A12 达标或 M4 可退出，并把下一步顺序统一为 TD-450 → TD-448。
 - **独立审查：0 Blocker / 0 Major / 0 Minor，PASS。** 核对状态区分、旧表述残留、提交/run/测试数/覆盖率一致性、A12 阈值与分母未变、文档间下一步顺序及 `git diff --staged --check`，均通过。
 - **边界**：本审查不授予合并授权；PR #136 远端 CI 全绿后仍须用户单独授权合并。
+
+### M4-A12-REF-QUALITY / TD-450 复杂 claim–evidence 离线校准（独立审查）
+
+- 日期：2026-12-04。范围：分支 `feature/TD450-complex-claim-evidence`，基线 `main @ 4c85f1c`；审查对象为 evals 校准器、版本化 fixture、测试、设计简报与状态文档，以及本机 Git 忽略的 v1/v2 运行产物。简报 `docs/design-briefs/M4-A12-TD450-complex-claim-evidence.md`、校准报告 `docs/evals/M4-A12-TD450-claim-evidence-calibration.md`。
+- **首轮独立审查：0 Blocker / 0 Major / 7 Minor，PASS。** 确认前一轮报告字段混用的 Major 已关闭：v1 保留为真实调用后的原始快照（旧已决 `rates`、无 `rate_counts`），v2 为从逐样本预测重算的全量 + 已决派生报告；两版 schema 分离，`a8854765…` 与 `fc4fb1b1…` 均可重算，30 条三方法的逐样本字段完全相等，阈值网格、文档指标与脱敏边界一致。七项 Minor：fixture 只断言 `>=20`、缺少 committed v1→v2 复算入口、classify 的 parse-error 分支未直接覆盖、Markdown 非原子写、已封印 JSON 可携带过期哈希、`method_metadata` 无字段白名单、`aggregate_predictions` 文档仍写只聚合已决样本。
+- **Minor 处置**：①固定断言 30 条、10 类各 3、金标 12/15/3；②新增 `normalize_report()`，校验旧 schema/契约/输入哈希/诊断标记，从快照重建预测、全量与已决指标及 reranker 网格，不重新调用 TEI/模型，合成路径常规测试 + 本机 ignored v1→v2 精确哈希测试；③补非 JSON verifier 回复直接得到 `status=error` / `verifier_parse_error` 且不回显原文；④JSON/Markdown 统一临时文件 + replace；⑤`write_report()` 每次重算 `output_sha256`；⑥三类方法元数据按白名单校验；⑦修正指标函数说明。
+- **复测**：`uv run pytest tests/test_ref_claim_evidence.py -q` **29 passed**；`uv run pytest -q` **301 passed**；`uv run ruff check .` 通过。规范化复算与 ignored v2 产物逐字段相等并得到 `fc4fb1b1…`；测试没有读取或输出 `.env`、密钥、base URL、claim/evidence 原文或原始模型响应。
+- **最终聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** 独立确认 7 项 Minor 全部关闭；源码、测试与产物自首轮以来未变，仅校准文档错字修正。复跑 **301 passed**、`ruff check src tests scripts` 通过、`git diff --check` 干净。复审提出的输入报告封印校验与元数据值类型校验属后续加固，已分别登记 TD-463/TD-464，不构成本点缺陷。
+- **验收边界与门禁**：本点只交付离线校准器与选型证据，不接聊天主链、不改 `0.7` 阈值、TD-446 门禁或 95% 门槛；三路均未达到接入条件，`refusal-020` 线上误删仍在，A12 未达标、M4 不得退出。PR 远端 CI 全绿后仍须用户明确授权 squash 合并。
