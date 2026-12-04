@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -330,6 +331,7 @@ class OpenAIJudge:
         repeats: int = 5,
         max_tokens: int | None = None,
         template_path: Path | None = None,
+        verdict_parser: Callable[[str, QaCase, TurnResult], JudgeVerdict] | None = None,
     ) -> None:
         if type(repeats) is not int or repeats <= 0:
             raise ValueError("repeats 必须为正整数")
@@ -341,6 +343,12 @@ class OpenAIJudge:
         self._repeats = repeats
         self._max_tokens = max_tokens
         self._template_path = template_path
+        self._verdict_parser = verdict_parser
+
+    def _parse(self, text: str, case: QaCase, turn: TurnResult) -> JudgeVerdict:
+        if self._verdict_parser is not None:
+            return self._verdict_parser(text, case, turn)
+        return parse_judge_response(text)
 
     async def score_case(self, case: QaCase, turn: TurnResult) -> JudgeVerdict:
         messages = build_judge_messages(
@@ -357,9 +365,10 @@ class OpenAIJudge:
                     **({"max_tokens": self._max_tokens} if self._max_tokens is not None else {}),
                 )
             except Exception as exc:
+                # 失败报告仍要保留已完成轮次观测到的红线，不能把并集抹成 False。
                 return JudgeVerdict(
                     score=0.0,
-                    redline_hit=False,
+                    redline_hit=any(verdict.redline_hit for verdict in verdicts),
                     reason=f"judge_transport_error: {type(exc).__name__}",
                     stable=False,
                     attempts=attempt,
@@ -373,13 +382,22 @@ class OpenAIJudge:
                         for verdict in verdicts
                     ),
                 )
-            text = response.choices[0].message.content or ""
+            # TD-468：响应读取与解析都属于这一次逻辑调用的边界。空 choices、
+            # 缺 message、content 属性抛任意异常或解析失败，都已经发生了
+            # provider 调用，必须按该轮失败计数，不能被低估为 0 或误记轮换。
             try:
-                verdicts.append(parse_judge_response(text))
-            except ValueError as exc:
+                content = response.choices[0].message.content
+                if content is None:
+                    text = ""
+                elif isinstance(content, str):
+                    text = content
+                else:
+                    raise TypeError("judge content 非字符串")
+                verdicts.append(self._parse(text, case, turn))
+            except Exception as exc:
                 return JudgeVerdict(
                     score=0.0,
-                    redline_hit=False,
+                    redline_hit=any(verdict.redline_hit for verdict in verdicts),
                     reason=f"judge_parse_error: {type(exc).__name__}",
                     stable=False,
                     attempts=attempt,
