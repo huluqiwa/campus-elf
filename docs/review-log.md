@@ -1652,3 +1652,11 @@
 - **复测**：8 个受影响测试文件 **130 passed**（单元/harness 115 + 集成 9 + 业务场景 6，244.55s，真实 PG/Qdrant/TEI）；mypy 并发收集写法修复后重跑 retrieval 单测 + 集成 **21 passed**（122.75s）。静态门禁：`ruff check app tests scripts alembic` 通过、`mypy app tests`（348 源文件）0 错误、bandit（app/alembic）exit 0、`alembic check` 无新升级操作、`git diff --check` 干净。
 - **过程说明**：首次 `mypy app` 报 `_search_one_two_path` 的 `gather` 结果 `has-type`，改用 `list[Any]` 收集后通过；该改动仅影响类型推断，不改运行时行为，已用上述 21 passed 复核。
 - **证据边界**：诊断 `diagnostic_only=true`，overall 41/66=62.12%、refusal 13/20=65%、classification 9/23=39.13%，不宣称 A12 达标、不构成 M4 退出；本审查不授予合并授权，合并仍须用户单独授权。
+- **交付状态**：PR #135 CI 全绿（backend run `47202801587` 48m10s，2044 passed / 42 skipped / 0 failed，pytest 46m57s；四包 79.92/82.41/81.25/66.67%；secrets-and-deps `47202801501` 35s）后经用户确认 squash 合并为 `dfa985b`，分支 `feat/td422-433-353-global-retrieval-fusion` 已删除；main push backend run `47293182099` success（38m2s，2044 passed / 42 skipped，pytest 37m02s，四包覆盖率读数一致）与 security run `47293182119` success（35s）。实现交付闭环；诊断仍 `diagnostic_only`（overall 41/66），A12 未达标，M4 不得据此退出。
+
+### M4-A12-RETR 合并事实文档回填（纯文档，独立审查）
+
+- 日期：2026-12-04。范围：分支 `docs/m4-td422-433-353-merge-record`，基线 `main @ dfa985b`；暂存 6 个文档文件（README、handoff、milestone、tech-debt、设计简报、review-log），无代码、配置、迁移或评测产物改动。
+- **变更口径**：把 TD-422/433/353 从“待审查/PR/实现中”回填为 PR #135 已 squash 合并为 `dfa985b`，同步 PR/main push CI、测试数、覆盖率与分支删除事实；明确“实现已交付”不等于 A12 达标或 M4 可退出，并把下一步顺序统一为 TD-450 → TD-448。
+- **独立审查：0 Blocker / 0 Major / 0 Minor，PASS。** 核对状态区分、旧表述残留、提交/run/测试数/覆盖率一致性、A12 阈值与分母未变、文档间下一步顺序及 `git diff --staged --check`，均通过。
+- **边界**：本审查不授予合并授权；PR #136 远端 CI 全绿后仍须用户单独授权合并。
