@@ -3,6 +3,8 @@
 > 日期：2026-12-04。状态：**离线校准与选型证据完成；三路均未接入聊天主链，TD-450 未验收，A12/M4 未达标。**
 >
 > 本报告固定 `diagnostic_only=true`。它用于比较复杂 claim–evidence 判定方法的收益、故障与延迟，不能证明 A12 达标，也不能作为 M4 退出证据。
+>
+> 交付记录：PR #137 → squash `eb8613d`，分支已删；PR evals `47315171716`、secrets-and-deps `47315171553` 与 main push evals `47315570325`、security `47315570480` 均 success。
 
 ## 1. 输入与可复现性
 

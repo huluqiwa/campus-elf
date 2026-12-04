@@ -1,6 +1,6 @@
 # M4-A12 TD-450 — 复杂 claim–evidence 离线校准实现前设计简报
 
-> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**方案 A 已实现，真实校准、evals 全套测试与独立审查完成（2026-12-04）；PR、远端 CI 与合并待完成。**
+> 对应规则：`AGENTS.md` §1/§5/§6/§10/§11。状态：**已合并（2026-12-04，PR #137 → squash `eb8613d`，分支已删，PR/main CI 全绿）；实现已交付但未接主链、TD-450 未验收，A12/M4 未达标。**
 > 背景：TD-449 已把引用校验从整段答案缩到局部上下文，但真实 `refusal-020` 仍出现 `ref_semantics checked=5 removed=4`。当前 BGE-M3 独立嵌入余弦无法稳定处理跨段远指代、复杂否定、部分支持和多跳 claim–evidence 关系。
 
 ## 1. 目标与验收
@@ -295,4 +295,4 @@ repeated_reference
 - 临时 verifier 五次严格一致；
 - 本轮不接聊天主链、不改 `0.7` 阈值、不宣称 A12/M4 达标。
 
-完成条件：受影响单测与 evals 全套通过、ruff 通过、真实三路校准报告生成、独立审查无 Blocker/Major、PR CI 全绿。合并前仍需用户单独授权 squash 合并。
+完成条件：受影响单测与 evals 全套通过、ruff 通过、真实三路校准报告生成、独立审查无 Blocker/Major、PR CI 全绿、用户单独授权合并。2026-12-04 条件已满足：PR #137 → squash `eb8613d`，分支已删除；PR evals `47315171716`、secrets-and-deps `47315171553` 与 main push evals `47315570325`、security `47315570480` 均 success。实现已交付，但三路均未接入主链，TD-450 未验收，A12/M4 仍未达标。
