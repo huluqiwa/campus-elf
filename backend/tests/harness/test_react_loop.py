@@ -566,6 +566,18 @@ class StubRefChecker:
         return RefCheckResult(cited=cited, verdicts=verdicts, removed=removed, checked=True)
 
 
+class RaisingRefChecker:
+    """定稿校验器故障替身：异常消息携带敏感串，用于日志脱敏回归。"""
+
+    min_similarity = 0.7
+
+    def __init__(self, secret: str) -> None:
+        self._secret = secret
+
+    async def check(self, answer_text: str, evidence: list[Any]) -> Any:
+        raise RuntimeError(self._secret)
+
+
 @pytest.mark.asyncio
 async def test_react_citation_filter_removes_irrelevant() -> None:
     """stub checker 判 c2 无关 → citation 只剩 [1] + verify span + guard 事件。"""
@@ -603,20 +615,76 @@ async def test_react_citation_filter_removes_irrelevant() -> None:
     ))
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1]
+    # TD-469：被剔除的 [2] 已从正文删除——用户所见与 citation 一致
+    final_body = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert "[2]" not in final_body
+    assert "[1]" in final_body
     verify_spans = [s for s in sink.turns[-1].spans if s.span_type == "verify"]
-    assert {s.name for s in verify_spans} == {"ref_consistency", "ref_semantics"}
-    consistency = next(s for s in verify_spans if s.name == "ref_consistency")
+    assert {s.name for s in verify_spans} == {"ref_semantics"}
     semantics = next(s for s in verify_spans if s.name == "ref_semantics")
-    assert consistency.attributes == {"unbound_count": 1, "unbound_indices": "2"}
     assert semantics.attributes["removed"] == 1
     assert semantics.attributes["non_nav_occurrence_count"] == 2
     assert semantics.attributes["removed_indices"] == "2"
     assert semantics.attributes["removed_context_modes"] == "sentence"
     assert str(semantics.attributes["irrelevant_occurrence_positions"]).isdigit()
-    assert len(guard_sink.events) == 2
-    assert guard_sink.events[0]["results"][0].rule == "output.ref_consistency"
-    assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
-    assert "局部上下文" in guard_sink.events[1]["results"][0].reason
+    # 一次 output 记录：标记删除 + 语义剔除两条只读事件
+    assert len(guard_sink.events) == 1
+    results = guard_sink.events[0]["results"]
+    assert results[0].rule == "output.ref_stripped"
+    assert results[1].rule == "output.ref_irrelevant"
+    assert "局部上下文" in results[1].reason
+
+
+@pytest.mark.asyncio
+async def test_react_finalize_error_log_omits_message_and_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """真实 ReAct 定稿异常：回合 fail-open，告警只记异常类型。"""
+
+    secret = "SENSITIVE_REACT_ANSWER_OR_EVIDENCE_91b2"
+    retriever = StubRetriever(evidence=[evidence("c1", "报销需发票。")])
+    fake = FakeLlm(
+        complete_scripts=[
+            kb_response(
+                [tool_call("kb.search", json.dumps({"query": "差旅报销"}, ensure_ascii=False))]
+            ),
+            kb_response(text="DONE"),
+        ],
+        stream_scripts=[
+            [
+                LlmStreamEvent(kind="delta", text_delta="报销需发票 [1]。"),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+    loop, _sink, _audit = build_loop(
+        fake,
+        retriever,
+        ref_checker=RaisingRefChecker(secret),
+    )
+
+    with caplog.at_level("WARNING"):
+        events = await collect(
+            loop.run(
+                tenant_id=uuid4(),
+                user_id=uuid4(),
+                turn_id=uuid4(),
+                message="差旅报销",
+                route=two_intent_route(),
+            )
+        )
+
+    assert types_of(events)[-1] == "done"
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+    citations = [event.payload for event in events if event.type.value == "citation"]
+    assert [citation["index"] for citation in citations] == [1]
+    final_body = "".join(
+        event.payload["text"] for event in events if event.type.value == "delta"
+    )
+    assert final_body == "报销需发票 [1]。"
+    assert secret not in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 @pytest.mark.asyncio

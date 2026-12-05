@@ -3,8 +3,11 @@
 Given 已发布知识库（差旅/招待两章节）+ 学生身份 + 真实 TEI 语义校验；When 多轮提问；Then：
 1. 多主题有效引用全保留（各句对应各自证据 → sim ≥ 0.7 → citation 齐全）
 2. 局部幻觉引用剔除+留痕（无关句 → sim < 0.7 → citation 过滤 + guard/span 落库）
-3. 全部引用失效（零 citation、正文保留、两条 ref_irrelevant 与一致性留痕）
-4. 同一 chunk 在相关句与无关句重复引用（任一处无关 → 整体剔除并记录位置）
+3. 全部引用失效（零 citation、正文陈述保留但标记全删、两条 ref_irrelevant 与一条
+   ref_stripped 留痕）
+4. 同一 chunk 在相关句与无关句重复引用（任一处无关 → 整体剔除并记录位置，正文标记
+   一并删除）
+TD-469：KB 正文整段缓冲到引用定稿后再发布，用户最终可见正文 [n] ⊆ 最终 citation.index。
 MinerU 不需要；TEI 不可达即整模块 skip（CI 无容器）。
 """
 
@@ -43,7 +46,7 @@ from tests.support.kb_env import (
     upload,
 )
 from tests.support.kb_publish_seed import FakeParser, patch_ports
-from tests.support.llm import FakeLlm
+from tests.support.llm import FakeLlm, route_v4_allow_response
 
 pytestmark = [pytest.mark.integration]
 
@@ -200,6 +203,44 @@ class _ListLeadInFastPathFakeLlm(_EvidenceScriptFakeLlm):
         yield LlmStreamEvent(kind="delta", text_delta=answer)
         yield LlmStreamEvent(kind="finish", finish_reason="stop")
         yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=40)
+
+
+class _ZeroMarkerFactFastPathFakeLlm(_EvidenceScriptFakeLlm):
+    """A2 两弧脚本：先输出可由真实证据支撑的事实，再输出无证据支撑的事实。"""
+
+    def __init__(self, *, complete_scripts: Sequence[LlmResponse]) -> None:
+        super().__init__(complete_scripts=complete_scripts)
+        self._stream_call = 0
+        self.bound_fact = ""
+        self.bound_reference_index: int | None = None
+        self.last_evidence_count = 0
+
+    async def stream(self, request: LlmRequest) -> AsyncIterator[LlmStreamEvent]:
+        self.requests.append(request)
+        blocks = self._blocks(request.messages[-1].content)
+        self.last_evidence_count = len(blocks)
+        assert blocks, "A2 业务场景要求本轮存在真实检索证据"
+        if self._stream_call == 0:
+            matching = next(
+                (
+                    (index, line.strip())
+                    for index, evidence_text in blocks
+                    for line in evidence_text.splitlines()
+                    if "申请奖学金需提交" in line
+                ),
+                None,
+            )
+            assert matching is not None, f"未检索到申请材料事实块：{blocks}"
+            self.bound_reference_index, self.bound_fact = matching
+            answer = self.bound_fact
+        elif self._stream_call == 1:
+            answer = "请假申请需提前3天提交。"
+        else:
+            raise AssertionError("A2 业务场景只允许两条弧")
+        self._stream_call += 1
+        yield LlmStreamEvent(kind="delta", text_delta=answer)
+        yield LlmStreamEvent(kind="finish", finish_reason="stop")
+        yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=30)
 
 
 @pytest.fixture(scope="module")
@@ -429,8 +470,10 @@ async def test_bs_m4_06_ref_semantics_arcs(
     try:
         headers = await login(client, STUDENT_LOGIN)
 
-        async def turn(message: str) -> tuple[str, str, list[dict[str, object]]]:
-            """发一轮回合；返回 (trace_id, stop_reason, citations)。"""
+        async def turn(
+            message: str,
+        ) -> tuple[str, str, list[dict[str, object]], str]:
+            """发一轮回合；返回 (trace_id, stop_reason, citations, answer_text)。"""
 
             resp = await client.post(
                 "/api/v1/campus/chat/turns", json={"message": message}, headers=headers,
@@ -444,25 +487,35 @@ async def test_bs_m4_06_ref_semantics_arcs(
             citations = [
                 dict(data) for name, data in events if name == "citation"
             ]
-            return str(meta["trace_id"]), str(done["stop_reason"]), citations
+            answer_text = "".join(
+                str(data["text"]) for name, data in events if name == "delta"
+            )
+            return (
+                str(meta["trace_id"]),
+                str(done["stop_reason"]),
+                citations,
+                answer_text,
+            )
 
         # 弧 1：每处局部上下文分别对应各自证据 → 全保留。
-        trace1, stop1, citations1 = await turn("差旅报销怎么办理？")
+        trace1, stop1, citations1, answer1 = await turn("差旅报销怎么办理？")
         first1, second1 = fake.reference_sets[-1]
         assert stop1 == "FINAL_ANSWER"
         assert [c["index"] for c in citations1] == [first1, second1]
+        assert f"[{first1}]" in answer1
+        assert f"[{second1}]" in answer1
         rows1 = await rows(
             "select count(*) as n from guard_events where trace_id = :t "
             "and rule = 'output.ref_irrelevant'",
             t=trace1,
         )
         assert int(rows1[0]["n"]) == 0
-        consistency1 = await rows(
+        stripped1 = await rows(
             "select count(*) as n from guard_events where trace_id = :t "
-            "and rule = 'output.ref_consistency'",
+            "and rule = 'output.ref_stripped'",
             t=trace1,
         )
-        assert int(consistency1[0]["n"]) == 0
+        assert int(stripped1[0]["n"]) == 0
         spans1 = await rows(
             "select count(*) as n from chat_trace_spans "
             "where trace_id = :t and span_type = 'verify'",
@@ -470,11 +523,13 @@ async def test_bs_m4_06_ref_semantics_arcs(
         )
         assert int(spans1[0]["n"]) == 0
 
-        # 弧 2：第一处相关、第二处引用与天气答案无关 → 只剔除第二条。
-        trace2, stop2, citations2 = await turn("差旅报销流程")
+        # 弧 2：第一处相关、第二处引用与天气答案无关 → 剔除第二条（citation + 正文标记）。
+        trace2, stop2, citations2, answer2 = await turn("差旅报销流程")
         first2, second2 = fake.reference_sets[-1]
         assert stop2 == "FINAL_ANSWER"
         assert [c["index"] for c in citations2] == [first2]
+        assert f"[{first2}]" in answer2
+        assert f"[{second2}]" not in answer2
         removed_rows = await rows(
             "select rule, severity, action, excerpt_redacted from guard_events "
             "where trace_id = :t and rule = 'output.ref_irrelevant'",
@@ -484,31 +539,26 @@ async def test_bs_m4_06_ref_semantics_arcs(
         assert removed_rows[0]["severity"] == "low"
         assert removed_rows[0]["action"] == "redact"
         assert f"[{second2}]" in str(removed_rows[0]["excerpt_redacted"])
-        consistency_rows = await rows(
+        stripped_rows = await rows(
             "select rule, severity, action, excerpt_redacted from guard_events "
-            "where trace_id = :t and rule = 'output.ref_consistency'",
+            "where trace_id = :t and rule = 'output.ref_stripped'",
             t=trace2,
         )
-        assert len(consistency_rows) == 1
-        assert consistency_rows[0]["severity"] == "low"
-        assert consistency_rows[0]["action"] == "allow"
-        consistency_excerpt = str(consistency_rows[0]["excerpt_redacted"])
-        assert str(second2) in consistency_excerpt
-        assert "今天天气" not in consistency_excerpt
+        assert len(stripped_rows) == 1
+        assert stripped_rows[0]["severity"] == "low"
+        assert stripped_rows[0]["action"] == "redact"
+        stripped_excerpt = str(stripped_rows[0]["excerpt_redacted"])
+        assert str(second2) in stripped_excerpt
+        assert "今天天气" not in stripped_excerpt
         # verify span 落库（A6：removed=1 数值型 attributes）
         span_rows = await rows(
             "select name, attributes_json::text as attrs from chat_trace_spans "
             "where trace_id = :t and span_type = 'verify'",
             t=trace2,
         )
-        assert {str(row["name"]) for row in span_rows} == {
-            "ref_consistency", "ref_semantics",
-        }
+        assert {str(row["name"]) for row in span_rows} == {"ref_semantics"}
         attrs_by_name = {
             str(row["name"]): json.loads(str(row["attrs"])) for row in span_rows
-        }
-        assert attrs_by_name["ref_consistency"] == {
-            "unbound_count": 1, "unbound_indices": str(second2),
         }
         semantics2 = attrs_by_name["ref_semantics"]
         assert semantics2["checked"] == 2
@@ -518,12 +568,15 @@ async def test_bs_m4_06_ref_semantics_arcs(
         assert semantics2["removed_context_modes"] == "sentence"
         assert str(semantics2["irrelevant_occurrence_positions"]).isdigit()
 
-        # 弧 3：两处均无关 → 零 citation 事件 + 两条 guard 行。
-        trace3, stop3, citations3 = await turn("今天天气怎么样？")
+        # 弧 3：两处均无关 → 零 citation 事件 + 两条 ref_irrelevant + 一条 ref_stripped。
+        trace3, stop3, citations3, answer3 = await turn("今天天气怎么样？")
         first3, second3 = fake.reference_sets[-1]
         removed3 = ",".join(str(index) for index in sorted((first3, second3)))
-        assert stop3 == "FINAL_ANSWER"  # 正文保留（流式已发，不追加兜底）
+        assert stop3 == "FINAL_ANSWER"  # 正文陈述保留，仅删标记（不追加兜底）
         assert citations3 == []
+        assert f"[{first3}]" not in answer3
+        assert f"[{second3}]" not in answer3
+        assert "今天天气" in answer3  # 陈述未被改写，只是标记删除
         rows3 = await rows(
             "select count(*) as n from guard_events where trace_id = :t "
             "and rule = 'output.ref_irrelevant'",
@@ -537,6 +590,12 @@ async def test_bs_m4_06_ref_semantics_arcs(
         )
         assert len(removed_rows3) == 2
         assert all("今天天气" not in str(row["excerpt_redacted"]) for row in removed_rows3)
+        stripped3 = await rows(
+            "select count(*) as n from guard_events where trace_id = :t "
+            "and rule = 'output.ref_stripped'",
+            t=trace3,
+        )
+        assert int(stripped3[0]["n"]) == 1
         spans3 = await rows(
             "select name, attributes_json::text as attrs from chat_trace_spans "
             "where trace_id = :t and span_type = 'verify'",
@@ -548,15 +607,13 @@ async def test_bs_m4_06_ref_semantics_arcs(
         assert attrs3["ref_semantics"]["removed_indices"] == removed3
         assert attrs3["ref_semantics"]["non_nav_occurrence_count"] == 2
         assert attrs3["ref_semantics"]["removed_context_modes"] == "sentence"
-        assert attrs3["ref_consistency"] == {
-            "unbound_count": 2, "unbound_indices": removed3,
-        }
 
         # 弧 4：同一 chunk 一处相关、一处无关 → 整体剔除并记录两个出现位置
-        trace4, stop4, citations4 = await turn("差旅报销材料")
+        trace4, stop4, citations4, answer4 = await turn("差旅报销材料")
         repeated_index = fake.reference_sets[-1][0]
         assert stop4 == "FINAL_ANSWER"
         assert citations4 == []
+        assert f"[{repeated_index}]" not in answer4
         semantic_rows4 = await rows(
             "select excerpt_redacted from guard_events where trace_id = :t "
             "and rule = 'output.ref_irrelevant'",
@@ -577,9 +634,6 @@ async def test_bs_m4_06_ref_semantics_arcs(
         }
         assert attrs4["ref_semantics"]["non_nav_occurrence_count"] == 2
         assert attrs4["ref_semantics"]["removed_indices"] == str(repeated_index)
-        assert attrs4["ref_consistency"] == {
-            "unbound_count": 1, "unbound_indices": str(repeated_index),
-        }
         positions4 = str(
             attrs4["ref_semantics"]["irrelevant_occurrence_positions"]
         ).split(",")
@@ -653,7 +707,12 @@ async def test_bs_m4_06_react_ref_semantics_guard_and_span(
 
         assert fake.last_reference_indices is not None
         related_index, irrelevant_index = fake.last_reference_indices
+        answer_text = "".join(
+            str(data["text"]) for name, data in events if name == "delta"
+        )
         assert [citation["index"] for citation in citations] == [related_index]
+        assert f"[{related_index}]" in answer_text
+        assert f"[{irrelevant_index}]" not in answer_text
         assert events[-1][1]["stop_reason"] == "FINAL_ANSWER"
         route_rows = await rows(
             "select route_path from chat_traces where turn_id = :t",
@@ -671,6 +730,15 @@ async def test_bs_m4_06_react_ref_semantics_guard_and_span(
         assert f"[{irrelevant_index}]" in str(guard_rows[0]["excerpt_redacted"])
         assert "今天天气" not in str(guard_rows[0]["excerpt_redacted"])
 
+        stripped_rows = await rows(
+            "select rule, action, excerpt_redacted from guard_events "
+            "where trace_id = :t and rule = 'output.ref_stripped'",
+            t=trace_id,
+        )
+        assert len(stripped_rows) == 1
+        assert stripped_rows[0]["action"] == "redact"
+        assert str(irrelevant_index) in str(stripped_rows[0]["excerpt_redacted"])
+
         span_rows = await rows(
             "select name, attributes_json::text as attrs from chat_trace_spans "
             "where trace_id = :t and span_type = 'verify'",
@@ -679,13 +747,137 @@ async def test_bs_m4_06_react_ref_semantics_guard_and_span(
         attrs = {
             str(row["name"]): json.loads(str(row["attrs"])) for row in span_rows
         }
+        assert set(attrs) == {"ref_semantics"}
         assert attrs["ref_semantics"]["removed_indices"] == str(irrelevant_index)
         assert attrs["ref_semantics"]["non_nav_occurrence_count"] == 2
         assert attrs["ref_semantics"]["removed_context_modes"] == "sentence"
-        assert attrs["ref_consistency"] == {
-            "unbound_count": 1,
-            "unbound_indices": str(irrelevant_index),
-        }
+    finally:
+        await client.aclose()
+        await student_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_bs_m4_06_zero_marker_fact_binding_and_fail_closed(
+    env: KbEnv, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A2：零 marker 事实用真实证据补引用；无可靠证据时 fail-closed 且留痕。"""
+
+    await _chain_to_published(
+        env,
+        monkeypatch,
+        markdown=SCHOLARSHIP_MARKDOWN,
+        title="奖学金评定办法",
+    )
+    student_client = await _student_client(env)
+    bound_message = "奖学金申请需要提交哪些材料？"
+    unbound_message = "奖学金申请还需要提交哪些材料？"
+    fake = _ZeroMarkerFactFastPathFakeLlm(
+        # v4 路由要求 query 是原文的精确子串；两回合必须各自生成合法计划。
+        complete_scripts=[
+            route_v4_allow_response(bound_message),
+            route_v4_allow_response(unbound_message),
+        ]
+    )
+    from app.harness.ref_semantics import local_reference_contexts
+    from app.harness.trace_db import DbTraceSink
+    from app.main import create_app
+
+    loop = build_chat_loop(get_settings(), trace_sink=DbTraceSink(), llm_port=fake)
+    app = create_app(chat_loop=loop)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+    await client.__aenter__()
+    await student_client.__aenter__()
+    try:
+        headers = await login(client, STUDENT_LOGIN)
+
+        async def turn(message: str) -> tuple[dict[str, object], dict[str, object], list[dict[str, object]], str]:
+            response = await client.post(
+                "/api/v1/campus/chat/turns",
+                json={"message": message},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            events = parse_sse(response.text)
+            assert events and events[0][0] == "meta", events
+            assert events[-1][0] == "done", events
+            citations = [
+                dict(data) for name, data in events if name == "citation"
+            ]
+            answer_text = "".join(
+                str(data["text"]) for name, data in events if name == "delta"
+            )
+            return events[0][1], events[-1][1], citations, answer_text
+
+        # 弧 1：事实句与本轮真实证据完全对应 → 在句末标点前补真实 [k]。
+        bind_meta, bind_done, bind_citations, bind_answer = await turn(bound_message)
+        assert fake.bound_reference_index is not None
+        reference_index = fake.bound_reference_index
+        assert bind_done["stop_reason"] == "FINAL_ANSWER"
+        assert [citation["index"] for citation in bind_citations] == [reference_index]
+        assert "奖学金评定办法" in str(bind_citations[0]["document"])
+        assert bind_answer.replace(f"[{reference_index}]", "") == fake.bound_fact
+        assert f"{fake.bound_fact[:-1]}[{reference_index}]。" == bind_answer
+        contexts = local_reference_contexts(
+            bind_answer, fake.last_evidence_count
+        )
+        assert len(contexts) == 1
+        assert contexts[0].index == reference_index
+        assert fake.bound_fact[:-1] in contexts[0].text
+
+        bind_trace_id = str(bind_meta["trace_id"])
+        bound_guards = await rows(
+            "select rule, action, excerpt_redacted from guard_events "
+            "where trace_id = :t and rule = 'output.ref_bound'",
+            t=bind_trace_id,
+        )
+        assert len(bound_guards) == 1
+        assert bound_guards[0]["action"] == "allow"
+        assert f"[{reference_index}]" in str(bound_guards[0]["excerpt_redacted"])
+        bind_spans = await rows(
+            "select name, attributes_json::text as attrs from chat_trace_spans "
+            "where trace_id = :t and span_type = 'verify' and name = 'ref_bind'",
+            t=bind_trace_id,
+        )
+        assert len(bind_spans) == 1
+        bind_attrs = json.loads(str(bind_spans[0]["attrs"]))
+        assert bind_attrs["bound_count"] == 1
+        assert bind_attrs["bound_indices"] == str(reference_index)
+        assert bind_attrs["unbound_fact_count"] == 0
+
+        # 弧 2：有检索结果但没有任何可靠支撑 → 事实句 fail-closed，不伪造 citation。
+        unbound_meta, unbound_done, unbound_citations, unbound_answer = await turn(
+            unbound_message
+        )
+        assert unbound_done["stop_reason"] == "FINAL_ANSWER", (
+            unbound_done,
+            unbound_answer,
+            unbound_citations,
+        )
+        assert unbound_citations == []
+        assert unbound_answer == "知识库未提供这方面的规定。"
+        assert "提前3天" not in unbound_answer
+        assert fake.last_evidence_count > 0
+
+        unbound_trace_id = str(unbound_meta["trace_id"])
+        unbound_guards = await rows(
+            "select rule, action, excerpt_redacted from guard_events "
+            "where trace_id = :t and rule = 'output.ref_unbound_fact'",
+            t=unbound_trace_id,
+        )
+        assert len(unbound_guards) == 1
+        assert unbound_guards[0]["action"] == "redact"
+        assert "time_limit" in str(unbound_guards[0]["excerpt_redacted"])
+        unbound_spans = await rows(
+            "select name, attributes_json::text as attrs from chat_trace_spans "
+            "where trace_id = :t and span_type = 'verify' and name = 'ref_bind'",
+            t=unbound_trace_id,
+        )
+        assert len(unbound_spans) == 1
+        unbound_attrs = json.loads(str(unbound_spans[0]["attrs"]))
+        assert unbound_attrs["bound_count"] == 0
+        assert unbound_attrs["bound_indices"] == ""
+        assert unbound_attrs["unbound_fact_count"] == 1
     finally:
         await client.aclose()
         await student_client.aclose()
@@ -768,12 +960,12 @@ async def test_bs_m4_06_list_lead_in_citation_real_tei(
             t=trace_id,
         )
         assert int(irrelevant_rows[0]["n"]) == 0
-        consistency_rows = await rows(
+        stripped_rows = await rows(
             "select count(*) as n from guard_events where trace_id = :t "
-            "and rule = 'output.ref_consistency'",
+            "and rule = 'output.ref_stripped'",
             t=trace_id,
         )
-        assert int(consistency_rows[0]["n"]) == 0
+        assert int(stripped_rows[0]["n"]) == 0
 
         # 真实 TEI：合并后的列表上下文必须与「申请条件」块余弦 > 0.70。
         from app.harness.ref_semantics import (

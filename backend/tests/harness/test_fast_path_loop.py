@@ -5,6 +5,8 @@
 """
 
 import asyncio
+import logging
+import re
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, cast
 from uuid import uuid4
@@ -15,7 +17,7 @@ from app.harness.audit import AuditEvent, AuditSink
 from app.harness.capabilities import CapabilityKind, CapabilityPlan
 from app.harness.chat_tools import KB_SEARCH
 from app.harness.contracts import StopReason
-from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmStreamEvent
+from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmRequest, LlmStreamEvent
 from app.harness.loop import FastPathLoop
 from app.harness.prompt_loading import build_default_registry
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
@@ -71,6 +73,17 @@ class StubAuditSink(AuditSink):
     async def flush(self) -> int:
         self.flushed += 1
         return 0
+
+
+class FinishBeforeDeltaLlm(FakeLlm):
+    """首事件 finish、延迟后才发首个模型 delta，用于计时口径回归。"""
+
+    async def stream(self, request: LlmRequest) -> AsyncIterator[LlmStreamEvent]:
+        self.requests.append(request)
+        yield LlmStreamEvent(kind="finish", finish_reason="stop")
+        await asyncio.sleep(0.08)
+        yield LlmStreamEvent(kind="delta", text_delta="回答 [1]。")
+        yield LlmStreamEvent(kind="usage", tokens_in=12, tokens_out=8)
 
 
 def evidence(chunk_id: str, text: str, title: str = "校历") -> ChatEvidence:
@@ -168,7 +181,6 @@ async def test_happy_path_event_order_and_citations() -> None:
         "tool_result",
         "reasoning_summary",
         "delta",
-        "delta",
         "citation",
         "citation",
         "done",
@@ -191,10 +203,56 @@ async def test_happy_path_event_order_and_citations() -> None:
     assert done["tokens_in"] == 120
     assert done["tokens_out"] == 30
     assert done["first_token_ms"] >= 0
+    assert done["first_visible_delta_ms"] >= 0
+    # TD-469：正文只发一个定稿 delta，且正文标记 ⊆ 最终 citation.index
+    deltas = [event.payload["text"] for event in events if event.type.value == "delta"]
+    assert len(deltas) == 1
+    final_text = deltas[0]
+    cited_indices = {item["index"] for item in citations}
+    body_markers = {int(m) for m in re.findall(r"\[(\d+)\]", final_text)}
+    assert body_markers <= cited_indices
     assert audit.flushed == 1
     records = sink.turns
     assert records[-1].stop_reason is not None
     assert records[-1].stop_reason.value == "FINAL_ANSWER"
+
+
+async def test_first_token_waits_for_model_delta_when_finish_arrives_first() -> None:
+    """TD-469：首个流事件是 finish 时，first_token_ms 仍以随后首 delta 为准。"""
+
+    retriever = StubRetriever(
+        hits=[hit_meta("c1")],
+        evidence=[evidence("c1", "回答依据。")],
+    )
+    loop, _sink, _audit = build_loop(FinishBeforeDeltaLlm(), retriever)
+    events = await collect(
+        loop.run(
+            tenant_id=uuid4(),
+            user_id=uuid4(),
+            turn_id=uuid4(),
+            message="问题",
+        )
+    )
+
+    done = events[-1].payload
+    # fake 在 finish 之后至少等待 80ms 才发首个 delta；若误记 finish 时间，
+    # Windows 计时器即使有少量取整也会显著低于该下界。
+    assert done["first_token_ms"] >= 60
+    assert done["first_visible_delta_ms"] >= done["first_token_ms"]
+
+
+def test_finalize_error_logging_omits_message_and_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """fail-open 告警只记异常类型；不把异常消息/回溯写进日志（AGENTS.md §3）。"""
+
+    secret = "SENSITIVE_ANSWER_OR_EVIDENCE_7f3c"
+    with caplog.at_level(logging.WARNING):
+        FastPathLoop._log_finalize_error(RuntimeError(secret))
+
+    assert secret not in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "Traceback" not in caplog.text
 
 
 async def test_zero_hits_falls_back_without_llm() -> None:
@@ -259,7 +317,7 @@ async def test_llm_failure_before_first_delta() -> None:
 
 
 async def test_llm_failure_after_delta_marks_partial() -> None:
-    """流中断（已产出 delta）：error partial=True（客户端保留已完成部分）。"""
+    """流中断（已产出模型 delta）：正文未发布，error partial=False（无用户可见残片）。"""
 
     retriever = StubRetriever(
         hits=[hit_meta("c1")], evidence=[evidence("c1", "内容。")]
@@ -281,8 +339,8 @@ async def test_llm_failure_after_delta_marks_partial() -> None:
     error = events[-1].payload
     assert events[-1].type.value == "error"
     assert error["code"] == "LLM_PROVIDER_ERROR"
-    # 哨兵缓冲后「partial」= 已发出的 delta（句末切片发出；缓冲中的未计）
-    assert error["partial"] is True
+    # TD-469：正文整段缓冲到定稿后发布，流中断时尚未发出任何 delta → partial=False
+    assert error["partial"] is False
     assert error["retryable"] is False
 
 
@@ -349,7 +407,7 @@ async def test_trace_recorded_with_prompt_metadata() -> None:
     assert record.route_path == "fast"
     assert record.intents == ["kb_qa"]
     assert record.prompt_name == "kb_qa"
-    assert record.prompt_version == "v3"
+    assert record.prompt_version == "v4"
     assert record.prompt_hash
     assert record.tokens_in == 0  # 该脚本未报 usage：trace 如实计 0（不伪造口径）
 
@@ -618,12 +676,14 @@ async def test_citation_semantic_filter_removes_irrelevant() -> None:
     ))
     citations = [e.payload for e in events if e.type.value == "citation"]
     assert [c["index"] for c in citations] == [1]
-    # verify spans：TD-446 一致性 + AI-04 语义过滤
+    # 正文里被剔除的 [2] 已同步删除——用户所见与 citation 一致
+    final_text = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert "[2]" not in final_text
+    assert "[1]" in final_text
+    # verify spans：TD-469 起不再有 ref_consistency，只剩语义剔除的 ref_semantics
     verify_spans = [s for s in sink.turns[-1].spans if s.span_type == "verify"]
-    assert {s.name for s in verify_spans} == {"ref_consistency", "ref_semantics"}
-    consistency = next(s for s in verify_spans if s.name == "ref_consistency")
+    assert {s.name for s in verify_spans} == {"ref_semantics"}
     semantics = next(s for s in verify_spans if s.name == "ref_semantics")
-    assert consistency.attributes == {"unbound_count": 1, "unbound_indices": "2"}
     assert semantics.attributes["checked"] == 2
     assert semantics.attributes["removed"] == 1
     assert semantics.attributes["min_similarity"] == 0.4
@@ -631,15 +691,15 @@ async def test_citation_semantic_filter_removes_irrelevant() -> None:
     assert semantics.attributes["removed_indices"] == "2"
     assert semantics.attributes["removed_context_modes"] == "sentence"
     assert str(semantics.attributes["irrelevant_occurrence_positions"]).isdigit()
-    # guard 事件：TD-446 只读一致性 + AI-04 剔除
-    assert len(guard_sink.events) == 2
+    # guard 事件：一次 output 记录，含「标记删除」与「语义剔除」两条只读事件
+    assert len(guard_sink.events) == 1
     assert guard_sink.events[0]["direction"] == "output"
-    assert guard_sink.events[0]["results"][0].rule == "output.ref_consistency"
-    assert guard_sink.events[0]["results"][0].action == "allow"
-    assert guard_sink.events[1]["direction"] == "output"
-    assert guard_sink.events[1]["results"][0].rule == "output.ref_irrelevant"
-    assert guard_sink.events[1]["results"][0].severity == "low"
-    assert "局部上下文" in guard_sink.events[1]["results"][0].reason
+    results = guard_sink.events[0]["results"]
+    assert results[0].rule == "output.ref_stripped"
+    assert results[0].action == "redact"
+    assert results[1].rule == "output.ref_irrelevant"
+    assert results[1].severity == "low"
+    assert "局部上下文" in results[1].reason
 
 
 @pytest.mark.asyncio

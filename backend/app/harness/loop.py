@@ -2,8 +2,9 @@
 
 六段管道（design §6.2）：输入轻检（契约已限长）→ ROUTE（规则直通单意图，
 卡 5-A）→ RETRIEVE（kb.search 工具 + 证据文本回查）→ GENERATE（LLM 流式）→
-VERIFY（引用序号一致性——超范围引用**告警不改写**：delta 已发不可撤回，全量
-输出护栏归 AI-09）→ 输出轻检（占位，AI-09）→ DONE。
+VERIFY/引用定稿（TD-469：KB 正文整段缓冲，发布前先按局部上下文定 citation，
+再删除正文中未保留的 `[n]` 并尝试用真实证据绑定零引用学校事实；超范围引用由
+哨兵处理）→ 一次性发布 DELTA → CITATION → DONE。全量输出护栏归 AI-09。
 
 事件契约（design §5.8）：meta → step(route/retrieve) → tool_call → tool_result
 → reasoning_summary → delta* → citation* → done；error 语义（retryable/partial）
@@ -11,8 +12,8 @@ VERIFY（引用序号一致性——超范围引用**告警不改写**：delta �
 
 预算（简报 D5，审查 M3 后修正表述）：`TURN_TIMEOUT` 硬超时只包 **LLM 建流+首
 事件**；RETRIEVE 段由工具级 5s 超时（kb.search）+ 证据回查 `wait_for(5s)` 覆盖
-——三层各管一段；delta 开始后流式按客户端节奏消费；LlmPort 自带连接/首 token
-超时与熔断（AI-01a）。
+——三层各管一段；KB 最终正文整段缓冲到定稿后再发（TD-469），其余分支（能力兜底
+等）delta 仍按客户端节奏消费；LlmPort 自带连接/首 token 超时与熔断（AI-01a）。
 
 trace：每个已开始回合必发（空壳先例延续）；审计 `flush` 在正常/失败路径收尾前
 调用（客户端断开路径不 flush——取消上下文内写库需 shield，TD-018 口径）。
@@ -20,7 +21,6 @@ trace：每个已开始回合必发（空壳先例延续）；审计 `flush` 在
 
 import asyncio
 import logging
-import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -47,16 +47,12 @@ from app.harness.contracts import (
 from app.harness.guards.stream_guard import StreamSentinel
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStreamEvent
 from app.harness.prompts import PromptRegistry
-from app.harness.ref_semantics import REF_CONSISTENCY_RULE as _RULE_REF_CONSISTENCY
-from app.harness.ref_semantics import REF_IRRELEVANT_RULE as _RULE_REF_IRRELEVANT
-from app.harness.ref_semantics import (
-    RefSemanticChecker,
-    RefVerdict,
-    parse_cited,
-    parse_reference_occurrences,
-    select_reference_citations,
-    unbound_citation_indices,
+from app.harness.ref_finalize import (
+    FinalizeOutcome,
+    build_finalize_observations,
+    finalize_with_failopen,
 )
+from app.harness.ref_semantics import RefSemanticChecker
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
@@ -65,15 +61,13 @@ from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "kb_qa"
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 
 # 兜底话术（固定文案；不提示「存在但无权」——design §5.8）
 # 普通拒答与「未上线能力兜底」解耦（TD-368）：无证据拒答 + 官方确认渠道见
 # app/harness/refusal_scripts.py，能力文案仍由 capabilities.py 提供。
 RETRIEVAL_FAILED_TEXT = "知识库检索暂时不可用，请稍后重试。"
 LLM_UNCONFIGURED_TEXT = "AI 回答能力尚未配置，请联系管理员。"
-
-_REF_PATTERN = re.compile(r"\[(\d+)\]")
 
 
 def format_evidence(evidence: list[ChatEvidence]) -> str:
@@ -465,40 +459,38 @@ class FastPathLoop:
 
             sentinel = StreamSentinel(
                 evidence_count=len(evidence),
-                hold_until_final=write_operation,
+                # TD-469：KB 最终正文整段缓冲，引用定稿后再发布（与写操作同一闸门）。
+                hold_until_final=True,
                 extra_block=_write_claim_block if write_operation else None,
             )
             guard_terminated = False
-            # AI-04：答案全文累计（= 用户实际所见：正常分片 + 哨兵替换文本 + 尾片）
+            # AI-04：答案全文累计；TD-469 后即「最终可见正文」的定稿前候选。
             answer_parts: list[str] = []
+            first_visible_delta_ms: int | None = None
             try:
                 # 首 token 前 30s 硬超时（D5：关键段；delta 后流式按客户端节奏）。
                 async with asyncio.timeout(self._turn_timeout_s):
                     first: LlmStreamEvent = await stream.__anext__()
-                # first_token_ms 口径=回合起点（含 route/retrieve——m2 审查修正：
-                # P95 门禁按完整回合计，两路径口径统一）
+                # first_token_ms 口径=回合起点（含 route/retrieve）——首个模型 token；
+                # 与首个可见正文（first_visible_delta_ms）分离（TD-469/TD-474）。
+                # 首个事件可能不是 delta（如 usage/finish），到达首个模型 delta 时重记，
+                # 与 ReAct 同口径（首个模型 delta）。
                 first_token_ms = elapsed_ms()
+                saw_model_delta = False
                 async for llm_event in self._stream_with_first(first, stream):
                     if llm_event.kind == "delta":
-                        if not yielded_any_delta:
+                        if not saw_model_delta:
                             first_token_ms = elapsed_ms()
+                            saw_model_delta = True
                         chunk = sentinel.feed(llm_event.text_delta or "")
                         if chunk.results:
                             record_guard("output", chunk.results)
                         if chunk.terminated:
                             guard_terminated = True
                             answer_parts.append(chunk.replacement_text or "")
-                            yield event(
-                                AgentEventType.DELTA,
-                                {"text": chunk.replacement_text or ""},
-                            )
                             break
                         if chunk.text:
-                            yielded_any_delta = True
                             answer_parts.append(chunk.text)
-                            yield event(
-                                AgentEventType.DELTA, {"text": chunk.text}
-                            )
                     elif llm_event.kind == "finish":
                         stream_stage_span("generate", generate_started, ok=True)
                     elif llm_event.kind == "usage":
@@ -546,12 +538,15 @@ class FastPathLoop:
                 record_guard("output", tail.results)
             if tail.terminated:
                 # M2：尾片 blocking 命中（flush_final 终止）——与 feed 期 guard_terminated 同款处置
+                guard_terminated = True
                 answer_parts.append(tail.replacement_text or "")
-                yield event(
-                    AgentEventType.DELTA,
-                    {"text": tail.replacement_text or ""},
-                )
             if guard_terminated:
+                # 护栏阻断：直接发布安全话术，不做引用定稿（无正文引用语义）。
+                block_text = "".join(answer_parts)
+                if block_text:
+                    yielded_any_delta = True
+                    first_visible_delta_ms = elapsed_ms()
+                    yield event(AgentEventType.DELTA, {"text": block_text})
                 yield event(
                     AgentEventType.DONE,
                     {
@@ -561,6 +556,7 @@ class FastPathLoop:
                         "tokens_in": tokens_in if tokens_in is not None else 0,
                         "tokens_out": tokens_out if tokens_out is not None else 0,
                         "first_token_ms": first_token_ms or 0,
+                        "first_visible_delta_ms": first_visible_delta_ms,
                         "latency_ms": elapsed_ms(),
                         "stop_reason": StopReason.GUARD_BLOCK.value,
                     },
@@ -573,115 +569,30 @@ class FastPathLoop:
                 )
                 return
             if tail.text:
-                yielded_any_delta = True
                 answer_parts.append(tail.text)
-                yield event(AgentEventType.DELTA, {"text": tail.text})
 
-            # AI-04：citation 被引子集 + 语义过滤（时序：全文已生成完毕）
+            # AI-04/TD-469：发布前引用定稿——正文标记 ⊆ 最终 citation.index；
+            # 零引用学校事实用本轮真实证据补引用，补不出则 fail-closed。
             answer_text = "".join(answer_parts)
-            kept_indices, removed_verdicts = await self._resolve_citations(
-                answer_text, evidence
+            outcome = await self._finalize_answer(answer_text, evidence)
+            kept_indices = outcome.kept_indices
+            self._record_finalize_observations(
+                outcome,
+                answer_text=answer_text,
+                evidence=evidence,
+                record_guard=record_guard,
+                spans=spans,
+                recorder=recorder,
+                trace_id=trace_id_resolved,
+                tenant_id=tenant_id,
+                now_ms=elapsed_ms(),
+                checker=self._ref_checker,
             )
-            # TD-446：正文标记必须与最终 citation.index 一致；delta 已发不可撤回，
-            # 这里只写只读 guard/span 供评分与观测，不改用户所见正文。两个事件基于
-            # 同一次最终集合：先记录集合一致性，再记录随后输出的语义剔除原因。
-            unbound_indices = unbound_citation_indices(
-                answer_text, len(evidence), kept_indices
-            )
-            if unbound_indices:
-                record_guard(
-                    "output",
-                    [
-                        GuardResult(
-                            action="allow",
-                            rule=_RULE_REF_CONSISTENCY,
-                            severity="low",
-                            reason=(
-                                "正文引用序号未在 citation 事件保留："
-                                + ",".join(str(i) for i in unbound_indices)
-                            ),
-                        )
-                    ],
-                )
-                spans.append(
-                    TraceSpan(
-                        trace_id=trace_id_resolved,
-                        tenant_id=tenant_id,
-                        span_type="verify",
-                        name="ref_consistency",
-                        start_ms=elapsed_ms(),
-                        duration_ms=0,
-                        attributes={
-                            "unbound_count": len(unbound_indices),
-                            "unbound_indices": ",".join(
-                                str(i) for i in unbound_indices
-                            ),
-                        },
-                    )
-                )
-                recorder.record_span(spans[-1])
-            if removed_verdicts:
-                non_nav_occurrence_count = sum(
-                    1
-                    for item in parse_reference_occurrences(
-                        answer_text, len(evidence),
-                    )
-                    if not evidence[item.index - 1].chunk_id.startswith("nav:")
-                )
-                removed_context_modes = tuple(
-                    dict.fromkeys(
-                        mode
-                        for verdict in removed_verdicts
-                        for mode in verdict.context_modes
-                    )
-                )
-                irrelevant_positions = tuple(
-                    occurrence.position
-                    for verdict in removed_verdicts
-                    for occurrence in verdict.occurrences
-                    if not occurrence.relevant
-                )
-                spans.append(
-                    TraceSpan(
-                        trace_id=trace_id_resolved,
-                        tenant_id=tenant_id,
-                        span_type="verify",
-                        name="ref_semantics",
-                        start_ms=elapsed_ms(),
-                        duration_ms=0,
-                        attributes={
-                            "checked": len(kept_indices) + len(removed_verdicts),
-                            "removed": len(removed_verdicts),
-                            "min_similarity": (
-                                self._ref_checker.min_similarity
-                                if self._ref_checker is not None
-                                else None
-                            ),
-                            "non_nav_occurrence_count": non_nav_occurrence_count,
-                            "removed_indices": ",".join(
-                                str(verdict.index) for verdict in removed_verdicts
-                            ),
-                            "removed_context_modes": ",".join(removed_context_modes),
-                            "irrelevant_occurrence_positions": ",".join(
-                                str(position) for position in irrelevant_positions
-                            ),
-                        },
-                    )
-                )
-                recorder.record_span(spans[-1])  # 与 stage_span 同款双通道（第 1 轮审查 Minor-5）
-                guard_results = [
-                    GuardResult(
-                        action="redact",
-                        rule=_RULE_REF_IRRELEVANT,
-                        severity="low",
-                        reason=(
-                            f"引用 [{verdict.index}] 的局部上下文与证据语义"
-                            f"相关性不足（sim={verdict.similarity:.2f}）——citation 剔除"
-                        ),
-                    )
-                    for verdict in removed_verdicts
-                ]
-                record_guard("output", guard_results)
+            # 一次性发布定稿正文：用户所见即最终正文（不再有不可撤回的残留标记）。
+            if outcome.text:
+                yielded_any_delta = True
+                first_visible_delta_ms = elapsed_ms()
+                yield event(AgentEventType.DELTA, {"text": outcome.text})
             for index in kept_indices:
                 item = evidence[index - 1]
                 yield event(
@@ -703,6 +614,7 @@ class FastPathLoop:
                     "tokens_in": tokens_in if tokens_in is not None else 0,
                     "tokens_out": tokens_out if tokens_out is not None else 0,
                     "first_token_ms": first_token_ms or 0,
+                    "first_visible_delta_ms": first_visible_delta_ms,
                     "latency_ms": elapsed_ms(),
                     "stop_reason": final_stop_reason.value,
                 },
@@ -745,28 +657,63 @@ class FastPathLoop:
         async for llm_event in stream:
             yield llm_event
 
-    async def _resolve_citations(
+    async def _finalize_answer(
         self, answer_text: str, evidence: list[ChatEvidence],
-    ) -> tuple[list[int], list[RefVerdict]]:
-        """citation 被引子集 + 语义过滤（AI-04）：返回（保留序号升序, 剔除明细）。
+    ) -> FinalizeOutcome:
+        """TD-469 引用定稿（含 fail-open）：正文标记与最终 citation 一次性定稿。"""
 
-        checker=None → 仅正文解析（D1）；checker 故障 → fail-open 按正文解析
-        并 warning（A4——质量检查不阻塞回合）。剔除事件的落库/计数由调用方
-        在拿到 removed 后执行。
-        """
+        return await finalize_with_failopen(
+            answer_text,
+            evidence,
+            checker=self._ref_checker,
+            on_error=self._log_finalize_error,
+        )
 
-        cited = parse_cited(answer_text, len(evidence))
-        if self._ref_checker is None:
-            return cited, []
-        try:
-            result = await self._ref_checker.check(answer_text, evidence)
-            return select_reference_citations(answer_text, len(evidence), result)
-        except Exception:
-            logger.warning(
-                "引用语义校验失败（fail-open：按正文解析保留被引 citation）",
-                exc_info=True,
+    @staticmethod
+    def _log_finalize_error(exc: BaseException) -> None:
+        # 只记固定说明与安全异常类型：异常消息/回溯可能含正文、证据或内部地址，
+        # 日志不得回显敏感信息（AGENTS.md §3）。
+        logger.warning(
+            "引用定稿失败（fail-open：按正文解析保留被引 citation，不改写正文）：%s",
+            type(exc).__name__,
+        )
+
+    def _record_finalize_observations(
+        self,
+        outcome: FinalizeOutcome,
+        *,
+        answer_text: str,
+        evidence: list[ChatEvidence],
+        record_guard: Any,
+        spans: list[TraceSpan],
+        recorder: TraceRecorder,
+        trace_id: str,
+        tenant_id: UUID,
+        now_ms: int,
+        checker: RefSemanticChecker | None,
+    ) -> None:
+        """记录定稿只读观测（护栏事件 + verify span）；不改正文与 stop_reason。"""
+
+        guards, span_specs = build_finalize_observations(
+            outcome,
+            answer_text=answer_text,
+            evidence=evidence,
+            min_similarity=checker.min_similarity if checker is not None else None,
+        )
+        if guards:
+            record_guard("output", guards)
+        for name, attributes in span_specs:
+            span = TraceSpan(
+                trace_id=trace_id,
+                tenant_id=tenant_id,
+                span_type="verify",
+                name=name,
+                start_ms=now_ms,
+                duration_ms=0,
+                attributes=attributes,
             )
-            return cited, []
+            spans.append(span)
+            recorder.record_span(span)
 
     def _prompt_hash(self) -> str:
         """当前生产 prompt 的 sha256（trace 元数据）。"""
