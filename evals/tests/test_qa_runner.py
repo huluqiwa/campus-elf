@@ -14,6 +14,7 @@ from campus_elf_evals.qa_cases import QaCase, load_cases
 from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_report import aggregate, build_run_meta, write_reports
 from campus_elf_evals.qa_runner import (
+    CollectedSnapshotError,
     _smoke_subset,
     collect_all,
     load_collected,
@@ -149,6 +150,18 @@ def test_td369_source_hash_uses_loaded_snapshot_not_later_file(tmp_path: Path) -
         source_collection_sha256=captured_hash,
     )
     assert meta["evaluation_contract"]["source_collection_sha256"] == snapshot_hash
+
+
+def test_collected_snapshot_error_preserves_bytes_sha256(tmp_path: Path) -> None:
+    source = tmp_path / "malformed-collected.json"
+    source.write_bytes(b'{"kb_qa-001":')
+    expected_sha256 = hashlib.sha256(source.read_bytes()).hexdigest()
+
+    with pytest.raises(CollectedSnapshotError) as exc_info:
+        load_collected_snapshot(source)
+
+    assert exc_info.value.sha256 == expected_sha256
+    assert "collected JSON 解析失败" in str(exc_info.value)
 
 
 class _FakeCompletions:

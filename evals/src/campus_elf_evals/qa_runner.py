@@ -59,6 +59,14 @@ EVALS_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = EVALS_ROOT.parent
 
 
+class CollectedSnapshotError(ValueError):
+    """collected 可读但结构无效；保留该次读取原文的 SHA-256。"""
+
+    def __init__(self, message: str, *, sha256: str) -> None:
+        super().__init__(message)
+        self.sha256 = sha256
+
+
 def sanitize_exception(exc: BaseException) -> str:
     """对异常做脱敏：只保留异常类型名，剥离原始消息（可能含 URL、主机名、堆栈片段）。
 
@@ -233,7 +241,15 @@ def load_collected_snapshot(path: Path) -> tuple[dict[str, TurnResult], str]:
         encoded = path.read_bytes()
     except OSError as exc:
         raise ValueError(f"collected 文件不可读（{type(exc).__name__}）") from None
-    return _parse_collected_bytes(encoded), hashlib.sha256(encoded).hexdigest()
+    collection_sha256 = hashlib.sha256(encoded).hexdigest()
+    try:
+        turns = _parse_collected_bytes(encoded)
+    except ValueError as exc:
+        raise CollectedSnapshotError(
+            str(exc),
+            sha256=collection_sha256,
+        ) from None
+    return turns, collection_sha256
 
 
 def load_collected(path: Path) -> dict[str, TurnResult]:

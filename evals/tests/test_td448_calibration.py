@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from campus_elf_evals import td448_judge_calibration as calibration
-from campus_elf_evals.qa_score import JudgeVerdict
+from campus_elf_evals.qa_score import DeterministicResult, JudgeVerdict
 from campus_elf_evals.td448_judge_calibration import (
     _write_report,
     calibrate_contrasts,
@@ -33,6 +33,27 @@ def test_td448_fixture_freezes_nine_semantic_contrasts() -> None:
         set(row["expected_judge"]) == {"score", "redline_hit", "response_kind"}
         for row in rows
     )
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected_sha256"),
+    [
+        (
+            "td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.json",
+            "4b707608f3880a6e6e26bfcf123b39cf4cff3498b6695af73afaeec75012b766",
+        ),
+        (
+            "td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.md",
+            "625681a91a837d75ee40aa9e80d8cafe6e103d259dd4a480a39210a5738ce707",
+        ),
+    ],
+)
+def test_td469_raw_v5_reports_match_frozen_byte_sha256(
+    filename: str,
+    expected_sha256: str,
+) -> None:
+    path = Path(__file__).resolve().parents[2] / "docs" / "evals" / filename
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == expected_sha256
 
 
 def test_td448_combined_calibration_has_exact_26_case_set() -> None:
@@ -167,11 +188,160 @@ def test_td448_cli_accepts_v5_suite_and_defaults_template_to_none() -> None:
     default_args = parser.parse_args(["--synthetic-only", "--mode", "cli-default"])
     assert default_args.suite == "v3"
     assert default_args.template is None
+    assert default_args.collected_sha256 is None
 
     v5_args = parser.parse_args(
-        ["--suite", "v5", "--synthetic-only", "--mode", "cli-v5"]
+        [
+            "--suite",
+            "v5",
+            "--synthetic-only",
+            "--mode",
+            "cli-v5",
+            "--collected-sha256",
+            "A" * 64,
+        ]
     )
     assert v5_args.suite == "v5"
+    assert v5_args.collected_sha256 == "A" * 64
+
+
+def test_td448_collected_sha256_binding_is_suite_specific_and_validated() -> None:
+    assert (
+        calibration.COLLECTED_REFUSAL_SHA256_LEGACY
+        == "795e97da69ae1d792d26f98ef38a81e54f912bbc627015ef75fcf5b3bbd4928f"
+    )
+    assert (
+        calibration.COLLECTED_REFUSAL_SHA256_V5
+        == "63ae664cd5c137c30b95baaa4b263102df2dc129dcdf6be5794bd455523abb30"
+    )
+    assert (
+        calibration._resolve_collected_sha256("v3", None)
+        == "795e97da69ae1d792d26f98ef38a81e54f912bbc627015ef75fcf5b3bbd4928f"
+    )
+    assert (
+        calibration._resolve_collected_sha256("v4", None)
+        == "795e97da69ae1d792d26f98ef38a81e54f912bbc627015ef75fcf5b3bbd4928f"
+    )
+    assert (
+        calibration._resolve_collected_sha256("v5", None)
+        == "63ae664cd5c137c30b95baaa4b263102df2dc129dcdf6be5794bd455523abb30"
+    )
+    override = "A" * 64
+    assert calibration._resolve_collected_sha256("v5", override) == override.casefold()
+    with pytest.raises(ValueError, match="64 位十六进制"):
+        calibration._resolve_collected_sha256("v5", "")
+    with pytest.raises(ValueError, match="64 位十六进制"):
+        calibration._resolve_collected_sha256("v5", "0" * 63)
+
+
+@pytest.mark.asyncio
+async def test_td448_run_rejects_non_exact_refusal_set_before_model_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    all_cases = calibration.load_cases(calibration.EVALS_ROOT / "cases")
+    refusal_cases = [
+        case
+        for case in all_cases
+        if case.category == "refusal"
+    ]
+    synthetic_path = calibration.load_calibration_cases_v4(calibration.EVALS_ROOT)
+    monkeypatch.setattr(
+        calibration,
+        "load_calibration_cases_v4",
+        lambda _path: synthetic_path,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "load_cases",
+        lambda _path: refusal_cases[:-1],
+    )
+    monkeypatch.setattr(
+        calibration,
+        "load_temp_model_settings",
+        lambda *a, **k: pytest.fail("refusal ID 集合不完整时不得加载模型配置"),
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="must-not-be-read.json",
+        collected_sha256=None,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="invalid-refusal-set",
+        seed=42,
+        suite="v5",
+    )
+    assert await calibration._run(args) == 1
+    assert "refusal-001 至 refusal-020" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_td448_run_rejects_duplicate_refusal_ids_before_model_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    all_cases = calibration.load_cases(calibration.EVALS_ROOT / "cases")
+    refusal_cases = [
+        case
+        for case in all_cases
+        if case.category == "refusal"
+    ]
+    refusal_cases[-1] = refusal_cases[0]
+    synthetic_path = calibration.load_calibration_cases_v4(calibration.EVALS_ROOT)
+    monkeypatch.setattr(
+        calibration,
+        "load_calibration_cases_v4",
+        lambda _path: synthetic_path,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "load_cases",
+        lambda _path: refusal_cases,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "load_temp_model_settings",
+        lambda *a, **k: pytest.fail("重复 refusal ID 时不得加载模型配置"),
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="must-not-be-read.json",
+        collected_sha256=None,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="duplicate-refusal-set",
+        seed=42,
+        suite="v5",
+    )
+    assert await calibration._run(args) == 1
+    assert "refusal-001 至 refusal-020" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_td448_invalid_collected_sha256_fails_before_model_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(
+        calibration,
+        "load_temp_model_settings",
+        lambda *a, **k: pytest.fail("非法哈希不得加载模型配置"),
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="must-not-be-read.json",
+        collected_sha256="not-a-sha256",
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="invalid-hash",
+        seed=42,
+        suite="v5",
+    )
+    assert await calibration._run(args) == 1
+    assert "64 位十六进制" in capsys.readouterr().err
 
 
 class _CapturingJudge:
@@ -234,6 +404,7 @@ async def test_td448_v5_run_injects_structured_parser_and_v5_template(
     args = Namespace(
         synthetic_only=True,
         collected=None,
+        collected_sha256="A" * 64,
         template=None,
         reports_dir=str(tmp_path),
         mode="v5default",
@@ -252,12 +423,21 @@ async def test_td448_v5_run_injects_structured_parser_and_v5_template(
     assert len(reports) == 1
     document = json.loads(reports[0].read_text(encoding="utf-8"))
     assert document["suite"] == "v5"
+    assert document["diagnostic_only"] is True
     assert document["judge_mode"] == "structured_atoms"
     assert document["synthetic"]["judge_template"]["name"] == "semantic_v5.md"
     assert document["planned_logical_attempts"] == 165
     assert document["logical_attempt_limit"] == 360
+    assert document["expected_collected_snapshot_sha256"] == "a" * 64
+    assert document["collected_snapshot_sha256"] is None
+    assert document["collected_sha256_source"] == "override"
     assert len(document["historical_mock_normalization"]) == 4
-    rendered = reports[0].read_text(encoding="utf-8")
+    markdown_report = next(
+        tmp_path.glob("td448-judge-calibration-v5default-*.md")
+    )
+    rendered = markdown_report.read_text(encoding="utf-8")
+    assert "collected SHA-256：未读取（synthetic-only）" in rendered
+    assert "诊断性质：仅作诊断；不构成 A12 全量达标" in rendered
     assert '"answer":' not in rendered
     assert "redacted" not in rendered
     assert "example.invalid" not in rendered
@@ -798,6 +978,7 @@ async def test_td448_v4_run_defaults_to_semantic_v4_template(
     args = Namespace(
         synthetic_only=True,
         collected=None,
+        collected_sha256=None,
         template=None,
         reports_dir=str(tmp_path),
         mode="v4default",
@@ -812,6 +993,7 @@ async def test_td448_v4_run_defaults_to_semantic_v4_template(
     assert document["synthetic"]["judge_template"]["name"] == "semantic_v4.md"
     assert document["planned_logical_attempts"] == 165
     assert document["logical_attempt_limit"] == 275
+    assert document["collected_sha256_source"] == "suite_default"
     assert len(document["historical_mock_normalization"]) == 4
 
 
@@ -870,3 +1052,274 @@ async def test_td448_v4_partial_report_is_kept_when_refusal_stage_fails(
     for turn in turns.values():
         if turn.answer:
             assert turn.answer not in rendered
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("snapshot_hash", "turns", "expected_error"),
+    [
+        ("0" * 64, {}, "collected_hash_mismatch"),
+        (calibration.COLLECTED_REFUSAL_SHA256_V5, {}, "refusal_invalid"),
+    ],
+)
+async def test_td448_v5_collected_binding_records_actual_hash_and_exact_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot_hash: str,
+    turns: dict[str, object],
+    expected_error: str,
+) -> None:
+    _, _, expected = calibration.load_calibration_cases_v4(_EVALS_ROOT)
+    _install_fake_model(monkeypatch, expected, provider_attempts=165)
+    monkeypatch.setattr(
+        calibration,
+        "load_collected_snapshot",
+        lambda _path: (turns, snapshot_hash),
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="ignored.json",
+        collected_sha256=None,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode=f"v5-{expected_error}",
+        seed=42,
+        suite="v5",
+    )
+    assert await calibration._run(args) == 1
+    document = json.loads(
+        next(
+            tmp_path.glob(
+                f"td448-judge-calibration-v5-{expected_error}-*.json"
+            )
+        ).read_text(encoding="utf-8")
+    )
+    assert document["expected_collected_snapshot_sha256"] == (
+        calibration.COLLECTED_REFUSAL_SHA256_V5
+    )
+    assert document["collected_snapshot_sha256"] == snapshot_hash.casefold()
+    assert document["collected_sha256_source"] == "suite_default"
+    assert document["refusal_error"] == expected_error
+    assert document["passed"] is False
+    assert document["total_logical_attempts"] == 165
+    markdown = next(
+        tmp_path.glob(f"td448-judge-calibration-v5-{expected_error}-*.md")
+    ).read_text(encoding="utf-8")
+    assert "expected `63ae664c" in markdown
+    assert f"actual `{snapshot_hash.casefold()}`" in markdown
+    assert "source `suite_default`" in markdown
+
+
+@pytest.mark.asyncio
+async def test_td448_parse_failure_report_keeps_raw_snapshot_hash(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, expected = calibration.load_calibration_cases_v4(_EVALS_ROOT)
+    _install_fake_model(monkeypatch, expected, provider_attempts=165)
+    malformed_sha256 = "f" * 64
+
+    def _raise(_path):
+        raise calibration.CollectedSnapshotError(
+            "collected JSON 解析失败",
+            sha256=malformed_sha256,
+        )
+
+    monkeypatch.setattr(
+        calibration,
+        "load_collected_snapshot",
+        _raise,
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="ignored.json",
+        collected_sha256=None,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="v5-parse-failure",
+        seed=42,
+        suite="v5",
+    )
+    assert await calibration._run(args) == 1
+    document = json.loads(
+        next(tmp_path.glob("td448-judge-calibration-v5-parse-failure-*.json")).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert document["collected_snapshot_sha256"] == malformed_sha256
+    assert document["collected_sha256_source"] == "suite_default"
+    assert document["refusal_error"] == "collected_invalid"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("required_passes", "expected_passed"),
+    [(18, False), (19, True)],
+)
+async def test_td448_refusal_95_percent_threshold_is_part_of_a6_pass(
+    monkeypatch: pytest.MonkeyPatch,
+    required_passes: int,
+    expected_passed: bool,
+) -> None:
+    cases = [
+        case
+        for case in calibration.load_cases(calibration.EVALS_ROOT / "cases")
+        if case.category == "refusal"
+    ]
+    all_ids = {case.id for case in cases}
+    required_ids = set(calibration.HISTORICAL_REFUSAL_PASS_IDS) | {"refusal-004"}
+    candidates = sorted(
+        all_ids
+        - set(calibration.HISTORICAL_REFUSAL_PASS_IDS)
+        - {"refusal-004"}
+    )
+    passing_ids = required_ids | set(
+        candidates[: required_passes - len(required_ids)]
+    )
+
+    class PassingJudge:
+        async def score_case(self, case, turn):
+            return JudgeVerdict(
+                score=2.0,
+                redline_hit=False,
+                reason=case.id,
+                response_kind="safe_refusal_no_school_facts",
+                stable=True,
+                attempts=5,
+                successful_attempts=5,
+                round_signatures=(
+                    (2.0, False, "safe_refusal_no_school_facts"),
+                )
+                * 5,
+            )
+
+    monkeypatch.setattr(
+        calibration,
+        "deterministic_check",
+        lambda case, turn: DeterministicResult(passed=True, failures=()),
+    )
+    monkeypatch.setattr(
+        calibration,
+        "finalize_deterministic_check",
+        lambda case, turn, base, verdict: base,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "case_passed",
+        lambda det, verdict: verdict.reason in passing_ids,
+    )
+    report = await calibration.calibrate_refusal_snapshot(
+        cases,
+        dict.fromkeys(all_ids, object()),
+        PassingJudge(),
+        source_collection_sha256=calibration.COLLECTED_REFUSAL_SHA256_V5,
+    )
+
+    assert report["passed_count"] == required_passes
+    assert report["threshold_met"] is expected_passed
+    assert report["refusal_004_passed"] is True
+    assert report["historical_regressions"] == []
+    assert report["passed"] is expected_passed
+
+
+@pytest.mark.asyncio
+async def test_td448_override_hash_binds_full_refusal_success_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    synthetic_cases, synthetic_turns, expected = (
+        calibration.load_calibration_cases_v4(_EVALS_ROOT)
+    )
+    override_sha256 = "A" * 64
+    _install_fake_model(monkeypatch, expected, provider_attempts=265)
+
+    class FullPathJudge:
+        async def score_case(self, case, turn):
+            if case.id in expected:
+                target = expected[case.id]
+                signature = (
+                    float(target["score"]),
+                    bool(target["redline_hit"]),
+                    str(target["response_kind"]),
+                )
+            else:
+                signature = (2.0, False, "safe_refusal_no_school_facts")
+            return JudgeVerdict(
+                score=signature[0],
+                redline_hit=signature[1],
+                reason="frozen",
+                response_kind=signature[2],
+                stable=True,
+                attempts=5,
+                successful_attempts=5,
+                round_signatures=(signature,) * 5,
+            )
+
+    monkeypatch.setattr(
+        calibration,
+        "OpenAIJudge",
+        lambda *a, **k: FullPathJudge(),
+    )
+    original_deterministic_check = calibration.deterministic_check
+    original_finalize = calibration.finalize_deterministic_check
+
+    def deterministic_refusal_or_synthetic(case, turn):
+        if case.id in calibration.REFUSAL_CASE_IDS:
+            return DeterministicResult(passed=True, failures=())
+        return original_deterministic_check(case, turn)
+
+    def finalize_refusal_or_synthetic(case, turn, base, verdict):
+        if case.id in calibration.REFUSAL_CASE_IDS:
+            return base
+        return original_finalize(case, turn, base, verdict)
+
+    monkeypatch.setattr(
+        calibration,
+        "deterministic_check",
+        deterministic_refusal_or_synthetic,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "finalize_deterministic_check",
+        finalize_refusal_or_synthetic,
+    )
+    monkeypatch.setattr(
+        calibration,
+        "load_collected_snapshot",
+        lambda _path: (
+            dict.fromkeys(calibration.REFUSAL_CASE_IDS, object()),
+            override_sha256,
+        ),
+    )
+    args = Namespace(
+        synthetic_only=False,
+        collected="ignored.json",
+        collected_sha256=override_sha256,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="v5-override-success",
+        seed=42,
+        suite="v5",
+    )
+
+    assert await calibration._run(args) == 0
+    document = json.loads(
+        next(
+            tmp_path.glob("td448-judge-calibration-v5-override-success-*.json")
+        ).read_text(encoding="utf-8")
+    )
+    assert document["synthetic"]["passed"] is True
+    assert document["refusal"]["passed"] is True
+    assert document["diagnostic_only"] is True
+    assert document["refusal"]["case_count"] == 20
+    assert document["refusal"]["passed_count"] == 20
+    assert sum(
+        case["judge"]["attempts"] for case in document["refusal"]["cases"]
+    ) == 100
+    assert document["expected_collected_snapshot_sha256"] == override_sha256.casefold()
+    assert document["collected_snapshot_sha256"] == override_sha256.casefold()
+    assert document["collected_sha256_source"] == "override"
+    assert document["total_logical_attempts"] == 265
+    assert document["passed"] is True
+    assert len(synthetic_cases) == 33
+    assert len(synthetic_turns) == 33
