@@ -10,9 +10,11 @@ TD-449 把比较单位从整段答案改为每个 `[n]` 出现位置的局部上
 超长文本按标记位置有界截取。同一序号重复出现时逐处检查，任一处无关即剔除该
 证据，避免一处相关掩盖另一处无关。
 
-时序（简报 §1.1）：流式 delta 不可撤回（TD-332 口径），citation 事件在流
-结束后、DONE 之前发——全文校验在 citation 阶段执行；被剔除的引用从 citation
-事件过滤 + 写 guard_events（A3），正文残留 `[n]` 标记为可接受降级。
+时序（TD-469 起）：KB 最终正文整段缓冲，不先发 delta；`RefSemanticChecker.check`
+在 `ref_finalize` 定稿阶段、**发布任何正文之前**跑全文逐出现位置校验——被剔除
+的引用从 citation 面过滤并把对应 `[n]` 从正文删除，两者都在同一次 DELTA 发布前
+完成，正文标记与最终 citation.index 保持一致（不再有「正文残留 `[n]`」的可接受
+降级）。超范围标记仍由输出哨兵 `output.ref_range` 处理。
 
 fail-open（A4）：校验环节本身故障（embedder 异常）由**调用方**兜底——按
 `parse_cited` 结果发 citation + warning 日志，质量检查不阻塞回合（M6 口径）；
@@ -33,8 +35,6 @@ logger = logging.getLogger(__name__)
 
 # 无效引用事件规则（guard_events/metrics 共用；direction="output"）
 REF_IRRELEVANT_RULE = "output.ref_irrelevant"
-# 正文标记与 final citation.index 不一致（TD-446；只读告警，不改已流式正文）
-REF_CONSISTENCY_RULE = "output.ref_consistency"
 
 ContextMode = Literal[
     "sentence",
@@ -628,6 +628,39 @@ class RefSemanticChecker:
         """当前阈值（trace/事件记录用）。"""
 
         return self._min_similarity
+
+    async def similarity_to_evidence(
+        self, texts: Sequence[str], evidence: Sequence[ChatEvidence],
+    ) -> list[list[float]]:
+        """逐文本 × 逐证据的余弦相似度矩阵（供 TD-469 零引用证据绑定用）。
+
+        行与 ``texts`` 等长、列与 ``evidence`` 等长；空输入返回空/空行，
+        不触发嵌入。与 ``check`` 共用同一嵌入端口，避免调用方触碰私有字段。
+        """
+
+        if not texts:
+            return []
+        evidence_texts = [item.text for item in evidence]
+        if not evidence_texts:
+            return [[] for _ in texts]
+        unique_texts = list(dict.fromkeys(texts))
+        unique_evidence = list(dict.fromkeys(evidence_texts))
+        vectors = await self._embedder.embed([*unique_texts, *unique_evidence])
+        text_vectors = dict(zip(unique_texts, vectors, strict=False))
+        offset = len(unique_texts)
+        evidence_vectors = dict(
+            zip(unique_evidence, vectors[offset:], strict=False)
+        )
+        rows: list[list[float]] = []
+        for text in texts:
+            text_vec = text_vectors[text]
+            rows.append(
+                [
+                    cosine_similarity(text_vec, evidence_vectors[evidence_text])
+                    for evidence_text in evidence_texts
+                ]
+            )
+        return rows
 
     async def check(
         self, answer_text: str, evidence: Sequence[ChatEvidence],
