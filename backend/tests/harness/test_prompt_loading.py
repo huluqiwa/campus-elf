@@ -17,7 +17,7 @@ def test_default_registry_has_kb_qa_v1() -> None:
     """默认注册表含 kb_qa/v1；注册 hash 与磁盘文件内容一致（防手改不同步）。"""
 
     registry = build_default_registry()
-    assert registry.versions("kb_qa") == ("v1", "v2", "v3")
+    assert registry.versions("kb_qa") == ("v1", "v2", "v3", "v4")
     spec = registry.get("kb_qa", "v1")
     disk = (PROMPT_FILES_DIR / "kb_qa_v1.md").read_text(encoding="utf-8").replace(
         "\r\n", "\n"
@@ -101,8 +101,42 @@ def test_default_registry_registers_react_v2() -> None:
     """TD-368：react 回答提示词 v2 与 react_think v2 均已注册。"""
 
     registry = build_default_registry()
-    assert registry.versions("react") == ("v1", "v2", "v3")
+    assert registry.versions("react") == ("v1", "v2", "v3", "v4")
     assert registry.versions("react_think") == ("v1", "v2")
+
+
+def test_kb_qa_v4_enforces_school_fact_citation() -> None:
+    """TD-469：v4 要求学校事实句必须绑定真实编号，无证据则说明未提供。"""
+
+    registry = build_default_registry()
+    rendered = registry.render(
+        "kb_qa",
+        "v4",
+        question="宿舍门禁是几点？",
+        evidence="[2] 宿舍门禁时间为 23:00。",
+    )
+    assert "硬纪律" in rendered
+    assert "知识库未提供这方面的规定" in rendered
+    assert "最终引用来源中保留同一编号" in rendered
+    assert "[2] 宿舍门禁时间为 23:00。" in rendered
+
+
+def test_react_v4_enforces_school_fact_citation() -> None:
+    """TD-469：react/v4 与快路径同口径绑定学校事实引用。"""
+
+    registry = build_default_registry()
+    system, user = registry.render_parts(
+        "react",
+        "v4",
+        question="综合说明宿舍和考试纪律。",
+        intents_block="1. [kb_qa] 宿舍门禁是什么？",
+        evidence_block="[1] 宿舍门禁 23:30。",
+    )
+    assert "硬纪律" in system
+    assert "知识库未提供这方面的规定" in system
+    assert "最终引用来源中保留同一编号" in system
+    assert "回答规则" not in user
+    assert "[1] 宿舍门禁 23:30。" in user
 
 
 def test_render_parts_splits_trusted_rules_from_untrusted_data() -> None:

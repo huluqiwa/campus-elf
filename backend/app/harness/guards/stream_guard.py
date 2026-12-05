@@ -8,7 +8,9 @@ GENERATE 流式时逐 delta 投喂；缓冲按**句末标点 + 最长 120 字符
   支持性话术，loop 据此发 delta + done(GUARD_BLOCK)
 - `flush_final()`：finish 时冲刷尾片（无句末标点的末段也校验）
 
-已发出内容不可撤回——哨兵只保证「发出的都是校验过的」（块内先校验后发）。
+哨兵只保证「发出的都是校验过的」（块内先校验后发）。`hold_until_final=False`
+时已发出内容不可撤回；KB 最终作答与写操作走 `hold_until_final=True`（TD-469），
+全文滞留缓冲、不先发，因此调用方仍可在发布前做引用定稿。
 跨切片拼接威胁（如 `<scr`+`ipt>` 分块）由缓冲合并后检出——未遇句末标点
 前原文滞留缓冲（自然防线，test_cross_slice_xss_caught_by_buffer 钉住）。
 """

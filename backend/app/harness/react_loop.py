@@ -59,16 +59,11 @@ from app.harness.guards.stream_guard import StreamSentinel
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStreamEvent
 from app.harness.loop import format_evidence
 from app.harness.prompts import PromptRegistry
-from app.harness.ref_semantics import REF_CONSISTENCY_RULE as _RULE_REF_CONSISTENCY
-from app.harness.ref_semantics import REF_IRRELEVANT_RULE as _RULE_REF_IRRELEVANT
-from app.harness.ref_semantics import (
-    RefSemanticChecker,
-    RefVerdict,
-    parse_cited,
-    parse_reference_occurrences,
-    select_reference_citations,
-    unbound_citation_indices,
+from app.harness.ref_finalize import (
+    build_finalize_observations,
+    finalize_with_failopen,
 )
+from app.harness.ref_semantics import RefSemanticChecker
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.router import RouterOutcome
 from app.harness.tools import ToolExecutor
@@ -81,7 +76,7 @@ REACT_THINK_PROMPT = "react_think"
 REACT_ANSWER_PROMPT = "react"
 # 回答提示词升级到 v2（TD-368）：拒违规但答合法规则 / 未规定给相邻规则 / 官方渠道；
 # 思考步用 react_think/v2（工具规则进 system，意图清单进不可信 user）。
-PROMPT_VERSION = "v3"
+PROMPT_VERSION = "v4"
 THINK_PROMPT_VERSION = "v2"
 
 # 兜底话术（与快路径同文案——用户视角一致的兜底体验；TD-368 解耦至拒答话术）
@@ -426,6 +421,7 @@ class ReactLoop:
                         "tokens_in": 0,
                         "tokens_out": 0,
                         "first_token_ms": first_token_ms or 0,
+                        "first_visible_delta_ms": first_token_ms or 0,
                         "latency_ms": elapsed_ms(),
                         "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
                     },
@@ -643,6 +639,7 @@ class ReactLoop:
                             "tokens_in": think_tokens_in,
                             "tokens_out": think_tokens_out,
                             "first_token_ms": elapsed_ms(),
+                            "first_visible_delta_ms": elapsed_ms(),
                             "latency_ms": elapsed_ms(),
                             "stop_reason": StopReason.CAPABILITY_FALLBACK.value,
                         },
@@ -740,7 +737,9 @@ class ReactLoop:
             isolate_multi_write = multi_intent and bool(write_indices)
             sentinel = StreamSentinel(
                 evidence_count=len(evidence),
-                hold_until_final=write_operation or isolate_multi_write,
+                # TD-469：KB 最终正文整段缓冲到引用定稿后再发布（写操作/多写隔离
+                # 沿用同一闸门；extra_block 仍在 flush_final 时判定伪造执行）。
+                hold_until_final=True,
                 extra_block=(
                     _write_claim_block
                     if write_operation
@@ -749,27 +748,24 @@ class ReactLoop:
             )
             guard_terminated = False
             guard_hits: list[GuardResultContract] = []
-            # AI-04：答案全文累计（= 用户实际所见：正常分片 + 哨兵替换文本 + 尾片）
+            # TD-469：模型生成正文的候选；引用定稿后才对外发布（无逐片 delta）
             answer_parts: list[str] = []
+            first_visible_delta_ms: int | None = None
+            saw_model_delta = False
             async for llm_event in self._stream_with_first(first, stream):
                 if llm_event.kind == "delta":
-                    if not yielded_any_delta:
+                    if not saw_model_delta:
                         first_token_ms = elapsed_ms()
+                        saw_model_delta = True
                     chunk = sentinel.feed(llm_event.text_delta or "")
                     if chunk.results:
                         guard_hits.extend(chunk.results)
                     if chunk.terminated:
                         guard_terminated = True
                         answer_parts.append(chunk.replacement_text or "")
-                        yield event(
-                            AgentEventType.DELTA,
-                            {"text": chunk.replacement_text or ""},
-                        )
                         break
                     if chunk.text:
-                        yielded_any_delta = True
                         answer_parts.append(chunk.text)
-                        yield event(AgentEventType.DELTA, {"text": chunk.text})
                 elif llm_event.kind == "finish":
                     stage_span("generate", generate_started, ok=True)
                 elif llm_event.kind == "usage":
@@ -784,10 +780,6 @@ class ReactLoop:
                 # M2/TD-425：尾片 blocking 命中与 feed 期同口径，必须 GUARD_BLOCK。
                 guard_terminated = True
                 answer_parts.append(tail.replacement_text or "")
-                yield event(
-                    AgentEventType.DELTA,
-                    {"text": tail.replacement_text or ""},
-                )
             def record_output_events(results: list[GuardResultContract]) -> None:
                 """输出护栏事件统一出口：metrics + guard_events 落库（第 1 轮审查 Minor-4）。"""
 
@@ -801,14 +793,27 @@ class ReactLoop:
 
             if guard_hits:
                 record_output_events(guard_hits)
-            if guard_terminated:
+
+            def _render_fallback_sections() -> str:
+                """未上线能力/多意图写操作的确定性兜底小节（无正文引用语义）。"""
+
+                parts: list[str] = []
                 for index in sorted(fallback_indices):
                     plan = intent_caps[index]
                     if plan is None:
                         continue
-                    section = _capability_section(plan)
-                    answer_parts.append(section)
-                    yield event(AgentEventType.DELTA, {"text": section})
+                    parts.append(_capability_section(plan))
+                return "".join(parts)
+
+            if guard_terminated:
+                # 护栏阻断：安全话术 + 确定性兜底小节一次发布；无正文引用语义，
+                # 不做引用定稿（保持 GUARD_BLOCK 原 stop_reason）。
+                fallback_sections = _render_fallback_sections()
+                block_text = "".join(answer_parts) + fallback_sections
+                if block_text:
+                    yielded_any_delta = True
+                    first_visible_delta_ms = elapsed_ms()
+                    yield event(AgentEventType.DELTA, {"text": block_text})
                 yield event(
                     AgentEventType.DONE,
                     {
@@ -817,6 +822,7 @@ class ReactLoop:
                         "tokens_in": tokens_in if tokens_in is not None else 0,
                         "tokens_out": tokens_out if tokens_out is not None else 0,
                         "first_token_ms": first_token_ms or 0,
+                        "first_visible_delta_ms": first_visible_delta_ms,
                         "latency_ms": elapsed_ms(),
                         "stop_reason": StopReason.GUARD_BLOCK.value,
                     },
@@ -829,123 +835,61 @@ class ReactLoop:
                 )
                 return
             if tail.text:
-                yielded_any_delta = True
                 answer_parts.append(tail.text)
-                yield event(AgentEventType.DELTA, {"text": tail.text})
 
-            # TD-367/TD-423：未上线能力与多意图写操作在末尾逐项确定性兜底。
-            for index in sorted(fallback_indices):
-                plan = intent_caps[index]
-                if plan is None:
-                    continue
-                section = _capability_section(plan)
-                answer_parts.append(section)
-                yield event(AgentEventType.DELTA, {"text": section})
-
-            # AI-04：citation 被引子集 + 语义过滤（时序：全文已生成完毕）
+            # TD-469：发布前引用定稿——正文标记 ⊆ 最终 citation.index；零引用
+            # 学校事实用本轮真实证据补引用，补不出则 fail-closed（与快路径同口径）。
             answer_text = "".join(answer_parts)
-            kept_indices, removed_verdicts = await self._resolve_citations(
-                answer_text, evidence
+
+            def _on_finalize_error(exc: BaseException) -> None:
+                # 只记固定说明与安全异常类型：异常消息/回溯可能含正文、证据或
+                # 内部地址，日志不得回显敏感信息（AGENTS.md §3）。
+                logger.warning(
+                    "ReAct 引用定稿失败（fail-open：按正文解析保留被引 citation，"
+                    "不改写正文）：%s",
+                    type(exc).__name__,
+                )
+
+            outcome = await finalize_with_failopen(
+                answer_text,
+                evidence,
+                checker=self._ref_checker,
+                on_error=_on_finalize_error,
             )
-            # TD-446：只读一致性事件；不改已流式正文、不改变 stop_reason。
-            # 两个事件基于同一次最终集合：先记录集合一致性，再记录后续语义剔除原因。
-            unbound_indices = unbound_citation_indices(
-                answer_text, len(evidence), kept_indices
+            finalize_guards, finalize_spans = build_finalize_observations(
+                outcome,
+                answer_text=answer_text,
+                evidence=evidence,
+                min_similarity=(
+                    self._ref_checker.min_similarity
+                    if self._ref_checker is not None
+                    else None
+                ),
             )
-            if unbound_indices:
-                record_output_events(
-                    [
-                        GuardResultContract(
-                            action="allow",
-                            rule=_RULE_REF_CONSISTENCY,
-                            severity="low",
-                            reason=(
-                                "正文引用序号未在 citation 事件保留："
-                                + ",".join(str(i) for i in unbound_indices)
-                            ),
-                        )
-                    ]
+            if finalize_guards:
+                record_output_events(finalize_guards)
+            for name, attributes in finalize_spans:
+                span = TraceSpan(
+                    trace_id=resolved_trace,
+                    tenant_id=tenant_id,
+                    span_type="verify",
+                    name=name,
+                    start_ms=elapsed_ms(),
+                    duration_ms=0,
+                    attributes=attributes,
                 )
-                spans.append(
-                    TraceSpan(
-                        trace_id=resolved_trace,
-                        tenant_id=tenant_id,
-                        span_type="verify",
-                        name="ref_consistency",
-                        start_ms=elapsed_ms(),
-                        duration_ms=0,
-                        attributes={
-                            "unbound_count": len(unbound_indices),
-                            "unbound_indices": ",".join(
-                                str(i) for i in unbound_indices
-                            ),
-                        },
-                    )
-                )
-                recorder.record_span(spans[-1])
-            if removed_verdicts:
-                non_nav_occurrence_count = sum(
-                    1
-                    for item in parse_reference_occurrences(
-                        answer_text, len(evidence),
-                    )
-                    if not evidence[item.index - 1].chunk_id.startswith("nav:")
-                )
-                removed_context_modes = tuple(
-                    dict.fromkeys(
-                        mode
-                        for verdict in removed_verdicts
-                        for mode in verdict.context_modes
-                    )
-                )
-                irrelevant_positions = tuple(
-                    occurrence.position
-                    for verdict in removed_verdicts
-                    for occurrence in verdict.occurrences
-                    if not occurrence.relevant
-                )
-                spans.append(
-                    TraceSpan(
-                        trace_id=resolved_trace,
-                        tenant_id=tenant_id,
-                        span_type="verify",
-                        name="ref_semantics",
-                        start_ms=elapsed_ms(),
-                        duration_ms=0,
-                        attributes={
-                            "checked": len(kept_indices) + len(removed_verdicts),
-                            "removed": len(removed_verdicts),
-                            "min_similarity": (
-                                self._ref_checker.min_similarity
-                                if self._ref_checker is not None
-                                else None
-                            ),
-                            "non_nav_occurrence_count": non_nav_occurrence_count,
-                            "removed_indices": ",".join(
-                                str(verdict.index) for verdict in removed_verdicts
-                            ),
-                            "removed_context_modes": ",".join(removed_context_modes),
-                            "irrelevant_occurrence_positions": ",".join(
-                                str(position) for position in irrelevant_positions
-                            ),
-                        },
-                    )
-                )
-                recorder.record_span(spans[-1])  # 与 stage_span 同款双通道（第 1 轮审查 Minor-5）
-                ref_guard_results = [
-                    GuardResultContract(
-                        action="redact",
-                        rule=_RULE_REF_IRRELEVANT,
-                        severity="low",
-                        reason=(
-                            f"引用 [{verdict.index}] 的局部上下文与证据语义"
-                            f"相关性不足（sim={verdict.similarity:.2f}）——citation 剔除"
-                        ),
-                    )
-                    for verdict in removed_verdicts
-                ]
-                record_output_events(ref_guard_results)
-            for index in kept_indices:
+                spans.append(span)
+                recorder.record_span(span)
+
+            # TD-367/TD-423：未上线能力与多意图写操作在末尾逐项确定性兜底；
+            # 服务端文案不过引用定稿，直接拼在最终正文尾部一起发布。
+            fallback_sections = _render_fallback_sections()
+            final_body = outcome.text + fallback_sections
+            if final_body:
+                yielded_any_delta = True
+                first_visible_delta_ms = elapsed_ms()
+                yield event(AgentEventType.DELTA, {"text": final_body})
+            for index in outcome.kept_indices:
                 item = evidence[index - 1]
                 yield event(
                     AgentEventType.CITATION,
@@ -965,6 +909,7 @@ class ReactLoop:
                     "tokens_in": tokens_in if tokens_in is not None else 0,
                     "tokens_out": tokens_out if tokens_out is not None else 0,
                     "first_token_ms": first_token_ms or 0,
+                    "first_visible_delta_ms": first_visible_delta_ms,
                     "latency_ms": elapsed_ms(),
                     "stop_reason": StopReason.FINAL_ANSWER.value,
                 },
@@ -1035,28 +980,6 @@ class ReactLoop:
         yield first
         async for llm_event in stream:
             yield llm_event
-
-    async def _resolve_citations(
-        self, answer_text: str, evidence: list[ChatEvidence],
-    ) -> tuple[list[int], list[RefVerdict]]:
-        """citation 被引子集 + 语义过滤（AI-04）：返回（保留序号升序, 剔除明细）。
-
-        与快路径同款：checker=None → 仅正文解析；checker 故障 → fail-open
-        （A4——质量检查不阻塞回合）。剔除事件的落库/计数由调用方执行。
-        """
-
-        cited = parse_cited(answer_text, len(evidence))
-        if self._ref_checker is None:
-            return cited, []
-        try:
-            result = await self._ref_checker.check(answer_text, evidence)
-            return select_reference_citations(answer_text, len(evidence), result)
-        except Exception:
-            logger.warning(
-                "引用语义校验失败（fail-open：按正文解析保留被引 citation）",
-                exc_info=True,
-            )
-            return cited, []
 
     async def _flush_guards(self) -> None:
         """M4：ReAct 路径护栏事件落库（与快路径 flush_guards 同款）。"""
