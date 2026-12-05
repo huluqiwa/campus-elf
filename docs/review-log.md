@@ -1705,3 +1705,12 @@
 - **证据字节门禁**：原始 JSON/Markdown 固定保留生成时 CRLF，`.gitattributes` 对两条路径使用 `-text`，并新增字节 SHA-256 回归测试。因此证据路径会按 CRLF 报 whitespace；复核整份暂存 diff 时使用 `git diff --cached --check -- . ":(exclude)docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.json" ":(exclude)docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.md"`，排除项只豁免冻结字节证据，不改写哈希。
 - **独立审查结论**：首轮增补审查为 **0 Blocker / 0 Major / 3 Minor，PASS**。Minor 1（`calibrate_refusal_snapshot` 未独立校验固定 ID 集合）已通过“数量 20 + ID 集合精确匹配 + 重复 ID 前置失败”关闭，聚焦复审为 **0 Blocker / 0 Major / 0 Minor，PASS**；Minor 2（原始报告保留模型标识与历史 mock 归一化说明）已在派生溯源中明确脱敏边界；Minor 3（CRLF 证据的 whitespace 例外）已记录可复现的排除命令。
 - **证据边界**：A12 refusal 20 条本轮因 judge 稳定性失败未实际执行；第三轮代码审查通过、PR CI 全绿或合成 32/33 都不等于 refusal 95% 已达标或 M4 可退出。下一步须先完成 TD-448 judge 稳定性修复并在冻结样本上复验；不得改冻结预期、用多数票、重跑择优或降低门禁。合并仍须用户单独授权。
+
+### M4-DEP-SEC / TD-476 evals filelock 安全修复（独立复审 PASS，待 PR/CI）
+
+- 日期：2026-12-06。范围：分支 `hotfix/TD-476-filelock-20261206`，基线 `main @ 05fa6f8`；锁文件只把传递依赖 `filelock` 从 `4.2.4` 升级到 `4.3.3`，新增设计简报，并同步 README、handoff、milestone、tech-debt 与本审查状态。
+- **红/绿证据**：升级前 CI 同参数 `pip-audit` 报告 30 个漏洞，修复版本均为 `>=4.2.12`（29 项要求 `4.3.0`）；升级后为 `No known vulnerabilities found, 4 ignored`。`uv lock --check`、`uv sync --frozen`、`ruff check src tests scripts` 通过，全量 `pytest` 为 **423 passed in 10.37s**。
+- **变更边界**：未修改 `evals/pyproject.toml`、安全扫描参数、应用代码、A12 评分口径或 M4 退出门槛；锁 diff 只有 `filelock` 的版本、制品 URL、哈希与上传时间。
+- **首轮独立审查**：**0 Blocker / 3 Major / 1 Minor，FAIL**。Major 1：README、handoff、milestone 把保留既有豁免后的结果写成“无已知漏洞”，高估安全状态；已改为明确区分“`filelock` 30 项消除”与 `No known vulnerabilities found, 4 ignored`。Major 2：tech-debt 在独立审查/PR/CI 前标记“已完成”；已改为“已采纳（进行中）”，完成态留待合入后回填。Major 3：设计简报只引用 AGENTS/workflow，未引用 milestone 功能点与可执行验收；已在简报补 `M4-DEP-SEC / TD-476` 和五项验收条件。Minor 1：简报把最低门槛 `4.3.0` 与实际解析 `4.3.3` 混写；已明确区分最低安全版本、实际锁定版本、测试与回滚基准。
+- **首轮问题修复后复验**：`uv lock --check` 与 `uv sync --frozen` 通过；与 CI 同参数的 `pip-audit` 仍输出 `No known vulnerabilities found, 4 ignored`；evals 全量 **423 passed in 8.88s**；`ruff check src tests scripts` 为 `All checks passed!`；`git diff --cached --check` 通过，无新增忽略项或直接依赖变更。
+- **复审结论**：**0 Blocker / 0 Major / 2 Minor，PASS**。Minor 1：handoff 的当前下一步仍写“待独立审查”，已在收口时统一改为“独立复审 PASS，待 PR/CI”。Minor 2：简报把“修复前锁定”误写成“当前锁定”，已改为修复前 `filelock==4.2.4`，与实际锁定 `4.3.3` 的状态一致。两项均关停；它们只涉及文档状态措辞，不改变已验证依赖或测试结论，按审查意见无需再次复审。PR/CI/合并结果仍待回填，TD-476 不得提前标为完成。
