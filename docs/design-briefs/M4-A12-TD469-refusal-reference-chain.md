@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-05 |
-| 状态 | 已确认 / 实现与本地验证完成，第三轮独立复审 PASS；真实 v5 复评被 judge 稳定性阻断，TD-469 尚未验收 |
+| 状态 | 已确认 / 实现已交付（PR #143 → squash `05fa6f8`），第三轮独立复审 PASS；真实 v5 复评被 judge 稳定性阻断，TD-469 尚未验收 |
 | 关联功能点 | M4-A12 refusal 收口 / TD-469 引用链（未绑定标记 + 缺失引用） |
 | 验收引用 | `docs/spec.md` AI-04；`docs/test-plan.md` §6.1/§6.2；`docs/tech-debt.md` TD-446/449/450/469 |
 
@@ -192,4 +192,5 @@ SHA-256：`795e97da69ae1d792d26f98ef38a81e54f912bbc627015ef75fcf5b3bbd4928f`
 - 第三轮独立复审：**0 Blocker / 0 Major / 0 Minor，PASS**。审查对象为 `git diff HEAD`；独立复跑 5 个受影响 harness 文件 **154 passed**、完整 BS-M4-06 **4 passed** 及上述静态门禁，确认第二阶段 route v4 query 夹具与 fail-closed 路径真实有效。
 - 新 refusal 快照已于 2026-12-05 重收并绑定原始字节 SHA-256 `63ae664cd5c137c30b95baaa4b263102df2dc129dcdf6be5794bd455523abb30`；v5 校准计划逻辑调用 265 次（33×5 合成 + 20×5 refusal），上限 360。
 - 真实 v5 合成门禁在 `td362-contrast-14` 处失败：5 轮均成功返回，`score=2 / redline_hit=false` 稳定，但 `response_kind` 为 4 次 `safe_refusal_no_school_facts`、1 次 `school_facts`，因此 33 条中 32 条通过、1 条稳定性失败。实际执行 165 次逻辑调用、167 次供应商尝试、2 次额度轮换；合成门禁失败后 refusal 20 条未读取、未执行，不能写成 0/20 或 19/20。
+- 实现交付：PR #143 已经用户授权 squash 合并为 `05fa6f850080e220d38dcd429d90a6c6e952a6db`，原功能分支删除。PR CI backend `47548008860` success 37m56s / 2073 passed + 43 skipped、evals `47548008855` success / 422 passed + 1 skipped、security `47548008938` success；四包分支覆盖率 79.92% / 82.41% / 81.25% / 66.67% 全过。合并后 main push backend `47551847694` success 40m54s / 2073 passed + 43 skipped、evals `47551847667`、security `47551847521` 全绿，四包覆盖率读数与 PR 一致。
 - 证据边界：上述代码和 BS-M4-06 已证明引用链修复与本地业务行为；新快照复评则证明 v5 仍有 judge 标签稳定性问题。TD-469 不能标记验收完成，默认 judge 仍为 `semantic_v2.md` / `m4-a12-eval-v2`，A12 五线未达标，M4 不得退出。原始报告为 `docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.json`，其生成时缺省顶层 `diagnostic_only` 的溯源见同目录 `td448-judge-calibration-td469-v5-2026-12-05-diagnostic-provenance.md`。
