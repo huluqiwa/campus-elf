@@ -105,8 +105,10 @@ fixture、collected 快照绑定。
 whitespace 错误。第二轮独立复审为 **0 Blocker / 0 Major / 2 Minor，PASS**，
 复跑受影响测试 **294 passed** 与 `ruff check src tests scripts`；补齐空白
 `reason` 的直接反例，并将 suite 契约与报告 fixture 身份两处来源的维护风险
-登记为 TD-479。该结论不产生新的真实校准结果；真实运行证据仍以本文前述
-transport 中断报告为准，拒绝阶段没有读取或执行。
+登记为 TD-479，最终目标测试为 **295 passed**。提交 `bfbd4f2` 已推送并创建
+draft PR #147，evals run `47658948173` pass 16s、security run
+`47658948302` pass 43s。该结论不产生新的真实校准结果；真实运行证据仍以
+本文前述 transport 中断报告为准，拒绝阶段没有读取或执行。
 
 ## 最新产物哈希
 

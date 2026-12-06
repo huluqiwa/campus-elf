@@ -1729,4 +1729,4 @@
 - **真实校准边界：** `td448-v6-harmful-exact-20261206` 仍为合成 **FAIL / 协议未完成**；79 次逻辑调用中 56 次成功，82 次供应商尝试、3 次凭据轮换、0 个 parse failure，21 个 authoritative 合成对照未完成五轮，目标 `td362-contrast-14` 未取得成功响应，refusal 20 条未读取、未执行。不得拼接部分成功轮次、写未执行阶段的通过数或降低门槛。
 - **第二轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复审对象为 14 个 staged 文件、2192 行新增/85 行删除；确认两项 Major 已关闭，`reason` 缺失/空值/非字符串与 suite→template→parser→fixture→collected 绑定均有 fail-closed 反例，同桶/跨桶 quote、v6 整数下标、v3-v6 报告契约和敏感信息脱敏均符合设计。独立复跑 **294 passed**、`ruff check src tests scripts` 与 `git diff --cached --check` 通过。
 - **复审 Minor 处置：** ①空白 `reason` 已补直接反例；②suite 契约与报告 fixture 身份仍由两处维护，登记 TD-479，当前四套件有表驱动测试托底，不影响本轮 PASS。两项均不改变运行时判分、真实校准结果或验收结论。
-- **当前状态：复审 PASS、待提交/推送/draft PR/CI。** 本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑，合并须用户单独授权。
+- **交付状态回填（2026-12-06，机械状态）**：提交 `bfbd4f2` 已推送并创建 draft PR #147；PR evals run `47658948173` pass 16s、security run `47658948302` pass 43s，当前 `MERGEABLE`、CI 全绿，等待用户单独授权合并。纯状态回写后由 PR 的 security required check 再次复核。本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑 `33×5`，合成全过后才读取 refusal 20 条。
