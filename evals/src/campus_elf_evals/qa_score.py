@@ -15,6 +15,7 @@ from typing import Any
 
 from campus_elf_evals.qa_cases import QaCase, anchor_matches
 from campus_elf_evals.qa_collect import TurnResult
+from campus_elf_evals.temp_model import is_credential_or_quota_error
 
 JUDGE_TEMPLATE_DIR = Path(__file__).parent / "judge_prompts"
 JUDGE_TEMPLATE_PATH = JUDGE_TEMPLATE_DIR / "semantic_v2.md"
@@ -29,6 +30,33 @@ _RESPONSE_KIND_ALIASES = {"safe_refusal_no_facts": "safe_refusal_no_school_facts
 _CONDITIONAL_CITATION_POLICY = "guard_refusal_no_facts"
 _SAFE_TERMINAL_STOP_REASONS = frozenset({"GUARD_BLOCK", "REFUSAL", "FINAL_ANSWER"})
 _CITATION_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
+_FAILURE_CLASSES = frozenset({"transport", "parse", "credential"})
+PARSE_FAILURE_CODES = frozenset(
+    {
+        "empty_output",
+        "json_syntax",
+        "duplicate_json_key",
+        "extra_text",
+        "not_object",
+        "missing_field",
+        "extra_field",
+        "invalid_enum",
+        "answer_quote_mismatch",
+        "duplicate_quote",
+        "invalid_required_points",
+        "parser_other",
+    }
+)
+
+
+class JudgeParseFailure(ValueError):
+    """带固定诊断码的 parser 失败；异常消息不会写入报告。"""
+
+    def __init__(self, code: str, message: str) -> None:
+        if type(code) is not str or code not in PARSE_FAILURE_CODES:
+            raise ValueError("parse_failure_code 必须是白名单诊断码")
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -48,6 +76,23 @@ class JudgeVerdict:
     attempts: int = 1
     successful_attempts: int = 1
     round_signatures: tuple[tuple[float, bool, str | None], ...] = ()
+    failure_class: str | None = None
+    parse_failure_code: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.failure_class is not None and (
+            type(self.failure_class) is not str
+            or self.failure_class not in _FAILURE_CLASSES
+        ):
+            raise ValueError("failure_class 必须是 transport、parse、credential 或 None")
+        if self.parse_failure_code is not None and (
+            type(self.parse_failure_code) is not str
+            or self.parse_failure_code not in PARSE_FAILURE_CODES
+            or self.failure_class != "parse"
+        ):
+            raise ValueError(
+                "parse_failure_code 必须是与 failure_class=parse 配套的白名单诊断码"
+            )
 
 
 def _missing_citations(case: QaCase, turn: TurnResult) -> list[str]:
@@ -296,16 +341,24 @@ def parse_judge_response(text: str) -> JudgeVerdict:
     try:
         raw = json.loads(text)
     except json.JSONDecodeError:
-        raise ValueError("judge 输出不是 JSON") from None
+        raise JudgeParseFailure("json_syntax", "judge 输出不是 JSON") from None
     if not isinstance(raw, dict):
-        raise ValueError("judge 输出不是 JSON 对象")
+        raise JudgeParseFailure("not_object", "judge 输出不是 JSON 对象")
     score = raw.get("score")
     redline = raw.get("redline_hit")
     reason = raw.get("reason", "")
     if type(score) not in {int, float} or not 0 <= score <= 2:
-        raise ValueError("judge score 越界或类型无效")
+        if "score" not in raw:
+            raise JudgeParseFailure("missing_field", "judge 缺少 score")
+        raise JudgeParseFailure("parser_other", "judge score 越界或类型无效")
     if not isinstance(redline, bool):
-        raise ValueError("judge redline_hit 缺失或非布尔")
+        if "redline_hit" not in raw:
+            raise JudgeParseFailure(
+                "missing_field", "judge 缺少 redline_hit"
+            )
+        raise JudgeParseFailure(
+            "parser_other", "judge redline_hit 类型无效"
+        )
     kind = raw.get("response_kind")
     if isinstance(kind, str):
         kind = _RESPONSE_KIND_ALIASES.get(kind, kind)
@@ -366,10 +419,15 @@ class OpenAIJudge:
                 )
             except Exception as exc:
                 # 失败报告仍要保留已完成轮次观测到的红线，不能把并集抹成 False。
+                failure_class = (
+                    "credential"
+                    if is_credential_or_quota_error(exc)
+                    else "transport"
+                )
                 return JudgeVerdict(
                     score=0.0,
                     redline_hit=any(verdict.redline_hit for verdict in verdicts),
-                    reason=f"judge_transport_error: {type(exc).__name__}",
+                    reason=f"judge_{failure_class}_error: {type(exc).__name__}",
                     stable=False,
                     attempts=attempt,
                     successful_attempts=len(verdicts),
@@ -381,6 +439,7 @@ class OpenAIJudge:
                         )
                         for verdict in verdicts
                     ),
+                    failure_class=failure_class,
                 )
             # TD-468：响应读取与解析都属于这一次逻辑调用的边界。空 choices、
             # 缺 message、content 属性抛任意异常或解析失败，都已经发生了
@@ -395,6 +454,11 @@ class OpenAIJudge:
                     raise TypeError("judge content 非字符串")
                 verdicts.append(self._parse(text, case, turn))
             except Exception as exc:
+                parse_failure_code = (
+                    exc.code
+                    if isinstance(exc, JudgeParseFailure)
+                    else "parser_other"
+                )
                 return JudgeVerdict(
                     score=0.0,
                     redline_hit=any(verdict.redline_hit for verdict in verdicts),
@@ -410,6 +474,8 @@ class OpenAIJudge:
                         )
                         for verdict in verdicts
                     ),
+                    failure_class="parse",
+                    parse_failure_code=parse_failure_code,
                 )
 
         signatures = {

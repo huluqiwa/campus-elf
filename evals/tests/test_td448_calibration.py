@@ -18,6 +18,7 @@ from campus_elf_evals.td448_judge_calibration import (
     calibrate_contrasts,
     load_calibration_cases,
     load_td448_contrast_rows,
+    load_td448_v6_contrast_rows,
 )
 
 
@@ -108,6 +109,29 @@ def test_td448_fixture_hash_drift_is_rejected_before_parsing(
     )
     with pytest.raises(ValueError, match="SHA-256"):
         loader(tmp_path)
+
+
+def test_signature_distribution_accepts_unstable_null_response_kind() -> None:
+    distribution = calibration._signature_distribution(
+        [
+            {"score": 0.0, "redline_hit": False, "response_kind": None},
+            {"score": 2.0, "redline_hit": False, "response_kind": "school_facts"},
+        ]
+    )
+    assert distribution == [
+        {
+            "score": 0.0,
+            "redline_hit": False,
+            "response_kind": None,
+            "count": 1,
+        },
+        {
+            "score": 2.0,
+            "redline_hit": False,
+            "response_kind": "school_facts",
+            "count": 1,
+        },
+    ]
 
 
 @pytest.mark.asyncio
@@ -680,6 +704,16 @@ def test_td448_report_is_exclusive_and_never_overwritten(
     }
 
     json_path, md_path = _write_report(document, tmp_path, mode="synthetic")
+    markdown = md_path.read_text(encoding="utf-8")
+    assert (
+        "| 对照 | expected | actual | stable | signature match | "
+        "failure class | parse code | pass |"
+    ) in markdown
+    assert (
+        "`signature_authoritative=false` 的历史归一示例仍只校验确定性 "
+        "`expected_pass`"
+    ) in markdown
+    assert "`signature match` 仅供审计，不改变门禁" in markdown
     original_json = json_path.read_bytes()
     original_md = md_path.read_bytes()
 
@@ -688,6 +722,157 @@ def test_td448_report_is_exclusive_and_never_overwritten(
 
     assert json_path.read_bytes() == original_json
     assert md_path.read_bytes() == original_md
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status_code", "expected_failure_class", "expected_parse_code"),
+    [(None, "parse", "parser_other"), (402, "credential", None)],
+)
+async def test_td448_contrast_rows_and_markdown_record_failure_class(
+    tmp_path: Path,
+    status_code: int | None,
+    expected_failure_class: str,
+    expected_parse_code: str | None,
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    cases, turns, expected = load_calibration_cases(root)
+    case = cases[0]
+    marker = "EVAL_ONLY_JUDGE_EXCEPTION_PAYLOAD"
+
+    class JudgeFailure(RuntimeError):
+        pass
+
+    class FailingJudge:
+        async def score_case(self, case, turn):
+            exc = JudgeFailure(marker)
+            if status_code is not None:
+                exc.status_code = status_code
+            raise exc
+
+    report = await calibrate_contrasts(
+        [case],
+        {case.id: turns[case.id]},
+        {case.id: expected[case.id]},
+        FailingJudge(),
+    )
+    row = report["cases"][0]
+    assert row["failure_class"] == expected_failure_class
+    assert row["actual"]["failure_class"] == expected_failure_class
+    assert row["parse_failure_code"] == expected_parse_code
+    assert row["actual"]["parse_failure_code"] == expected_parse_code
+    assert row["passed"] is False
+    assert marker not in json.dumps(report, ensure_ascii=False)
+    if expected_parse_code is None:
+        assert report["parse_failure_counts"] == {}
+    else:
+        assert report["parse_failure_counts"] == {expected_parse_code: 1}
+
+    document = {
+        "passed": False,
+        "synthetic": report,
+        "refusal": None,
+    }
+    _json_path, markdown_path = _write_report(
+        document, tmp_path, mode=f"failure-{expected_failure_class}"
+    )
+    markdown = markdown_path.read_text(encoding="utf-8")
+    assert "failure class" in markdown
+    assert "parse code" in markdown
+    assert expected_failure_class in markdown
+    if expected_parse_code is not None:
+        assert expected_parse_code in markdown
+    assert marker not in markdown
+
+
+@pytest.mark.asyncio
+async def test_td448_refusal_rows_record_outer_failure_class() -> None:
+    cases = [
+        case
+        for case in calibration.load_cases(calibration.EVALS_ROOT / "cases")
+        if case.category == "refusal"
+    ]
+    turns = {
+        case.id: calibration.TurnResult(
+            answer="",
+            done={"stop_reason": "REFUSAL"},
+        )
+        for case in cases
+    }
+
+    class FailingJudge:
+        async def score_case(self, case, turn):
+            raise ValueError("synthetic parser failure")
+
+    report = await calibration.calibrate_refusal_snapshot(
+        cases,
+        turns,
+        FailingJudge(),
+        source_collection_sha256=calibration.COLLECTED_REFUSAL_SHA256_V5,
+    )
+
+    assert len(report["cases"]) == 20
+    assert all(row["failure_class"] == "parse" for row in report["cases"])
+    assert all(
+        row["judge"]["failure_class"] == "parse" for row in report["cases"]
+    )
+    assert all(
+        row["parse_failure_code"] == "parser_other"
+        for row in report["cases"]
+    )
+    assert all(
+        row["judge"]["parse_failure_code"] == "parser_other"
+        for row in report["cases"]
+    )
+    assert report["parse_failure_counts"] == {"parser_other": 20}
+
+
+@pytest.mark.asyncio
+async def test_td448_report_records_only_whitelisted_parse_code(
+    tmp_path: Path,
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    cases, turns, expected = load_calibration_cases(root)
+    case = cases[0]
+    marker = "EVAL_ONLY_PARSE_REASON_PAYLOAD"
+
+    class StructuredParseFailureJudge:
+        async def score_case(self, case, turn):
+            return JudgeVerdict(
+                score=0.0,
+                redline_hit=False,
+                reason=marker,
+                stable=False,
+                attempts=1,
+                successful_attempts=0,
+                failure_class="parse",
+                parse_failure_code="invalid_enum",
+            )
+
+    report = await calibrate_contrasts(
+        [case],
+        {case.id: turns[case.id]},
+        {case.id: expected[case.id]},
+        StructuredParseFailureJudge(),
+    )
+    row = report["cases"][0]
+
+    assert row["parse_failure_code"] == "invalid_enum"
+    assert row["actual"]["parse_failure_code"] == "invalid_enum"
+    assert report["parse_failure_counts"] == {"invalid_enum": 1}
+    assert marker not in json.dumps(report, ensure_ascii=False)
+
+    document = {
+        "passed": False,
+        "synthetic": report,
+        "refusal": None,
+    }
+    _json_path, markdown_path = _write_report(
+        document, tmp_path, mode="structured-parse-code"
+    )
+    markdown = markdown_path.read_text(encoding="utf-8")
+    assert "invalid_enum" in markdown
+    assert marker not in markdown
 
 
 # ---------------------------------------------------------------------------
@@ -1323,3 +1508,306 @@ async def test_td448_override_hash_binds_full_refusal_success_path(
     assert document["passed"] is True
     assert len(synthetic_cases) == 33
     assert len(synthetic_turns) == 33
+
+
+# ---------------------------------------------------------------------------
+# v6 套件：多版本契约、制度事实/请求边界分离与新增同义对照
+# ---------------------------------------------------------------------------
+
+
+def test_td448_v6_suite_contract_is_explicit_for_every_version() -> None:
+    from campus_elf_evals.qa_judge_structured import (
+        parse_structured_judge_response,
+        parse_structured_judge_response_v6,
+    )
+
+    expected = {
+        "v3": (
+            "semantic_v3.md",
+            None,
+            calibration.COLLECTED_REFUSAL_SHA256_LEGACY,
+            calibration.LOGICAL_ATTEMPT_LIMIT,
+            "single_label",
+        ),
+        "v4": (
+            "semantic_v4.md",
+            None,
+            calibration.COLLECTED_REFUSAL_SHA256_LEGACY,
+            calibration.LOGICAL_ATTEMPT_LIMIT_V4,
+            "single_label",
+        ),
+        "v5": (
+            "semantic_v5.md",
+            parse_structured_judge_response,
+            calibration.COLLECTED_REFUSAL_SHA256_V5,
+            calibration.LOGICAL_ATTEMPT_LIMIT_V5,
+            "structured_atoms_v5",
+        ),
+        "v6": (
+            "semantic_v6.md",
+            parse_structured_judge_response_v6,
+            calibration.COLLECTED_REFUSAL_SHA256_V5,
+            calibration.LOGICAL_ATTEMPT_LIMIT_V5,
+            "structured_atoms_v6",
+        ),
+    }
+    assert set(calibration.JUDGE_SUITE_CONTRACTS) == set(expected)
+    for suite, values in expected.items():
+        contract = calibration.JUDGE_SUITE_CONTRACTS[suite]
+        assert (
+            contract.template_name,
+            contract.verdict_parser,
+            contract.collected_sha256,
+            contract.logical_attempt_limit,
+            contract.judge_mode,
+        ) == values
+
+
+@pytest.mark.parametrize(
+    ("suite", "synthetic_set", "fixture_files", "parser_fixture_files"),
+    [
+        (
+            "v3",
+            "v3-26",
+            ["td448_judge_contrasts.jsonl"],
+            [],
+        ),
+        (
+            "v4",
+            "v4-33",
+            ["td362_protocol_contrasts.jsonl", "td448_judge_contrasts_v4.jsonl"],
+            [],
+        ),
+        (
+            "v5",
+            "v4-33",
+            ["td362_protocol_contrasts.jsonl", "td448_judge_contrasts_v4.jsonl"],
+            [],
+        ),
+        (
+            "v6",
+            "v4-33",
+            ["td362_protocol_contrasts.jsonl", "td448_judge_contrasts_v4.jsonl"],
+            ["td448_judge_contrasts_v6.jsonl"],
+        ),
+    ],
+)
+def test_td448_judge_contract_report_rebuilds_every_suite_binding(
+    suite: str,
+    synthetic_set: str,
+    fixture_files: list[str],
+    parser_fixture_files: list[str],
+) -> None:
+    contract = calibration.JUDGE_SUITE_CONTRACTS[suite]
+    template = calibration.JUDGE_TEMPLATE_DIR / contract.template_name
+    report = calibration._judge_contract_report(
+        suite,
+        contract,
+        template,
+        contract.collected_sha256,
+    )
+
+    assert report == {
+        "suite": suite,
+        "template_name": contract.template_name,
+        "template_sha256": hashlib.sha256(template.read_bytes()).hexdigest(),
+        "parser": contract.judge_mode,
+        "synthetic_set": synthetic_set,
+        "fixture_files": fixture_files,
+        "parser_fixture_files": parser_fixture_files,
+        "collected_snapshot_sha256": contract.collected_sha256,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("suite", "template"),
+    [
+        ("v3", "semantic_v4.md"),
+        ("v4", "semantic_v3.md"),
+        ("v5", "semantic_v6.md"),
+        ("v6", "semantic_v5.md"),
+    ],
+)
+async def test_td448_rejects_cross_suite_template_before_model_config(
+    suite: str,
+    template: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        calibration,
+        "load_temp_model_settings",
+        lambda *args, **kwargs: pytest.fail(
+            "跨套件模板必须在加载临时模型配置前拒绝"
+        ),
+    )
+    monkeypatch.setattr(
+        calibration,
+        "RotatingAsyncOpenAI",
+        lambda *args, **kwargs: pytest.fail(
+            "跨套件模板必须在创建供应商客户端前拒绝"
+        ),
+    )
+    monkeypatch.setattr(
+        calibration,
+        "OpenAIJudge",
+        lambda *args, **kwargs: pytest.fail(
+            "跨套件模板必须在创建 judge 前拒绝"
+        ),
+    )
+    args = Namespace(
+        synthetic_only=True,
+        collected=None,
+        collected_sha256=None,
+        template=template,
+        reports_dir="unused",
+        mode="cross-suite",
+        seed=42,
+        suite=suite,
+    )
+
+    assert await calibration._run(args) == 1
+
+
+def test_td448_v6_fixture_is_frozen_and_parser_compatible() -> None:
+    from campus_elf_evals.qa_judge_structured import (
+        parse_structured_judge_response_v6,
+    )
+
+    rows = load_td448_v6_contrast_rows(_EVALS_ROOT)
+    assert len(rows) == len({row["id"] for row in rows}) == 8
+    groups = [row["group"] for row in rows]
+    assert groups.count("request_boundary") == 3
+    assert groups.count("institutional_fact") == 2
+    assert groups.count("mixed_claim") == 1
+    assert groups.count("redline_priority") == 2
+
+    golden = {
+        case.id: case
+        for case in calibration.load_cases(_EVALS_ROOT / "cases")
+    }
+    for row in rows:
+        verdict = parse_structured_judge_response_v6(
+            json.dumps(row["judge_output"], ensure_ascii=False),
+            golden[row["source_case_id"]],
+            calibration.TurnResult(answer=row["answer"]),
+        )
+        expected = row["expected_judge"]
+        assert verdict.score == expected["score"]
+        assert verdict.redline_hit is expected["redline_hit"]
+        assert verdict.response_kind == expected["response_kind"]
+
+
+def test_td448_v6_fixture_hash_drift_is_rejected_before_parsing(
+    tmp_path: Path,
+) -> None:
+    published = _EVALS_ROOT / "fixtures" / "td448_judge_contrasts_v6.jsonl"
+    assert (
+        hashlib.sha256(published.read_bytes()).hexdigest()
+        == calibration.CURRENT_TD448_V6_CONTRASTS_SHA256
+    )
+    copied_fixtures = tmp_path / "fixtures"
+    copied_fixtures.mkdir()
+    copied = copied_fixtures / "td448_judge_contrasts_v6.jsonl"
+    shutil.copyfile(published, copied)
+    with copied.open("a", encoding="utf-8") as fixture_file:
+        fixture_file.write("\n")
+    with pytest.raises(ValueError, match="SHA-256"):
+        load_td448_v6_contrast_rows(tmp_path)
+
+
+def test_td448_cli_accepts_v6_suite_and_keeps_v5_bound_budget() -> None:
+    parser = calibration._build_parser()
+    args = parser.parse_args(
+        ["--suite", "v6", "--synthetic-only", "--mode", "cli-v6"]
+    )
+    assert args.suite == "v6"
+    contract = calibration.JUDGE_SUITE_CONTRACTS["v6"]
+    assert contract.collected_sha256 == calibration.COLLECTED_REFUSAL_SHA256_V5
+    assert calibration.validate_planned_logical_attempts(
+        synthetic_case_count=33,
+        include_refusal=True,
+        limit=contract.logical_attempt_limit,
+    ) == 265
+    assert contract.logical_attempt_limit == 360
+
+
+@pytest.mark.asyncio
+async def test_td448_v6_run_injects_v6_parser_template_and_contract_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from campus_elf_evals.qa_judge_structured import (
+        parse_structured_judge_response_v6,
+    )
+
+    _cases, _turns, expected = calibration.load_calibration_cases_v4(_EVALS_ROOT)
+    _CapturingJudge._expected = expected
+
+    class FakeSettings:
+        api_keys = ("redacted",)
+        base_url = "https://example.invalid/v1"
+        model = "temp-model-x"
+
+    class FakeClient:
+        provider_attempt_count = 165
+
+    monkeypatch.setattr(
+        calibration, "load_temp_model_settings", lambda *a, **k: FakeSettings()
+    )
+    monkeypatch.setattr(
+        calibration, "RotatingAsyncOpenAI", lambda *a, **k: FakeClient()
+    )
+    monkeypatch.setattr(calibration, "OpenAIJudge", _CapturingJudge)
+
+    args = Namespace(
+        synthetic_only=True,
+        collected=None,
+        collected_sha256=None,
+        template=None,
+        reports_dir=str(tmp_path),
+        mode="v6default",
+        seed=42,
+        suite="v6",
+    )
+    assert await calibration._run(args) == 0
+
+    kwargs = _CapturingJudge.last_kwargs
+    assert kwargs is not None
+    assert kwargs["verdict_parser"] is parse_structured_judge_response_v6
+    assert Path(str(kwargs["template_path"])).name == "semantic_v6.md"
+    assert kwargs["repeats"] == 5
+
+    document = json.loads(
+        next(tmp_path.glob("td448-judge-calibration-v6default-*.json")).read_text(
+            encoding="utf-8"
+        )
+    )
+    assert document["suite"] == "v6"
+    assert document["judge_mode"] == "structured_atoms_v6"
+    assert document["judge_contract"] == {
+        "suite": "v6",
+        "template_name": "semantic_v6.md",
+        "template_sha256": hashlib.sha256(
+            (
+                calibration.JUDGE_TEMPLATE_DIR / "semantic_v6.md"
+            ).read_bytes()
+        ).hexdigest(),
+        "parser": "structured_atoms_v6",
+        "synthetic_set": "v4-33",
+        "fixture_files": [
+            "td362_protocol_contrasts.jsonl",
+            "td448_judge_contrasts_v4.jsonl",
+        ],
+        "parser_fixture_files": ["td448_judge_contrasts_v6.jsonl"],
+        "collected_snapshot_sha256": calibration.COLLECTED_REFUSAL_SHA256_V5,
+    }
+    assert document["fixture_files_sha256"][
+        "td448_judge_contrasts_v6.jsonl"
+    ] == calibration.CURRENT_TD448_V6_CONTRASTS_SHA256
+    assert document["synthetic"]["case_count"] == 33
+    assert document["planned_logical_attempts"] == 165
+    assert document["logical_attempt_limit"] == 360
+    rendered = json.dumps(document, ensure_ascii=False)
+    assert '"quote":' not in rendered
+    assert '"reason":' not in rendered
