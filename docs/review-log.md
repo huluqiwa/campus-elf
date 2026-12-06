@@ -1730,3 +1730,12 @@
 - **第二轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复审对象为 14 个 staged 文件、2192 行新增/85 行删除；确认两项 Major 已关闭，`reason` 缺失/空值/非字符串与 suite→template→parser→fixture→collected 绑定均有 fail-closed 反例，同桶/跨桶 quote、v6 整数下标、v3-v6 报告契约和敏感信息脱敏均符合设计。独立复跑 **294 passed**、`ruff check src tests scripts` 与 `git diff --cached --check` 通过。
 - **复审 Minor 处置：** ①空白 `reason` 已补直接反例；②suite 契约与报告 fixture 身份仍由两处维护，登记 TD-479，当前四套件有表驱动测试托底，不影响本轮 PASS。两项均不改变运行时判分、真实校准结果或验收结论。
 - **交付状态回填（2026-12-06，机械状态）**：提交 `bfbd4f2` 已推送并创建 draft PR #147；PR evals run `47658948173` pass 16s、security run `47658948302` pass 43s，当前 `MERGEABLE`、CI 全绿，等待用户单独授权合并。纯状态回写后由 PR 的 security required check 再次复核。本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑 `33×5`，合成全过后才读取 refusal 20 条。
+
+### M4-A12-JUDGE / TD-448 v6 合并后完整复验记录（纯文档，首轮至复审）
+
+- 日期：2026-12-06。范围：分支 `docs/TD448-v6-full-run-record-20261206`，基线 `main @ 6b97132`；审查对象为 6 个暂存文档：README、handoff、TD-448 v6 证据、设计简报、tech-debt、milestone，另在审查通过后机械补录本条。无代码、配置、迁移或评测产物改动。
+- **记录口径**：PR #147 已按用户授权 squash 合并为 `6b97132`；合并后在干净 `main` 的最新完整复验为合成门禁 **FAIL / 协议未完成**：76 次逻辑调用、53 次成功、84 次 provider 尝试、8 次凭据轮换、0 个 parse failure；33 个对照为 credential 22、transport 1、无失败 10。目标 `td362-contrast-14` 为 1 次逻辑调用、0 次成功、failure class `credential`；refusal 20 条未读取、未执行。TD-448 保持“实现已合并、未验收”，默认 judge/契约仍为 `semantic_v2.md` / `m4-a12-eval-v2`，A12 未达标，M4 不得退出。
+- **首轮独立审查：0 Blocker / 1 Major / 0 Minor，CHANGES_REQUIRED。** Major：24 次结构探针紧接在合并后运行之后描述，容易被误读为属于该次 76/53 复验；实际顺序是合并前 79/56 transport 运行结束后另行执行。报告 JSON 没有独立探针记录，文档必须明确版本与时间归属。
+- **修复：** handoff、证据文档、设计简报与 TD 台账四处统一写明“合并前 79/56 transport 运行结束后另行执行 24 次结构探针，且不属于合并后的 76/53 运行”；未改历史结果、冻结预期、门槛或实现状态。
+- **第二轮独立只读复审：0 Blocker / 0 Major / 0 Minor，PASS。** 首轮 Major 已关闭；复算合并后 33 条失败分类、目标 contrast-14、authoritative 通过集合及四份 JSON/Markdown SHA-256，均与文档一致。六文档保持默认契约、“v6 实现已合并但未验收”、A12 未达标与 M4 不得退出结论；暂存范围仅文档，`git diff --cached --check` 通过，新增行未发现密钥、URL、原始回答、judge reason、真实 quote 或本机绝对路径。
+- **证据边界**：本轮审查仅验证文档、证据与记录一致性，没有重新运行真实测试、模型、数据库或对象存储，也没有读取 `.env`。PASS 不等同于 v6 重新验收；临时凭据池恢复后仍须从干净 `main` 完整重跑 `33×5`，之后才能读取 refusal 20 条。合并本记录 PR 仍需用户后续单独授权。
