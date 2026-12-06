@@ -1708,3 +1708,14 @@
 - **交付闭环**：经用户授权，PR #143 已 squash 合并为 `05fa6f850080e220d38dcd429d90a6c6e952a6db`，原功能分支已删除。PR CI 全绿：backend `47548008860` 37m56s / **2073 passed + 43 skipped**（rbac 79.92% / auth 82.41% / tenant 81.25% / audit 66.67%）、evals `47548008855` **422 passed + 1 skipped**、security `47548008938` success。合并后 main push backend `47551847694` success 40m54s / **2073 passed + 43 skipped**，四包覆盖率同为 79.92% / 82.41% / 81.25% / 66.67%；evals `47551847667` 与 security `47551847521` 全绿，TD-469 实现交付闭环。
 - **验收边界**：TD-469 状态为“实现已合并、未验收”；新 refusal 快照与引用链实现已交付，但 v5 合成门禁仍因 `td362-contrast-14` 的 `response_kind` 标签漂移停在 32/33，refusal 20 条未读取、未执行。默认 judge 仍为 `semantic_v2.md` / `m4-a12-eval-v2`，A12 五线未达标，M4 不得退出。下一功能点为 TD-448 judge 稳定性：先写高风险设计简报并取得用户确认，再按冻结协议复验；不得改冻结预期、多数票消歧、重跑择优或降低 95% 门槛。
 - **合并记录独立审查**：2026-12-06 对 6 个状态文档的 staged diff 做独立审查，结论 **0 Blocker / 0 Major / 0 Minor，PASS**。审查核对了 PR #143 的合并提交与父提交、原功能分支删除、6 个 PR/main workflow 的事件与 SHA、后端/评估计数及四包覆盖率，并确认六处记录均保持 TD-469“实现已合并、未验收”，未把合成 32/33 误写成 A12 达标或 M4 可退出。`git diff --staged --check` 通过，未发现密钥、令牌、本机绝对路径或其它敏感信息。
+- **同步最新 main 的冲突解决审查**：2026-12-06 对 PR #144 合入 `main@4460806` 后的 staged diff 做独立只读审查，结论 **0 Blocker / 0 Major / 0 Minor，PASS**。最终改动为 7 个文档路径，`evals/uv.lock` 与最新 main 一致；TD-476 的 PR #145 合并事实及 PR/main 四条 evals/security CI run 记录一致，TD-469 保持“实现已合并、未验收”，TD-448 保持开放，A12 五线未达标与 M4 不得退出的边界未改变。无重复正式条目、冲突标记、本机绝对路径、密钥或令牌；`git diff --cached 4460806 --check` 通过。该静态审查不代表 PR #144 新推送的远端 CI，推送后仍需全绿才能进入合并前确认。
+
+### M4-DEP-SEC / TD-476 evals filelock 安全修复（已完成并合并）
+
+- 日期：2026-12-06。范围：分支 `hotfix/TD-476-filelock-20261206`，基线 `main @ 05fa6f8`；锁文件只把传递依赖 `filelock` 从 `4.2.4` 升级到 `4.3.3`，新增设计简报，并同步 README、handoff、milestone、tech-debt 与审查状态。
+- **红/绿证据**：升级前 CI 同参数 `pip-audit` 报告 30 个漏洞，修复版本均为 `>=4.2.12`（29 项要求 `4.3.0`）；升级后为 `No known vulnerabilities found, 4 ignored`。`uv lock --check`、`uv sync --frozen`、`ruff check src tests scripts` 通过，全量 pytest 为 **423 passed**。
+- **变更边界**：未修改 `evals/pyproject.toml`、安全扫描参数、应用代码、A12 评分口径或 M4 退出门槛；锁 diff 只有 `filelock` 的版本、制品 URL、哈希与上传时间。
+- **首轮独立审查：0 Blocker / 3 Major / 1 Minor，FAIL。** README、handoff、milestone 曾把保留既有豁免后的结果写成“无已知漏洞”；tech-debt 在独立审查/PR/CI 前标记完成；设计简报只引用通用规范而未引用 milestone 功能点与可执行验收；最低门槛 `4.3.0` 与实际解析 `4.3.3` 混写。均已修复为区分“`filelock` 30 项消除”与 `No known vulnerabilities found, 4 ignored`，恢复进行中状态，补齐验收条件并明确最低安全版本和实际锁定版本。
+- **复审：0 Blocker / 0 Major / 2 Minor，PASS。** Minor 1 将 handoff 的“待独立审查”改为“独立复审 PASS，待 PR/CI”；Minor 2 将“当前锁定”改为修复前 `filelock==4.2.4`。两项仅涉及文档状态措辞，已修复，未改变已验证依赖或测试结论。
+- **交付闭环**：PR #145 经用户授权以 squash 合并为 `4460806`，原功能分支已删除。PR CI evals run `47557716166` pass 16s、security run `47557716132` pass 40s；合并后 main push evals run `47628697748`、security run `47628697782` pass 29s，均全绿。TD-476 完成闭环。
+- **验收边界**：本维护点只恢复 evals 依赖安全门禁，不改变 A12 评分口径；A12 五线仍未达标，M4 不得退出。TD-469 与 TD-448 的未验收状态不变。
