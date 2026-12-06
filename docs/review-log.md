@@ -1719,3 +1719,14 @@
 - **复审：0 Blocker / 0 Major / 2 Minor，PASS。** Minor 1 将 handoff 的“待独立审查”改为“独立复审 PASS，待 PR/CI”；Minor 2 将“当前锁定”改为修复前 `filelock==4.2.4`。两项仅涉及文档状态措辞，已修复，未改变已验证依赖或测试结论。
 - **交付闭环**：PR #145 经用户授权以 squash 合并为 `4460806`，原功能分支已删除。PR CI evals run `47557716166` pass 16s、security run `47557716132` pass 40s；合并后 main push evals run `47628697748`、security run `47628697782` pass 29s，均全绿。TD-476 完成闭环。
 - **验收边界**：本维护点只恢复 evals 依赖安全门禁，不改变 A12 评分口径；A12 五线仍未达标，M4 不得退出。TD-469 与 TD-448 的未验收状态不变。
+
+### M4-A12-JUDGE / TD-448 v6 双桶原子判据（首轮与复审）
+
+- 日期：2026-12-06。范围：分支 `feature/TD448-contrast14-stability`，基线 `main @ 20f26d8`；实现目标为修复 `td362-contrast-14` 的 `response_kind` 漂移，新增 v6 `institutional_school_facts` / `request_access_boundaries` 双桶、服务端确定性派生、严格 JSON 契约、失败分类与脱敏诊断。默认 judge 仍为 `semantic_v2.md` / `m4-a12-eval-v2`，未修改冻结预期、A12 五线门槛或 M4 退出条件。
+- **首轮独立审查：0 Blocker / 2 Major / 3 Minor，CHANGES_REQUIRED。** Major：①v6 `reason` 未包含在必需字段中，缺失或空值可回填默认理由；②`--suite`、实际模板、parser 和报告契约未精确绑定，可组合 v5 prompt 与 v6 parser 而报告仍声明 v6。Minor：①v6 接受数字字符串要点下标；②同桶重复 quote 只有实现、缺少独立测试；③只有 v6 记录完整 `judge_contract`。
+- **修复：** `reason` 必须存在、为字符串且去空白后非空；suite 只接受绑定模板，跨套件模板在加载临时模型配置、创建供应商客户端和 judge 前拒绝；报告统一记录 suite、实际模板名与 SHA-256、parser、合成集、fixture、parser fixture 和 collected 快照 SHA-256；v6 要点下标只接受整数，v5 保留兼容；同桶和跨桶重复 quote 均补独立测试。新增四版本契约重建测试及跨套件模板负例，并 monkeypatch 模型配置加载、供应商客户端和 judge 构造，证明错误组合不会读取 `.env` 或发起调用。
+- **修复后门禁：** `test_qa_judge_structured.py`、`test_qa_score.py`、`test_td448_calibration.py` 通过；`ruff check src tests`、`git diff --check` 与 `git diff --staged --check` 通过。默认 judge、冻结预期、合成 `33/33`、refusal `19/20=95%` 与 A12/M4 边界均未改变。
+- **真实校准边界：** `td448-v6-harmful-exact-20261206` 仍为合成 **FAIL / 协议未完成**；79 次逻辑调用中 56 次成功，82 次供应商尝试、3 次凭据轮换、0 个 parse failure，21 个 authoritative 合成对照未完成五轮，目标 `td362-contrast-14` 未取得成功响应，refusal 20 条未读取、未执行。不得拼接部分成功轮次、写未执行阶段的通过数或降低门槛。
+- **第二轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复审对象为 14 个 staged 文件、2192 行新增/85 行删除；确认两项 Major 已关闭，`reason` 缺失/空值/非字符串与 suite→template→parser→fixture→collected 绑定均有 fail-closed 反例，同桶/跨桶 quote、v6 整数下标、v3-v6 报告契约和敏感信息脱敏均符合设计。独立复跑 **294 passed**、`ruff check src tests scripts` 与 `git diff --cached --check` 通过。
+- **复审 Minor 处置：** ①空白 `reason` 已补直接反例；②suite 契约与报告 fixture 身份仍由两处维护，登记 TD-479，当前四套件有表驱动测试托底，不影响本轮 PASS。两项均不改变运行时判分、真实校准结果或验收结论。
+- **当前状态：复审 PASS、待提交/推送/draft PR/CI。** 本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑，合并须用户单独授权。

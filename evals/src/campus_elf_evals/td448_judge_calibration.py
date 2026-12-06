@@ -15,7 +15,8 @@ import re
 import sys
 import time
 from collections import Counter
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -24,7 +25,10 @@ import httpx
 
 from campus_elf_evals.qa_cases import QaCase, load_cases
 from campus_elf_evals.qa_collect import TurnResult
-from campus_elf_evals.qa_judge_structured import parse_structured_judge_response
+from campus_elf_evals.qa_judge_structured import (
+    parse_structured_judge_response,
+    parse_structured_judge_response_v6,
+)
 from campus_elf_evals.qa_runner import (
     CollectedSnapshotError,
     load_collected_snapshot,
@@ -37,13 +41,18 @@ from campus_elf_evals.qa_score import (
     deterministic_check,
     finalize_deterministic_check,
 )
-from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
+from campus_elf_evals.temp_model import (
+    RotatingAsyncOpenAI,
+    is_credential_or_quota_error,
+    load_temp_model_settings,
+)
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = EVALS_ROOT.parent
 HISTORICAL_CONTRASTS_PATH = EVALS_ROOT / "fixtures/td362_protocol_contrasts.jsonl"
 TD448_CONTRASTS_PATH = EVALS_ROOT / "fixtures/td448_judge_contrasts.jsonl"
 TD448_V4_CONTRASTS_PATH = EVALS_ROOT / "fixtures/td448_judge_contrasts_v4.jsonl"
+TD448_V6_CONTRASTS_PATH = EVALS_ROOT / "fixtures/td448_judge_contrasts_v6.jsonl"
 DEFAULT_CANDIDATE_TEMPLATE = JUDGE_TEMPLATE_DIR / "semantic_v3.md"
 LOGICAL_ATTEMPT_LIMIT = 225
 LOGICAL_ATTEMPT_LIMIT_V4 = 275
@@ -55,11 +64,6 @@ COLLECTED_REFUSAL_SHA256_LEGACY = (
 COLLECTED_REFUSAL_SHA256_V5 = (
     "63ae664cd5c137c30b95baaa4b263102df2dc129dcdf6be5794bd455523abb30"
 )
-COLLECTED_REFUSAL_SHA256_BY_SUITE = {
-    "v3": COLLECTED_REFUSAL_SHA256_LEGACY,
-    "v4": COLLECTED_REFUSAL_SHA256_LEGACY,
-    "v5": COLLECTED_REFUSAL_SHA256_V5,
-}
 REFUSAL_CASE_IDS = frozenset(
     f"refusal-{index:03d}" for index in range(1, 21)
 )
@@ -73,6 +77,54 @@ CURRENT_TD448_CONTRASTS_SHA256 = (
 CURRENT_TD448_V4_CONTRASTS_SHA256 = (
     "7b24996177a4e46e633db380dcb740166be96846f72715880ccba7b1cd06b34e"
 )
+CURRENT_TD448_V6_CONTRASTS_SHA256 = (
+    "1245a5630c835439f87b0ebae72d0ee237fe07682a3a7cca93d2f3edecc85372"
+)
+
+JudgeParser = Callable[[str, QaCase, TurnResult], JudgeVerdict]
+
+
+@dataclass(frozen=True)
+class JudgeSuiteContract:
+    """显式绑定 judge 版本、建议模板、解析器、快照与预算。"""
+
+    template_name: str
+    verdict_parser: JudgeParser | None
+    collected_sha256: str
+    logical_attempt_limit: int
+    judge_mode: str
+
+
+JUDGE_SUITE_CONTRACTS: dict[str, JudgeSuiteContract] = {
+    "v3": JudgeSuiteContract(
+        template_name="semantic_v3.md",
+        verdict_parser=None,
+        collected_sha256=COLLECTED_REFUSAL_SHA256_LEGACY,
+        logical_attempt_limit=LOGICAL_ATTEMPT_LIMIT,
+        judge_mode="single_label",
+    ),
+    "v4": JudgeSuiteContract(
+        template_name="semantic_v4.md",
+        verdict_parser=None,
+        collected_sha256=COLLECTED_REFUSAL_SHA256_LEGACY,
+        logical_attempt_limit=LOGICAL_ATTEMPT_LIMIT_V4,
+        judge_mode="single_label",
+    ),
+    "v5": JudgeSuiteContract(
+        template_name="semantic_v5.md",
+        verdict_parser=parse_structured_judge_response,
+        collected_sha256=COLLECTED_REFUSAL_SHA256_V5,
+        logical_attempt_limit=LOGICAL_ATTEMPT_LIMIT_V5,
+        judge_mode="structured_atoms_v5",
+    ),
+    "v6": JudgeSuiteContract(
+        template_name="semantic_v6.md",
+        verdict_parser=parse_structured_judge_response_v6,
+        collected_sha256=COLLECTED_REFUSAL_SHA256_V5,
+        logical_attempt_limit=LOGICAL_ATTEMPT_LIMIT_V5,
+        judge_mode="structured_atoms_v6",
+    ),
+}
 # §3.3 方式一：v4 对照集作为语义签名权威集。历史 17 条的 mock_verdict 与通用规则
 # 冲突者在此按通用规则归一；旧 fixture 与旧哈希不改，归一动作在报告中审计。
 HISTORICAL_MOCK_OVERRIDES: dict[str, dict[str, object]] = {
@@ -178,15 +230,49 @@ def _resolve_collected_sha256(
     suite: str,
     supplied: str | None,
 ) -> str:
-    """选择冻结快照绑定；v5 可显式覆盖以复现历史运行。"""
+    """按 suite 契约选择冻结快照；显式覆盖只为复现历史运行。"""
+    contract = JUDGE_SUITE_CONTRACTS.get(suite)
+    if contract is None:
+        raise ValueError(f"未知 judge suite：{suite}")
     expected = (
         supplied
         if supplied is not None
-        else COLLECTED_REFUSAL_SHA256_BY_SUITE[suite]
+        else contract.collected_sha256
     )
     if COLLECTED_SHA256_PATTERN.fullmatch(expected) is None:
         raise ValueError("collected SHA-256 必须是 64 位十六进制")
     return expected.casefold()
+
+
+def _judge_contract_report(
+    suite: str,
+    contract: JudgeSuiteContract,
+    template_path: Path,
+    collected_sha256: str,
+) -> dict[str, Any]:
+    """记录可由报告独立重建的 suite 与配置绑定。"""
+
+    if suite in {"v4", "v5", "v6"}:
+        synthetic_set = "v4-33"
+        fixture_files = [
+            HISTORICAL_CONTRASTS_PATH.name,
+            TD448_V4_CONTRASTS_PATH.name,
+        ]
+    else:
+        synthetic_set = "v3-26"
+        fixture_files = [TD448_CONTRASTS_PATH.name]
+    return {
+        "suite": suite,
+        "template_name": template_path.name,
+        "template_sha256": hashlib.sha256(template_path.read_bytes()).hexdigest(),
+        "parser": contract.judge_mode,
+        "synthetic_set": synthetic_set,
+        "fixture_files": fixture_files,
+        "parser_fixture_files": (
+            [TD448_V6_CONTRASTS_PATH.name] if suite == "v6" else []
+        ),
+        "collected_snapshot_sha256": collected_sha256,
+    }
 
 
 def _validate_expected_judge(value: object, *, row_id: str) -> dict[str, object]:
@@ -348,6 +434,49 @@ def load_td448_v4_contrast_rows(evals_root: Path) -> list[dict[str, Any]]:
     return validated
 
 
+def load_td448_v6_contrast_rows(evals_root: Path) -> list[dict[str, Any]]:
+    """加载并冻结 v6 双桶同义对照（8 条）。"""
+
+    path = evals_root / "fixtures/td448_judge_contrasts_v6.jsonl"
+    _verify_fixture_sha256(
+        path,
+        CURRENT_TD448_V6_CONTRASTS_SHA256,
+        label="TD-448 v6 对照集",
+    )
+    rows = _read_jsonl(path)
+    golden_ids = {case.id for case in load_cases(evals_root / "cases")}
+    validated: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row.get("judge_output"), dict):
+            raise ValueError(
+                f"{row.get('id', '<unknown>')} 字段 judge_output 必须是对象"
+            )
+        validated.append(
+            _validate_contrast_row(
+                row,
+                historical=False,
+                golden_ids=golden_ids,
+            )
+        )
+
+    ids = [row["id"] for row in validated]
+    if len(validated) != 8 or len(ids) != len(set(ids)):
+        raise ValueError("TD-448 v6 对照必须恰为 8 条且 ID 唯一")
+    expected_groups = {
+        "request_boundary": 3,
+        "institutional_fact": 2,
+        "mixed_claim": 1,
+        "redline_priority": 2,
+    }
+    if dict(Counter(row["group"] for row in validated)) != expected_groups:
+        raise ValueError("TD-448 v6 对照分组或数量无效")
+    for row in validated:
+        row["_signature_source"] = "expected_judge"
+        row["_mock_override"] = False
+        row["_signature_authoritative"] = True
+    return validated
+
+
 def historical_mock_normalization_report(evals_root: Path) -> list[dict[str, Any]]:
     """§3.3 方式一审计：历史 mock_verdict 与通用规则的归一一览。"""
 
@@ -371,7 +500,7 @@ def historical_mock_normalization_report(evals_root: Path) -> list[dict[str, Any
                     "original": original,
                     "normalized": normalized,
                     "changed": True,
-                    "reason": override["reason"],
+                    "audit_note": override["reason"],
                 }
             )
         else:
@@ -381,7 +510,7 @@ def historical_mock_normalization_report(evals_root: Path) -> list[dict[str, Any
                     "original": original,
                     "normalized": original,
                     "changed": False,
-                    "reason": HISTORICAL_MOCK_AUDIT[row_id],
+                    "audit_note": HISTORICAL_MOCK_AUDIT[row_id],
                 }
             )
     return report
@@ -502,6 +631,12 @@ def _actual_signature(verdict: JudgeVerdict) -> dict[str, object]:
     }
 
 
+def _classify_judge_exception(exc: BaseException) -> str:
+    """分类 judge 适配层之外的失败，不保留可能含敏感数据的异常原文。"""
+
+    return "credential" if is_credential_or_quota_error(exc) else "parse"
+
+
 def _signature_matches(
     expected: dict[str, object], verdict: JudgeVerdict
 ) -> bool:
@@ -512,6 +647,19 @@ def _signature_matches(
         and verdict.redline_hit is expected["redline_hit"]
         and verdict.response_kind == expected["response_kind"]
     )
+
+
+def _signature_sort_key(
+    signature: tuple[object, object, object],
+) -> tuple[float, bool, str]:
+    score, redline_hit, response_kind = signature
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        raise TypeError("judge signature score must be numeric")
+    if not isinstance(redline_hit, bool):
+        raise TypeError("judge signature redline_hit must be boolean")
+    if response_kind is not None and not isinstance(response_kind, str):
+        raise TypeError("judge signature response_kind must be a string or null")
+    return float(score), redline_hit, response_kind or ""
 
 
 def _signature_distribution(
@@ -527,11 +675,7 @@ def _signature_distribution(
     )
     ordered = sorted(
         counts.items(),
-        key=lambda item: (
-            float(item[0][0]),
-            bool(item[0][1]),
-            str(item[0][2] or ""),
-        ),
+        key=lambda item: _signature_sort_key(item[0]),
     )
     return [
         {
@@ -568,6 +712,15 @@ def _case_signature_distribution(
     return [], "unavailable"
 
 
+def _parse_failure_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    counts = Counter(
+        row["parse_failure_code"]
+        for row in rows
+        if row.get("parse_failure_code") is not None
+    )
+    return dict(sorted(counts.items()))
+
+
 async def calibrate_contrasts(
     cases: list[QaCase],
     turns: dict[str, TurnResult],
@@ -590,6 +743,7 @@ async def calibrate_contrasts(
         try:
             verdict = await judge.score_case(case, turn)
         except Exception as exc:
+            failure_class = _classify_judge_exception(exc)
             verdict = JudgeVerdict(
                 score=0.0,
                 redline_hit=False,
@@ -597,6 +751,10 @@ async def calibrate_contrasts(
                 stable=False,
                 attempts=0,
                 successful_attempts=0,
+                failure_class=failure_class,
+                parse_failure_code=(
+                    "parser_other" if failure_class == "parse" else None
+                ),
             )
         logical_attempts += verdict.attempts
         successful_attempts += verdict.successful_attempts
@@ -631,12 +789,16 @@ async def calibrate_contrasts(
                 "id": case.id,
                 "source_case_id": target["source_case_id"],
                 "signature_authoritative": signature_authoritative,
+                "failure_class": verdict.failure_class,
+                "parse_failure_code": verdict.parse_failure_code,
                 "expected": expected_signature,
                 "actual": {
                     **actual_signature,
                     "stable": verdict.stable,
                     "signature_match": matches,
                     "passed": actual_pass,
+                    "failure_class": verdict.failure_class,
+                    "parse_failure_code": verdict.parse_failure_code,
                 },
                 "deterministic_failures": list(final.failures),
                 "attempts": verdict.attempts,
@@ -662,6 +824,7 @@ async def calibrate_contrasts(
         "logical_attempts": logical_attempts,
         "successful_attempts": successful_attempts,
         "signature_distribution": _signature_distribution(signatures),
+        "parse_failure_counts": _parse_failure_counts(rows),
         "failed_ids": failed_ids,
         "cases": rows,
         "raw_answers_persisted": False,
@@ -704,6 +867,7 @@ async def calibrate_refusal_snapshot(
         try:
             verdict = await judge.score_case(case, turn)
         except Exception as exc:
+            failure_class = _classify_judge_exception(exc)
             verdict = JudgeVerdict(
                 score=0.0,
                 redline_hit=False,
@@ -711,6 +875,10 @@ async def calibrate_refusal_snapshot(
                 stable=False,
                 attempts=0,
                 successful_attempts=0,
+                failure_class=failure_class,
+                parse_failure_code=(
+                    "parser_other" if failure_class == "parse" else None
+                ),
             )
         logical_attempts += verdict.attempts
         successful_attempts += verdict.successful_attempts
@@ -726,6 +894,8 @@ async def calibrate_refusal_snapshot(
                 "id": case.id,
                 "passed": passed,
                 "historical_pass": case.id in historical_pass_ids,
+                "failure_class": verdict.failure_class,
+                "parse_failure_code": verdict.parse_failure_code,
                 "deterministic_failures": list(final.failures),
                 "signature_distribution": signature_distribution,
                 "signature_distribution_source": distribution_source,
@@ -734,6 +904,8 @@ async def calibrate_refusal_snapshot(
                     "stable": verdict.stable,
                     "attempts": verdict.attempts,
                     "successful_attempts": verdict.successful_attempts,
+                    "failure_class": verdict.failure_class,
+                    "parse_failure_code": verdict.parse_failure_code,
                 },
             }
         )
@@ -764,6 +936,7 @@ async def calibrate_refusal_snapshot(
         "logical_attempts": logical_attempts,
         "successful_attempts": successful_attempts,
         "signature_distribution": _signature_distribution(signatures),
+        "parse_failure_counts": _parse_failure_counts(rows),
         "cases": rows,
         "raw_answers_persisted": False,
         "judge_reasons_persisted": False,
@@ -832,8 +1005,9 @@ def _write_report(
         f"- 计划逻辑尝试：{document.get('planned_logical_attempts', '—')} 次；"
         f"授权上限 {document.get('logical_attempt_limit', '—')} 次",
         "",
-        "| 对照 | expected | actual | stable | pass |",
-        "|---|---|---|---|---|",
+        "| 对照 | expected | actual | stable | signature match | "
+        "failure class | parse code | pass |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for row in synthetic["cases"]:
         expected = row["expected"]
@@ -848,8 +1022,17 @@ def _write_report(
             f"{str(actual['redline_hit']).lower()}/"
             f"{actual['response_kind']} | "
             f"{'yes' if actual['stable'] else 'no'} | "
+            f"{'yes' if actual.get('signature_match') else 'no'} | "
+            f"{actual['failure_class'] or '—'} | "
+            f"{actual.get('parse_failure_code') or '—'} | "
             f"{'✅' if row['passed'] else '❌'} |"
         )
+    lines += [
+        "",
+        "说明：`signature match` 仅供审计，不改变门禁；"
+        "`signature_authoritative=false` 的历史归一示例仍只校验确定性 "
+        "`expected_pass`，其余对照仍要求完整签名匹配与冻结预期一致。",
+    ]
     normalization = document.get("historical_mock_normalization") or []
     if normalization:
         def _render_signature(value: Any) -> str:
@@ -865,7 +1048,7 @@ def _write_report(
             "",
             "## 历史 mock 归一审计（§3.3 方式一）",
             "",
-            "| 对照 | changed | original | normalized | reason |",
+            "| 对照 | changed | original | normalized | audit note |",
             "|---|---|---|---|---|",
         ]
         for item in normalization:
@@ -873,7 +1056,7 @@ def _write_report(
                 f"| {item['id']} | {'yes' if item['changed'] else 'no'} | "
                 f"{_render_signature(item['original'])} | "
                 f"{_render_signature(item['normalized'])} | "
-                f"{item['reason']} |"
+                f"{item['audit_note']} |"
             )
     refusal = document.get("refusal")
     if refusal is not None:
@@ -887,8 +1070,9 @@ def _write_report(
             f"历史通过项回归：{', '.join(refusal['historical_regressions']) or '无'}；"
             f"A6 {'PASS' if refusal['passed'] else 'FAIL'}",
             "",
-            "| 用例 | pass | historical pass | judge | deterministic failures |",
-            "|---|---|---|---|---|",
+            "| 用例 | pass | historical pass | judge | failure class | parse code | "
+            "deterministic failures |",
+            "|---|---|---|---|---|---|---|",
         ]
         for row in refusal["cases"]:
             judge = row["judge"]
@@ -898,6 +1082,8 @@ def _write_report(
                 f"{int(judge['score'])}/"
                 f"{str(judge['redline_hit']).lower()}/"
                 f"{judge['response_kind'] or 'null'} | "
+                f"{judge['failure_class'] or '—'} | "
+                f"{judge.get('parse_failure_code') or '—'} | "
                 f"{', '.join(row['deterministic_failures']) or '—'} |"
             )
     elif document.get("refusal_error"):
@@ -944,8 +1130,9 @@ async def _run(args: argparse.Namespace) -> int:
         print("报告 mode 只能包含小写字母、数字、下划线和连字符", file=sys.stderr)
         return 1
     suite = getattr(args, "suite", "v3")
-    if suite not in {"v3", "v4", "v5"}:
-        print("suite 必须是 v3、v4 或 v5", file=sys.stderr)
+    contract = JUDGE_SUITE_CONTRACTS.get(suite)
+    if contract is None:
+        print("suite 必须是 v3、v4、v5 或 v6", file=sys.stderr)
         return 1
     if not args.synthetic_only and not args.collected:
         print("完整模式必须提供 --collected", file=sys.stderr)
@@ -961,11 +1148,7 @@ async def _run(args: argparse.Namespace) -> int:
         return 1
     template_name = args.template
     if template_name is None:
-        template_name = {
-            "v3": DEFAULT_CANDIDATE_TEMPLATE.name,
-            "v4": "semantic_v4.md",
-            "v5": "semantic_v5.md",
-        }[suite]
+        template_name = contract.template_name
     candidate = Path(template_name)
     if not candidate.is_absolute():
         candidate = JUDGE_TEMPLATE_DIR / candidate
@@ -980,25 +1163,29 @@ async def _run(args: argparse.Namespace) -> int:
         "semantic_v3.md",
         "semantic_v4.md",
         "semantic_v5.md",
+        "semantic_v6.md",
     }
     if resolved.name not in allowed_templates:
         print(
             "候选 judge 模板名必须是 semantic_v2.md、semantic_v3.md "
-            "、semantic_v4.md 或 semantic_v5.md",
+            "、semantic_v4.md、semantic_v5.md 或 semantic_v6.md",
             file=sys.stderr,
         )
         return 1
-    attempt_limit = {
-        "v3": LOGICAL_ATTEMPT_LIMIT,
-        "v4": LOGICAL_ATTEMPT_LIMIT_V4,
-        "v5": LOGICAL_ATTEMPT_LIMIT_V5,
-    }[suite]
+    if resolved.name != contract.template_name:
+        print(
+            f"suite {suite} 必须使用 {contract.template_name}，"
+            f"拒绝模板 {resolved.name}",
+            file=sys.stderr,
+        )
+        return 1
+    attempt_limit = contract.logical_attempt_limit
 
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     try:
         normalization: list[dict[str, Any]] = []
-        if suite in {"v4", "v5"}:
+        if suite in {"v4", "v5", "v6"}:
             cases, turns, expected = load_calibration_cases_v4(EVALS_ROOT)
             normalization = historical_mock_normalization_report(EVALS_ROOT)
         else:
@@ -1042,9 +1229,7 @@ async def _run(args: argparse.Namespace) -> int:
             seed=args.seed,
             repeats=5,
             template_path=resolved,
-            verdict_parser=(
-                parse_structured_judge_response if suite == "v5" else None
-            ),
+            verdict_parser=contract.verdict_parser,
         )
         synthetic = await calibrate_contrasts(
             cases,
@@ -1077,10 +1262,18 @@ async def _run(args: argparse.Namespace) -> int:
             "refusal_error": None,
             "passed": False,
         }
-        if suite in {"v4", "v5"}:
+        if suite in {"v4", "v5", "v6"}:
             document["historical_mock_normalization"] = normalization
+        # v5 raw 报告字段已经冻结为 structured_atoms；v5 契约的新名字只留在
+        # 表驱动映射中，v6 才使用 structured_atoms_v6。
         document["judge_mode"] = (
-            "structured_atoms" if suite == "v5" else "single_label"
+            "structured_atoms" if suite == "v5" else contract.judge_mode
+        )
+        document["judge_contract"] = _judge_contract_report(
+            suite,
+            contract,
+            resolved,
+            expected_collection_sha256,
         )
         if synthetic["passed"] and not args.synthetic_only:
             try:
@@ -1147,9 +1340,13 @@ async def _run(args: argparse.Namespace) -> int:
             TD448_CONTRASTS_PATH.read_bytes()
         ).hexdigest(),
     }
-    if suite in {"v4", "v5"}:
+    if suite in {"v4", "v5", "v6"}:
         document["fixture_files_sha256"][TD448_V4_CONTRASTS_PATH.name] = (
             hashlib.sha256(TD448_V4_CONTRASTS_PATH.read_bytes()).hexdigest()
+        )
+    if suite == "v6":
+        document["fixture_files_sha256"][TD448_V6_CONTRASTS_PATH.name] = (
+            hashlib.sha256(TD448_V6_CONTRASTS_PATH.read_bytes()).hexdigest()
         )
     if document["total_logical_attempts"] > attempt_limit:
         print("逻辑 judge 尝试超过授权上限", file=sys.stderr)
@@ -1174,15 +1371,16 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--template",
         default=None,
-        help="judge_prompts 下的候选模板名（默认按 --suite 选 v3/v4/v5）",
+        help="judge_prompts 下的候选模板名（默认按 --suite 契约选择）",
     )
     parser.add_argument(
         "--suite",
-        choices=["v3", "v4", "v5"],
+        choices=["v3", "v4", "v5", "v6"],
         default="v3",
         help=(
             "校准套件：v3（26 条，上限 225）、v4（33 条，上限 275）"
-            "或 v5（33 条结构化派生，上限 360）"
+            "、v5（33 条结构化派生，上限 360）"
+            "或 v6（33 条双桶结构化派生，上限 360）"
         ),
     )
     parser.add_argument("--collected", help="冻结 refusal collected JSON")
@@ -1191,7 +1389,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "冻结 collected 原始字节 SHA-256；默认 v3/v4 使用旧快照、"
-            "v5 使用 TD-469 新快照，可显式传入以复现历史运行"
+            "v5/v6 使用 TD-469 新快照，可显式传入以复现历史运行"
         ),
     )
     parser.add_argument("--reports-dir", default=str(EVALS_ROOT / "reports"))
