@@ -31,6 +31,7 @@ from app.harness.audit import AuditSink
 from app.harness.capabilities import (
     CapabilityKind,
     CapabilityPlan,
+    finds_assistant_execution_claim,
     finds_fabricated_execution,
 )
 from app.harness.chat_tools import KB_SEARCH, TurnToolState, build_turn_tools
@@ -38,6 +39,7 @@ from app.harness.contracts import (
     AgentEvent,
     AgentEventType,
     GuardResult,
+    Intent,
     StopReason,
     TenantContext,
     ToolCall,
@@ -54,6 +56,12 @@ from app.harness.ref_finalize import (
 )
 from app.harness.ref_semantics import RefSemanticChecker
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
+from app.harness.request_plan import (
+    OPERATION_UNAVAILABLE_TEXT,
+    CapabilitySnapshot,
+    capability_snapshot,
+    fixed_response,
+)
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
@@ -122,6 +130,11 @@ class FastPathLoop:
         self._turn_timeout_s = turn_timeout_s
         self._retrieve_timeout_s = retrieve_timeout_s
 
+    def routing_capabilities(self, ctx: TenantContext) -> CapabilitySnapshot:
+        """由实际回合工具声明派生路由能力，无资料访问或外部调用。"""
+
+        return capability_snapshot(build_turn_tools(retriever=self._retriever, state=TurnToolState()), ctx)
+
     async def run(
         self,
         *,
@@ -136,6 +149,7 @@ class FastPathLoop:
         history: list[dict[str, str]] | None = None,
         capability: CapabilityPlan | None = None,
         success_stop_reason: StopReason | None = None,
+        request_intent: Intent | None = None,
     ) -> AsyncIterator[AgentEvent]:
         """执行一个快路径回合；产出 SSE 事件（类型化 AgentEvent）。
 
@@ -162,6 +176,12 @@ class FastPathLoop:
             if permissions is not None
             else frozenset({"campus.chat.use", "campus.nav"}),
         )
+        if request_intent is not None:
+            response = fixed_response(request_intent, capability_snapshot(registry, ctx))
+            capability = (CapabilityPlan(
+                id="request_fixed", kind=CapabilityKind.UNSUPPORTED,
+                display_name="当前请求", phase="", fallback_text=response,
+            ) if response is not None else None)
         evidence: list[ChatEvidence] = []
         yielded_any_delta = False
         first_token_ms: int | None = None
@@ -434,7 +454,7 @@ class FastPathLoop:
                 llm_messages.append(
                     LlmMessage(role="system", content=capability.readonly_directive)
                 )
-            for m in (history or []):
+            for m in ([] if request_intent is not None else history or []):
                 llm_messages.append(LlmMessage(role=m["role"], content=m["content"]))
             llm_messages.append(LlmMessage(role="user", content=prompt))
             request = LlmRequest(messages=llm_messages)
@@ -447,13 +467,14 @@ class FastPathLoop:
             )
 
             def _write_claim_block(text: str) -> GuardResult | None:
-                if finds_fabricated_execution(text):
+                if (finds_assistant_execution_claim(text) if request_intent is not None
+                        else finds_fabricated_execution(text)):
                     return GuardResult(
                         action="block",
                         rule="output.write_claim",
                         severity="high",
                         reason="fabricated_execution_claim",
-                        replacement=capability.fallback_text if capability else "",
+                        replacement=capability.fallback_text if capability else OPERATION_UNAVAILABLE_TEXT,
                     )
                 return None
 
@@ -461,7 +482,7 @@ class FastPathLoop:
                 evidence_count=len(evidence),
                 # TD-469：KB 最终正文整段缓冲，引用定稿后再发布（与写操作同一闸门）。
                 hold_until_final=True,
-                extra_block=_write_claim_block if write_operation else None,
+                extra_block=_write_claim_block if write_operation or request_intent is not None else None,
             )
             guard_terminated = False
             # AI-04：答案全文累计；TD-469 后即「最终可见正文」的定稿前候选。

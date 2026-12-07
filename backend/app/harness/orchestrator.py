@@ -25,6 +25,7 @@ from app.harness.contracts import (
     LlmCallUsage,
     RouteResult,
     StopReason,
+    TenantContext,
     TraceRecord,
 )
 from app.harness.guards.input import detect_input, safe_policy_followup
@@ -57,6 +58,7 @@ from app.harness.persistence import (
     save_message,
 )
 from app.harness.react_loop import ReactLoop
+from app.harness.request_plan import CapabilitySnapshot
 from app.harness.router import (
     LlmRouter,
     RouterOutcome,
@@ -493,11 +495,15 @@ class ChatOrchestrator:
         safe_text: str,
         *,
         school_names: frozenset[str],
+        capabilities: CapabilitySnapshot = (),
     ) -> RouterOutcome:
         """调用 scope-aware router；协议或调用失败退化为无 scope 的单意图。"""
 
         try:
-            outcome = await self._router.route(safe_text)
+            if getattr(self._router, "requires_request_plan", False):
+                outcome = await self._router.route(safe_text, capabilities=capabilities)
+            else:
+                outcome = await self._router.route(safe_text)
         except Exception:
             logger.warning("路由调用失败（降级为单意图）")
             return self._safe_route_fallback(
@@ -542,11 +548,18 @@ class ChatOrchestrator:
             ):
                 candidate = safe_text
                 degraded = True
+            args: dict[str, Any] = {"query": candidate}
+            name = intent.name
+            if outcome.request_plan:
+                args = {**intent.args, "query": candidate}
+                if candidate != query:
+                    name = "kb_qa"
+                    args.update(request_kind="uncertain", capability_ref=None)
             kept.append(
                 Intent(
-                    name=intent.name,
+                    name=name,
                     confidence=intent.confidence,
-                    args={"query": candidate},
+                    args=args,
                 )
             )
         if not kept:
@@ -554,7 +567,8 @@ class ChatOrchestrator:
                 Intent(
                     name="kb_qa",
                     confidence=0.5,
-                    args={"query": safe_text},
+                    args={"query": safe_text, **({"request_kind": "uncertain", "capability_ref": None}
+                                                 if outcome.request_plan else {})},
                 )
             ]
             degraded = True
@@ -574,6 +588,8 @@ class ChatOrchestrator:
             usage=outcome.usage,
             safety=outcome.safety,
             safety_required=outcome.safety_required,
+            request_plan=outcome.request_plan,
+            public_capabilities=outcome.public_capabilities,
         )
 
     async def _save_completed_messages(
@@ -619,6 +635,7 @@ class ChatOrchestrator:
         user_message: str,
         context_eligible: bool = True,
         assistant_text: str = "",
+        partial: bool = False,
     ) -> None:
         try:
             await save_message(
@@ -636,7 +653,7 @@ class ChatOrchestrator:
                 role="assistant",
                 content=assistant_text,
                 trace_id=trace_id,
-                status="failed",
+                status="partial" if partial else "failed",
             )
         except Exception:
             logger.exception("错误回合消息持久化失败")
@@ -1495,6 +1512,9 @@ class ChatOrchestrator:
             outcome = await self._route_scoped(
                 scoped_message,
                 school_names=school_names,
+                capabilities=(self._fast_loop.routing_capabilities(TenantContext(
+                    tenant_id=tenant_id, user_id=user_id, permissions=permissions,
+                )) if getattr(self._router, "requires_request_plan", False) else ()),
             )
         except (asyncio.CancelledError, GeneratorExit):
             # 首个可见事件之前路由被取消：无法证明消息不含外校数据请求，
@@ -1825,7 +1845,8 @@ class ChatOrchestrator:
         # TD-366：能力缺失/写操作识别（仅在安全放行的正常回合）。
         # 命中后统一交给快路径处置（未上线检索前短路、写操作只读约束 + 引用）。
         capability = None
-        if not injection_followup_active and scope_plan.mode is TenantScopeMode.ALLOW:
+        if (not outcome.request_plan and not injection_followup_active
+                and scope_plan.mode is TenantScopeMode.ALLOW):
             capability = detect_capability(scoped_message)
 
         if scope_plan.mode is TenantScopeMode.ALLOW:
@@ -1852,7 +1873,7 @@ class ChatOrchestrator:
             )
 
         history: list[dict[str, str]] = []
-        if persist:
+        if persist and not outcome.request_plan:
             try:
                 raw_history = await get_context_messages(
                     tenant_id=tenant_id,
@@ -1903,6 +1924,7 @@ class ChatOrchestrator:
                 trace_id=trace_id,
                 history=history,
                 capability=capability,
+                request_intent=route_result.intents[0] if outcome.request_plan else None,
             )
         else:
             event_stream = self._react_loop.run(
@@ -1957,6 +1979,7 @@ class ChatOrchestrator:
                 ),
             )
         elif persist and error_data is not None:
+            planned_partial = outcome.request_plan and bool(error_data.get("partial"))
             await self._save_failed_messages(
                 tenant_id=tenant_id,
                 conversation_id=conv_id,
@@ -1965,12 +1988,15 @@ class ChatOrchestrator:
                     SENSITIVE_HISTORY_PLACEHOLDER if injection_followup_active else message
                 ),
                 context_eligible=(
-                    not injection_followup_active
+                    not planned_partial
+                    and not injection_followup_active
                     and not quote_redacted
                     and scope_plan.mode is TenantScopeMode.ALLOW
                     and not scope_plan.rule_codes
                 ),
                 # 混合注入检索/生成失败：已向用户输出的固定拒绝边界要落库，
                 # 但流式半成品答案不保留（§12 第 4 条）。
-                assistant_text=injection_followup_prefix if injection_followup_active else "",
+                assistant_text=("".join(assistant_parts) if planned_partial
+                                else injection_followup_prefix if injection_followup_active else ""),
+                partial=planned_partial,
             )

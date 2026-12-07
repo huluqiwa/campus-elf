@@ -17,7 +17,8 @@ from app.kb.embedding import TEIEmbedder
 
 
 def build_chat_loop(
-    settings: Settings, *, trace_sink: TraceSink, llm_port: LlmPort | None
+    settings: Settings, *, trace_sink: TraceSink, llm_port: LlmPort | None,
+    router_prompt_version: str = "v5",
 ) -> ChatOrchestrator:
     """按 Settings 构建统一对话编排器（create_app 缺省装配入口）。
 
@@ -74,7 +75,7 @@ def build_chat_loop(
         max_retrievals=settings.react_max_retrievals,
         token_budget=settings.react_token_budget,
     )
-    router = LlmRouter(llm_port=llm_port, prompt_registry=registry)
+    router = LlmRouter(llm_port=llm_port, prompt_registry=registry, prompt_version=router_prompt_version)
     return ChatOrchestrator(
         router=router,
         fast_loop=fast_loop,

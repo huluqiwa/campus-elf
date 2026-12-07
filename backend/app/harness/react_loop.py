@@ -65,6 +65,7 @@ from app.harness.ref_finalize import (
 )
 from app.harness.ref_semantics import RefSemanticChecker
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
+from app.harness.request_plan import capability_snapshot, execution_registry, planned_capability
 from app.harness.router import RouterOutcome
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
@@ -213,11 +214,19 @@ class ReactLoop:
             raise ValueError("ReAct 需要非空路由结果")
         intents = route_result.intents
         multi_intent = len(intents) > 1
+        request_capabilities = capability_snapshot(
+            build_turn_tools(retriever=self._retriever, state=TurnToolState()),
+            TenantContext(tenant_id=tenant_id, user_id=user_id,
+                          permissions=permissions if permissions is not None
+                          else frozenset({"campus.chat.use", "campus.nav"})),
+        ) if route.request_plan else ()
         intent_caps: list[CapabilityPlan | None] = [
+            planned_capability(intent, request_capabilities, index)
+            if route.request_plan else
             detect_capability(str(intent.args.get("query", "")))
             if isinstance(intent.args, dict)
             else None
-            for intent in intents
+            for index, intent in enumerate(intents)
         ]
         unsupported_indices = frozenset(
             index
@@ -231,7 +240,7 @@ class ReactLoop:
         )
         # 多意图写请求不进入模型生成：写意图使用确定性办理话术，其余意图照常
         # 检索/生成。这样从结构上杜绝“模型声称已执行”，也避免按文本猜句子误伤 KB。
-        deterministic_write_indices = write_indices if multi_intent else frozenset()
+        deterministic_write_indices = write_indices if multi_intent or route.request_plan else frozenset()
         fallback_indices = unsupported_indices | deterministic_write_indices
         generation_indices = [
             index for index in range(len(intents)) if index not in fallback_indices
@@ -261,7 +270,7 @@ class ReactLoop:
             prefetch_queries, self._max_retrievals
         )
         generation_question = message
-        if fallback_indices:
+        if fallback_indices or route.request_plan:
             supported_queries = [
                 str(intents[index].args.get("query", ""))
                 for index in generation_indices
@@ -278,7 +287,6 @@ class ReactLoop:
         recorder = TraceRecorder(self._trace_sink)
         state = TurnToolState()
         registry = build_turn_tools(retriever=self._retriever, state=state)
-        executor = ToolExecutor(registry, trace=recorder, audit=self._audit_sink)
         ctx = TenantContext(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -286,6 +294,9 @@ class ReactLoop:
             if permissions is not None
             else frozenset({"campus.chat.use", "campus.nav"}),
         )
+        if route.request_plan:
+            registry = execution_registry(registry, ctx, intents)
+        executor = ToolExecutor(registry, trace=recorder, audit=self._audit_sink)
         budget = TurnBudget(
             max_decisions=self._max_decisions,
             max_tool_calls=self._max_tool_calls,
@@ -642,9 +653,19 @@ class ReactLoop:
                 )
                 if not evidence:
                     if unavailable_queries:
+                        fixed_parts: list[str] = []
+                        if route.request_plan:
+                            for index in sorted(fallback_indices):
+                                plan = intent_caps[index]
+                                if plan is not None:
+                                    fixed_parts.append(_capability_section(plan))
+                        if fixed_parts:
+                            first_token_ms = elapsed_ms()
+                            yielded_any_delta = True
+                            yield event(AgentEventType.DELTA, {"text": "".join(fixed_parts)})
                         yield event(AgentEventType.ERROR, {
                             "code": "RETRIEVAL_FAILED", "message": RETRIEVAL_FAILED_TEXT,
-                            "retryable": True, "partial": False,
+                            "retryable": True, "partial": bool(fixed_parts),
                         })
                         await self._flush_audit()
                         await self._flush_guards()
@@ -723,6 +744,9 @@ class ReactLoop:
                         )
                     )
                 for m in (history or []):
+                    if route.request_plan:
+                        # 历史未经过本轮计划校验，不补回此前排除的操作/能力。
+                        continue
                     content = str(m["content"])
                     role = str(m["role"])
                     historical_capability = (
@@ -776,7 +800,7 @@ class ReactLoop:
                     )
                 return None
 
-            isolate_multi_write = multi_intent and bool(write_indices)
+            isolate_multi_write = route.request_plan or (multi_intent and bool(write_indices))
             sentinel = StreamSentinel(
                 evidence_count=len(evidence),
                 # TD-469：KB 最终正文整段缓冲到引用定稿后再发布（写操作/多写隔离

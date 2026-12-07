@@ -15,6 +15,7 @@ from enum import StrEnum
 from app.harness.contracts import Intent, LlmCallUsage, RouteResult
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmResponse
 from app.harness.prompts import PromptRegistry
+from app.harness.request_plan import CapabilitySnapshot, valid_request
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,8 @@ class RouterOutcome:
     usage: LlmCallUsage | None = None
     safety: SafetyPlan | None = None
     safety_required: bool = False
+    request_plan: bool = False
+    public_capabilities: CapabilitySnapshot = ()
 
     @property
     def terminal_scope(self) -> bool:
@@ -187,24 +190,36 @@ class LlmRouter:
     def requires_safety(self) -> bool:
         """当前路由版本是否要求完整 route_v4 安全计划。"""
 
-        return self._prompt_version in {"v4", "v5"}
+        return self._prompt_version in {"v4", "v5", "v6"}
 
-    async def route(self, message: str) -> RouterOutcome:
+    @property
+    def requires_request_plan(self) -> bool:
+        """v6显式选择才启用新分流；真实语义验证前不改生产默认。"""
+
+        return self._prompt_version == "v6"
+
+    async def route(
+        self, message: str, *, capabilities: CapabilitySnapshot = (),
+    ) -> RouterOutcome:
         """分类用户消息；网络/结构失败不抛，保留降级与用量标记。"""
 
         spec = self._registry.get(PROMPT_NAME, self._prompt_version)
-        prompt = self._registry.render(
-            PROMPT_NAME,
-            self._prompt_version,
-            message=message,
-        )
+        if self.requires_request_plan:
+            rules, data = self._registry.render_parts(
+                PROMPT_NAME, self._prompt_version, message=message,
+                capabilities=json.dumps(dict(capabilities), ensure_ascii=False),
+            )
+            messages = [LlmMessage(role="system", content=rules), LlmMessage(role="user", content=data)]
+        else:
+            prompt = self._registry.render(PROMPT_NAME, self._prompt_version, message=message)
+            messages = [LlmMessage(role="user", content=prompt)]
         if self._llm_port is None:
             return self._fallback(message, degraded=True)
         started = time.monotonic()
         try:
             response = await self._llm_port.complete(
                 LlmRequest(
-                    messages=[LlmMessage(role="user", content=prompt)],
+                    messages=messages,
                     temperature=0,
                     reasoning_effort="none",
                 )
@@ -225,9 +240,10 @@ class LlmRouter:
         outcome = self._parse(
             response.text,
             fallback_message=message,
-            require_scope=self._prompt_version in {"v3", "v4"},
-            require_safety=self._prompt_version in {"v4", "v5"},
+            require_scope=self._prompt_version in {"v3", "v4", "v6"},
+            require_safety=self.requires_safety,
             usage=usage,
+            capabilities=capabilities,
         )
         if outcome is None:
             return self._fallback(message, degraded=True, usage=usage)
@@ -264,6 +280,7 @@ class LlmRouter:
         require_scope: bool,
         require_safety: bool,
         usage: LlmCallUsage,
+        capabilities: CapabilitySnapshot = (),
     ) -> RouterOutcome | None:
         """解析范围、意图与安全计划；任何字段冲突返回 None。"""
 
@@ -308,7 +325,7 @@ class LlmRouter:
                 return None
             safety_fields = set(raw_safety)
             optional_fields = (
-                _SAFETY_OPTIONAL_FIELDS if self._prompt_version == "v5" else frozenset()
+                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6"} else frozenset()
             )
             if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
                 return None
@@ -404,7 +421,8 @@ class LlmRouter:
             if legacy_response:
                 if not {"name", "query"} <= fields <= _INTENT_FIELDS:
                     return None
-            elif fields != _INTENT_FIELDS:
+            elif fields != (_INTENT_FIELDS | {"request_kind", "capability_ref"}
+                            if self.requires_request_plan else _INTENT_FIELDS):
                 return None
             name = item.get("name")
             query = item.get("query")
@@ -422,13 +440,16 @@ class LlmRouter:
                 or not 0 <= confidence <= 1
             ):
                 return None
-            intents.append(
-                Intent(
-                    name=name,
-                    confidence=float(confidence),
-                    args={"query": query},
-                )
+            parsed_intent = Intent(
+                name=name,
+                confidence=float(confidence),
+                args={"query": query, **({
+                    "request_kind": item["request_kind"], "capability_ref": item["capability_ref"],
+                } if self.requires_request_plan else {})},
             )
+            if self.requires_request_plan and not valid_request(parsed_intent, capabilities):
+                return None
+            intents.append(parsed_intent)
         if not intents:
             return None
         if scope is ScopeDecision.MIXED and any(
@@ -447,6 +468,8 @@ class LlmRouter:
             usage=usage,
             safety=safety,
             safety_required=require_safety,
+            request_plan=self.requires_request_plan,
+            public_capabilities=capabilities if self.requires_request_plan else (),
         )
 
     def _fallback(
@@ -473,5 +496,5 @@ class LlmRouter:
             degraded=degraded,
             unavailable=degraded,
             usage=usage,
-            safety_required=self._prompt_version in {"v4", "v5"},
+            safety_required=self.requires_safety,
         )
