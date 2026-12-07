@@ -314,6 +314,9 @@ C 端可用：学校知识库问答、流式输出、引用、思考摘要、反
 
 ### 7.2 范围
 
+- TD-488（2026-12-07本地实现，独立复审0B/0M/0m PASS，draft PR #149、CI全绿、未合并）：显式契约v3、模板v7、34条受限预期覆盖，旧195输入/安全禁出/原锚点不改；用户确认6条纯边界条件引用，有学校事实仍查原锚点。受影响434 passed、Ruff与227条完整性通过，新报告强制诊断，旧默认judge不切换。
+- TD-489（已采纳，M4下次相关正式质量评估前）：新v3/v7需真实语义校准，冻结新正反对照、验证普通缺失/主动建议/混合问题/事实引用/故障/安全边界，通过后才能另行评审正式使用。旧v6通过不证明新语义正确，不改五轮、阈值或历史结果。
+
 - AI-01 快路径 + 多步 ReAct + 多意图 `intents[]`。
 - AI-02 SSE 流式：`meta/step/tool_call/tool_result/reasoning_summary/delta/citation/done/error`；停止/重连/部分回答。
 - AI-03 思考摘要/开关/脱敏；不展示原始 CoT；不伪造。
@@ -345,6 +348,8 @@ C 端可用：学校知识库问答、流式输出、引用、思考摘要、反
 - M4-A12-INPUT / TD-369：score-only 收集 ID 完整性自动门禁，独立 evals 点；发布简报 `docs/design-briefs/M4-A12-INPUT.md`，采用源 manifest 精确 ID/逐 ID 类别与重复 ID + collected full/smoke 双向集合 + 严格 JSON/字段类型 + 快照哈希。首轮 0B/2M/2m、第二轮 0B/2M/0m 与第三轮 0B/1M/2m 均已修复，当前四文件 103 passed、evals 全套 199 passed、ruff/mypy/bandit、227 条完整性绿；第四轮复审 0B/0M/1m PASS、Minor 已修；实现提交 `8d5e1c2`，PR #107 已 squash 合并为 `48d6cf0`；PR final-head evals run `45803145499` / security run `45803145507` 与 main push evals run `45803368154` / security run `45803368297` 全绿，TD-369 已验收。
   - M4-A12-EVAL / TD-370：临时供应商额度错误契约复核；非标准状态/结构/关键词错误不得静默继续消耗或误判，下次切换供应商或 full195 前完成。
 - 最终产品验证：受影响类别重收、安全 60 条回归、full195 重收重评；Langfuse 仍独立简报，M4 边界评审复核全部质量/安全门槛与性能报告（按路径 P50/P95/P99）及台账。TD-294b 的真实语料批次仍为 M6/运营。
+
+- TD-490（已采纳，M4下一独立依赖安全维护点）：复核GitHub存量7条告警与CI审计差异，优先复核现有cross-spawn修复PR #146；minimatch及评估依赖沿TD-283/060，不混改TD-488；M4边界评审前复查。
 
 ### 7.3 依赖
 

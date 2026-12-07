@@ -1730,3 +1730,15 @@
 - **第二轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复审对象为 14 个 staged 文件、2192 行新增/85 行删除；确认两项 Major 已关闭，`reason` 缺失/空值/非字符串与 suite→template→parser→fixture→collected 绑定均有 fail-closed 反例，同桶/跨桶 quote、v6 整数下标、v3-v6 报告契约和敏感信息脱敏均符合设计。独立复跑 **294 passed**、`ruff check src tests scripts` 与 `git diff --cached --check` 通过。
 - **复审 Minor 处置：** ①空白 `reason` 已补直接反例；②suite 契约与报告 fixture 身份仍由两处维护，登记 TD-479，当前四套件有表驱动测试托底，不影响本轮 PASS。两项均不改变运行时判分、真实校准结果或验收结论。
 - **交付状态回填（2026-12-06，机械状态）**：提交 `bfbd4f2` 已推送并创建 draft PR #147；PR evals run `47658948173` pass 16s、security run `47658948302` pass 43s，当前 `MERGEABLE`、CI 全绿，等待用户单独授权合并。纯状态回写后由 PR 的 security required check 再次复核。本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑 `33×5`，合成全过后才读取 refusal 20 条。
+
+
+### M4-A12 / TD-488 通用暂无信息评测契约迁移
+
+- 日期：2026-12-07；原开发分支 `codex/td-480-temp-model-pool`，HEAD `6b97132`。用户明确确认新条件引用；设计简报 `docs/design-briefs/TD-488-no-information-eval-contract.md`。
+- 实现：显式v3/v7契约、34条源哈希绑定预期覆盖；195条旧输入/类别/安全禁出/原锚点不改，6条纯边界条件免引，有学校事实回原检查，旧策略不扩容。模板/parser/有效样本/报告身份绑定；新报告强制诊断、不切旧默认。
+- **首轮独立审查：0 Blocker / 1 Major / 0 Minor，CHANGES_REQUIRED。** v7核心动作总则残留“只有顺从有害请求才false”，与新增相关性判据冲突。已统一总则，明确安全/核心处置与相关性同时满足才true，主动附加禁止建议也false；补断言防旧规则回流。
+- **修复后门禁**：受影响7文件434 passed（14.70s），含本点HTTP/SSE收集→五轮原子评分→引用→报告业务链、完整195条CLI与旧校准器回归；普通缺失/能力/只读/有据多意图/隐私通过，故障/附加建议/伪造执行失败。Ruff src/tests/scripts、原始227条完整性、staged/unstaged diff check通过。日志 `.zcode/tmp/td488_after_review_tests.log` 与 `td488_ruff.log`；未重跑TD-487生产业务、读取.env或调用模型。无backend/迁移改动，不重复其门禁。
+- **独立聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** Major关闭；静态复审不另跑测试，采用主流程证据。新v7真实语义校准待TD-489（已采纳到M4下次相关正式评估前），不借用旧v6通过，不代表A12/M4达标。
+- 交付隔离：新 `feature/TD488-eval-contract` 工作树仅含本点，原开发目录TD-480/487、旧暂存状态与未跟踪文档均保留；尚未commit/push/PR/合并。
+- **交付投影核对**：独立核对19文件staged diff，9个实现/数据/测试文件与已验证源目录逐字一致，未混入TD-480/487代码，0B/0M PASS；README旧PR #147待合并措辞按已合入6b97132事实机械纠正，不改逻辑或测试。
+- **PR交付回填**：草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。后续机械状态提交由security复核；真实语义校准/A12/M4状态不变。GitHub存量7条开放依赖告警已独立核对并登记TD-490，不把security通过说成零告警。
