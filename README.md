@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-**TD-490 / PR #146安全复核（2026-12-07启动，12-08独立审查PASS）**：cross-spawn锁升级7.0.6→7.1.2覆盖3项Windows注入漏洞；9组真实Windows参数/批处理诊断通过。另复现pnpm11 `audit --ignore`只写配置即退出造成CI假绿，现将原TD-325单条豁免显式放workspace配置、CI运行普通audit；旧锁真正扫描失败（1 critical/2 high），新锁高危清零（仍有2 moderate）。Lint/format/typecheck/build、鉴权客户端28项通过；登录mock首跑5 passed/1导航超时，保持断言串行复测6 passed（4.1m）；独立审查0B/0M/2Minor PASS（Minor已修），待更新PR CI，不宣称全部告警清零；TD-488已合并，TD-489真实校准未执行。
+**TD-490 / PR #146（2026-12-08，实现与独立审查通过）**：cross-spawn7.0.6→7.1.2覆盖3项Windows注入；修复pnpm11 audit --ignore只写配置不扫描的CI假绿，原TD-325单条豁免显式维护，普通audit旧锁拒绝/新锁通过。Windows9场景、auth客户端28项、登录mock串行6项及静态门禁通过；首跑1个导航超时记录保留归TD-189。独立审查0B/0M/2Minor PASS，两项机械修正已完成。实施提交a6154a0已更新现有PR #146；frontend run47861669664全量单元327 passed（124+203）、E2E 193 passed；security run47861669706成功并真正扫描，剩余2 moderate。PR未合并，未获本PR单独合并授权。 TD-488已合并，TD-489真实校准仍未执行，A12/M4未验收。
 
 **TD-488已合并交付（2026-12-07）**：2026-12-07用户单独授权后，PR #149以squash合并为a398f5260e06526c18e3fb75cb77b90e533f4b7a；远端feature/TD488-eval-contract已删除。合并后main push evals run47856736956与security run47856736741均success。 新契约v3/v7、34条预期覆盖及6条条件引用已交付；旧195输入、安全禁出与原锚点保留。新judge仍仅作诊断，真实语义校准归TD-489，A12/M4未验收。TD-480专项暂停、TD-487原工作与证据保留。
 

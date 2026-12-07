@@ -152,3 +152,7 @@ login-e2e.log及login-e2e-after-audit-fix.log。实际源码包/临时探针在�
 ## 9. 独立审查（2026-12-08）
 
 首轮0 Blocker / 0 Major / 2 Minor，PASS；表格列外说明和handoff过期下一步均已机械修正，TD-325解除动作同步指向显式配置。无实现变更，不重跑测试或复审。测试证据采用主流程，待更新PR #146的CI，不自动合并。完整记录见review-log。
+
+## 10. PR交付状态（2026-12-08）
+
+实施提交a6154a0已更新现有PR #146；frontend run47861669664全量单元327 passed（124+203）、E2E 193 passed；security run47861669706成功并真正扫描，剩余2 moderate。PR未合并，未获本PR单独合并授权。 本轮仅回填状态，最终head检查以GitHub PR为准；不据此宣布所有依赖告警消失或M4完成。
