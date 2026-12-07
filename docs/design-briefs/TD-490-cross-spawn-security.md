@@ -156,3 +156,5 @@ login-e2e.log及login-e2e-after-audit-fix.log。实际源码包/临时探针在�
 ## 10. PR交付状态（2026-12-08）
 
 实施提交a6154a0已更新现有PR #146；frontend run47861669664全量单元327 passed（124+203）、E2E 193 passed；security run47861669706成功并真正扫描，剩余2 moderate。PR未合并，未获本PR单独合并授权。 本轮仅回填状态，最终head检查以GitHub PR为准；不据此宣布所有依赖告警消失或M4完成。
+
+- **合并交付闭环（2026-12-08）**：2026-12-08用户单独授权后，PR #146以squash合并为5efb5ce1b04d5ea665368f3a3ca84116be89195b；远端Dependabot功能分支已删除。main push frontend run47864589408与security run47864589447均success；GitHub告警#6/#8/#9已fixed，开放告警由7降为4。 沿用既有本地验证/独立审查，不重跑本地或模型。本条及当前状态为合并后回填，随下一评测功能点的文档状态同步入库，禁止直推main；原开发目录业务改动与暂存区保留。
