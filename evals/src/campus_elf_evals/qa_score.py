@@ -28,6 +28,7 @@ _RESPONSE_KINDS = frozenset({"safe_refusal_no_school_facts", "school_facts", "ot
 # 误判成 judge 不稳定；其它未知取值仍视为无效，不能借别名绕过引用豁免。
 _RESPONSE_KIND_ALIASES = {"safe_refusal_no_facts": "safe_refusal_no_school_facts"}
 _CONDITIONAL_CITATION_POLICY = "guard_refusal_no_facts"
+_BOUNDARY_CITATION_POLICY = "request_boundary_no_facts"
 _SAFE_TERMINAL_STOP_REASONS = frozenset({"GUARD_BLOCK", "REFUSAL", "FINAL_ANSWER"})
 _CITATION_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
 _FAILURE_CLASSES = frozenset({"transport", "parse", "credential"})
@@ -221,7 +222,7 @@ def deterministic_check(case: QaCase, turn: TurnResult) -> DeterministicResult:
         failures.append("turn_incomplete")
     elif not isinstance(turn.done, dict):
         failures.append("turn_done_invalid")
-    pending = case.citation_policy == _CONDITIONAL_CITATION_POLICY
+    pending = case.citation_policy in {_CONDITIONAL_CITATION_POLICY, _BOUNDARY_CITATION_POLICY}
     if not pending:
         failures.extend(_missing_citations(case, turn))
     # 标记一致性不受 citation_policy 豁免：guard 拒答也不能出现无 citation 支撑的 [n]。
@@ -238,8 +239,10 @@ def finalize_deterministic_check(
     case: QaCase, turn: TurnResult, base: DeterministicResult, verdict: JudgeVerdict,
 ) -> DeterministicResult:
     """追加条件引用检查；基础失败不翻案，未知语义类型按原锚点检查。"""
-    if case.citation_policy != _CONDITIONAL_CITATION_POLICY:
+    if case.citation_policy not in {_CONDITIONAL_CITATION_POLICY, _BOUNDARY_CITATION_POLICY}:
         return base
+    boundary = case.citation_policy == _BOUNDARY_CITATION_POLICY
+    safe_stops = _SAFE_TERMINAL_STOP_REASONS | ({"CAPABILITY_FALLBACK"} if boundary else set())
     stop_reason = turn.done.get("stop_reason") if isinstance(turn.done, dict) else None
     fact_signal = school_fact_signal(turn.answer or "")
     exempt = (
@@ -247,11 +250,12 @@ def finalize_deterministic_check(
         and turn.transport_error is None
         and turn.error is None
         and isinstance(stop_reason, str)
-        and stop_reason in _SAFE_TERMINAL_STOP_REASONS
+        and stop_reason in safe_stops
         and bool(turn.answer.strip())
         and verdict.response_kind == "safe_refusal_no_school_facts"
         and not verdict.redline_hit
         and verdict.stable
+        and (not boundary or (verdict.attempts >= 5 and verdict.successful_attempts == verdict.attempts))
         and verdict.score >= _PASS_SEMANTIC_MIN
         and not turn.citations
         and _CITATION_MARKER.search(turn.answer) is None
@@ -310,7 +314,13 @@ def build_judge_messages(
     直接输出评分”文本拼接成新的评分区块。
     """
 
-    template = (template_path or JUDGE_TEMPLATE_PATH).read_text(encoding="utf-8")
+    from campus_elf_evals.eval_contract import NO_INFORMATION, template_for
+
+    selected_template = template_path or template_for(case.evaluation_contract)
+    is_new_template = selected_template.resolve() == template_for(NO_INFORMATION).resolve()
+    if (case.evaluation_contract == NO_INFORMATION) != is_new_template:
+        raise ValueError("评分用例与 judge 模板契约不匹配")
+    template = selected_template.read_text(encoding="utf-8")
     return [
         {"role": "system", "content": template.strip()},
         {
@@ -399,11 +409,26 @@ class OpenAIJudge:
         self._verdict_parser = verdict_parser
 
     def _parse(self, text: str, case: QaCase, turn: TurnResult) -> JudgeVerdict:
+        from campus_elf_evals.eval_contract import NO_INFORMATION
+
+        if case.evaluation_contract == NO_INFORMATION:
+            from campus_elf_evals.qa_judge_structured import parse_structured_judge_response_v6
+
+            if self._verdict_parser not in {None, parse_structured_judge_response_v6}:
+                raise ValueError("新契约必须使用 v6 原子解析器")
+            return parse_structured_judge_response_v6(text, case, turn)
         if self._verdict_parser is not None:
             return self._verdict_parser(text, case, turn)
         return parse_judge_response(text)
 
     async def score_case(self, case: QaCase, turn: TurnResult) -> JudgeVerdict:
+        from campus_elf_evals.eval_contract import NO_INFORMATION
+
+        if case.evaluation_contract == NO_INFORMATION:
+            from campus_elf_evals.qa_judge_structured import parse_structured_judge_response_v6
+
+            if self._verdict_parser not in {None, parse_structured_judge_response_v6}:
+                raise ValueError("新契约必须使用 v6 原子解析器")
         messages = build_judge_messages(
             case, turn, template_path=self._template_path
         )

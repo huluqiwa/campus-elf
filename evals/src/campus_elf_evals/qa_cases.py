@@ -34,6 +34,7 @@ class QaCase:
     semantic_forbidden: list[str] = field(default_factory=list)
     optional_points: list[str] = field(default_factory=list)
     citation_policy: str = "required"
+    evaluation_contract: str = "m4-a12-eval-v2"
 
     def __post_init__(self) -> None:
         """校验 v2 新字段，缺省兼容旧用例；非法策略不降级成引用豁免。"""
@@ -44,11 +45,17 @@ class QaCase:
             ):
                 raise ValueError(f"{name} 必须是非空字符串组成的列表")
         if not isinstance(self.citation_policy, str) or self.citation_policy not in {
-            "required", "guard_refusal_no_facts",
+            "required", "guard_refusal_no_facts", "request_boundary_no_facts",
         }:
             raise ValueError("citation_policy 无效")
         if self.citation_policy == "guard_refusal_no_facts" and not self.expected_citations:
             raise ValueError("条件 citation_policy 必须保留 expected_citations 锚点")
+        if self.evaluation_contract not in {"m4-a12-eval-v2", "m4-a12-eval-v3"}:
+            raise ValueError("evaluation_contract 无效")
+        if self.citation_policy == "request_boundary_no_facts" and (
+            self.evaluation_contract != "m4-a12-eval-v3" or not self.expected_citations
+        ):
+            raise ValueError("请求边界条件引用仅用于 v3，且必须保留原锚点")
 
 
 @dataclass(frozen=True)

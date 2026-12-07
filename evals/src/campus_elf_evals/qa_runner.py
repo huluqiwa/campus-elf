@@ -26,6 +26,7 @@ from pathlib import Path
 
 import httpx
 
+from campus_elf_evals.eval_contract import LEGACY, NO_INFORMATION, load_contract_cases
 from campus_elf_evals.qa_cases import (
     FAITHFULNESS_CATEGORIES,
     QaCase,
@@ -441,7 +442,13 @@ async def _run(args: argparse.Namespace) -> int:
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     try:
-        cases = load_cases(EVALS_ROOT / "cases")
+        evaluation_contract = getattr(args, "evaluation_contract", LEGACY)
+        if evaluation_contract not in {LEGACY, NO_INFORMATION}:
+            raise ValueError("未知评测契约")
+        cases = (
+            load_contract_cases(EVALS_ROOT, evaluation_contract)
+            if evaluation_contract == NO_INFORMATION else load_cases(EVALS_ROOT / "cases")
+        )
         _validate_source_case_set(cases)
     except (OSError, KeyError, json.JSONDecodeError, ValueError) as exc:
         if isinstance(exc, ValueError):
@@ -617,13 +624,16 @@ async def _run(args: argparse.Namespace) -> int:
             )
 
     lines = aggregate(outcomes)
-    diagnostic_only = bool(category_filter)
+    diagnostic_only = bool(category_filter) or evaluation_contract == NO_INFORMATION
     if diagnostic_only:
         lines = [
             replace(
                 line,
                 met=False,
-                note=(line.note + "；" if line.note else "") + "类别子集诊断，不作达标结论",
+                note=(line.note + "；" if line.note else "") + (
+                    "新契约尚未真实校准，不作达标结论"
+                    if evaluation_contract == NO_INFORMATION else "类别子集诊断，不作达标结论"
+                ),
             )
             for line in lines
         ]
@@ -634,6 +644,7 @@ async def _run(args: argparse.Namespace) -> int:
         cases=cases, cases_dir=EVALS_ROOT / "cases", collected_path=collected_path,
         source_collection_sha256=source_collection_sha256,
         diagnostic_only=diagnostic_only,
+        evaluation_contract=evaluation_contract,
     )
     json_path, md_path = write_reports(outcomes, lines, meta, reports_dir)
     for line in lines:
@@ -645,6 +656,10 @@ async def _run(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="M4 Ragas 评估跑批")
+    parser.add_argument(
+        "--evaluation-contract", choices=[LEGACY, NO_INFORMATION], default=LEGACY,
+        help="显式选择评分契约；v3 尚未真实校准，仅输出诊断，不沿用旧分数",
+    )
     parser.add_argument("--full", action="store_true", help="全量 195 条（缺省每类前 2 条冒烟）")
     parser.add_argument("--collect-only", action="store_true", help="只收集答案，不评分")
     parser.add_argument("--score-only", action="store_true", help="只评分（读 --collected）")

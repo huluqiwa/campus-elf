@@ -1,5 +1,7 @@
 # LLM 评估集（evals/）
 
+**TD-488 / 新契约显式选择**：`qa_runner --evaluation-contract m4-a12-eval-v3` 使用 `semantic_v7.md`、v6原子parser及 `rubric_v3.md`。195条源输入不变，`fixtures/td488_no_information_v3.json` 只覆盖34条冲突预期并绑定源文件/源行哈希；普通缺失不要求渠道或未来计划。原锚点与安全禁出项不删，6条纯边界样本按用户确认条件免引，有事实仍查原锚点。新judge尚未真实校准（TD-489），报告强制诊断、各线met=false；不会输出A12通过。默认v2与TD-448 v3～v6保留历史复现，不能用旧评分判定新行为质量；旧输入、快照、模板、rubric与分数不改。详见 `docs/design-briefs/TD-488-no-information-eval-contract.md`。
+
 > 本目录是 LLM 质量评估的事实来源；Langfuse dataset/experiment 只做观测与对比。
 > 评估独立跑批，不进入 CI 快速门禁；AI 功能完成前必须附评估报告。
 
