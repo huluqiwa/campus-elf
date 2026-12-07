@@ -3,3 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   esbuild: true
+auditConfig:
+  # TD-325: existing exception; pnpm 11 audit --ignore writes config without scanning.
+  ignoreGhsas:
+    - GHSA-fc5q-39xc-vjpf
