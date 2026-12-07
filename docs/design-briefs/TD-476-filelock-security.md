@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-06 |
-| 状态 | 实现完成；独立复审 0 Blocker / 0 Major / 2 Minor PASS 且问题已修复，待 PR 与 CI |
+| 状态 | 已完成；PR #145 已 squash 合并为 `4460806`，PR 与 main push CI 全绿 |
 | 关联功能点 | TD-476：修复 `evals` 传递依赖 `filelock` 的已知漏洞 |
 | 验收引用 | `docs/milestone.md` 的 `M4-DEP-SEC / TD-476`；`AGENTS.md` §3/§6/§7/§10；`.github/workflows/security.yml` 的 evals `pip-audit` 步骤 |
 
@@ -130,4 +130,13 @@ wheel 与哈希，未改 `pyproject.toml`、未增加漏洞忽略项。
   `423 passed in 8.88s`。
 - `uv run ruff check src tests scripts`：`All checks passed!`。
 
-独立复审已完成（0 Blocker / 0 Major / 2 Minor PASS）；PR 与远端 CI 结果待回填。
+独立复审已完成（0 Blocker / 0 Major / 2 Minor PASS，两项 Minor 已修复）。
+
+## 9. 交付闭环
+
+- PR #145（`fix(evals): upgrade vulnerable filelock dependency (TD-476)`）经用户授权以
+  squash 合并为 `4460806`，原分支 `hotfix/TD-476-filelock-20261206` 已删除。
+- PR CI：evals run `47557716166` pass 16s，security run `47557716132` pass 40s。
+- 合并后 main push CI：evals run `47628697748`，security run `47628697782`
+  pass 29s，均全绿。
+- TD-476 已完成；该维护点不改变 A12 评分口径，A12 五线仍未达标，M4 不得退出。

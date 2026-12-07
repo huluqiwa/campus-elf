@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from campus_elf_evals import qa_faithfulness as qf
+from campus_elf_evals.eval_contract import LEGACY, NO_INFORMATION, contract_metadata
 from campus_elf_evals.qa_cases import (
     CLASSIFICATION_CATEGORIES,
     FAITHFULNESS_CATEGORIES,
@@ -188,6 +189,7 @@ def _contract_meta(
     cases_dir: Path,
     collected_path: Path,
     source_collection_sha256: str | None = None,
+    evaluation_contract: str = LEGACY,
 ) -> dict:
     """仅输出版本、文件名和哈希，不复制来源路径、输入或收集内容。"""
     categories = {case.category for case in cases}
@@ -196,11 +198,17 @@ def _contract_meta(
     if {Path(name).stem for name in files} != categories:
         raise ValueError("评估元数据缺少所选类别的用例文件")
     baseline = json.loads(_BASELINE_MANIFEST.read_text(encoding="utf-8"))
+    selected_rows = [asdict(case) for case in sorted(cases, key=lambda case: case.id)]
+    if evaluation_contract == LEGACY:
+        if any(case.evaluation_contract != LEGACY for case in cases):
+            raise ValueError("报告不能把新用例标为旧契约")
+        for row in selected_rows:
+            row.pop("evaluation_contract")  # 旧版有效样本哈希保持原算法。
     selected = json.dumps(
-        [asdict(case) for case in sorted(cases, key=lambda case: case.id)],
+        selected_rows,
         ensure_ascii=False, sort_keys=True, separators=(",", ":"),
     )
-    return {
+    result = {
         "version": EVALUATION_CONTRACT_VERSION,
         "judge_template": {
             "name": JUDGE_TEMPLATE_PATH.name,
@@ -222,6 +230,11 @@ def _contract_meta(
             else hashlib.sha256(collected_path.read_bytes()).hexdigest()
         ),
     }
+    if evaluation_contract == NO_INFORMATION:
+        result.update(contract_metadata(evaluation_contract, cases, cases_dir.parent))
+    elif evaluation_contract != LEGACY:
+        raise ValueError("未知评测报告契约")
+    return result
 
 
 def build_run_meta(
@@ -238,9 +251,14 @@ def build_run_meta(
     collected_path: Path | None = None,
     source_collection_sha256: str | None = None,
     diagnostic_only: bool = False,
+    evaluation_contract: str = LEGACY,
 ) -> dict:
     """报告元数据白名单；正式 CLI 传入完整溯源参数，旧 helper 调用兼容。"""
     supplied = (cases is not None, cases_dir is not None, collected_path is not None)
+    if evaluation_contract not in {LEGACY, NO_INFORMATION}:
+        raise ValueError("未知评测报告契约")
+    if evaluation_contract == NO_INFORMATION and not all(supplied):
+        raise ValueError("新契约报告必须提供完整溯源")
     if any(supplied) and not all(supplied):
         raise ValueError("评估溯源必须同时提供 cases/cases_dir/collected_path")
     meta = {
@@ -253,7 +271,7 @@ def build_run_meta(
             else f"diagnostic-repeat-{judge_repeats}"
         ),
         "mode": mode,
-        "diagnostic_only": diagnostic_only,
+        "diagnostic_only": diagnostic_only or evaluation_contract == NO_INFORMATION,
         "started_at": started_at,
         "duration_s": round(duration_s, 1),
     }
@@ -263,6 +281,7 @@ def build_run_meta(
             cases_dir,
             collected_path,
             source_collection_sha256=source_collection_sha256,
+            evaluation_contract=evaluation_contract,
         )
     return meta
 
@@ -301,6 +320,11 @@ def write_reports(
     meta: dict,
     out_dir: Path,
 ) -> tuple[Path, Path]:
+    contract = meta.get("evaluation_contract")
+    if isinstance(contract, dict) and contract.get("version") == NO_INFORMATION:
+        meta = {**meta, "diagnostic_only": True}
+        lines = [replace(line, met=False, note=(line.note + "；" if line.note else "")
+                         + "新契约未真实校准，仅作诊断") for line in lines]
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     regression = regression_ids(outcomes)

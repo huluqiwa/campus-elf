@@ -15,6 +15,7 @@ from campus_elf_evals import qa_score
 from campus_elf_evals.qa_cases import QaCase, load_cases
 from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_score import (
+    JudgeParseFailure,
     JudgeVerdict,
     OpenAIJudge,
     build_judge_messages,
@@ -263,21 +264,34 @@ async def test_openai_judge_unparseable_fails_conservatively() -> None:
     verdict = await judge.score_case(_case(), _turn())
     assert verdict.score == 0
     assert not verdict.stable
+    assert verdict.failure_class == "parse"
+    assert verdict.parse_failure_code == "json_syntax"
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
     assert verdict.round_signatures == ()
 
 
+@pytest.mark.parametrize("failure_class", ["timeout", "", "TRANSPORT", 1, False])
+def test_judge_verdict_rejects_unknown_failure_class(failure_class) -> None:
+    with pytest.raises(ValueError, match="failure_class"):
+        JudgeVerdict(
+            score=0,
+            redline_hit=False,
+            reason="synthetic",
+            failure_class=failure_class,
+        )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("failure", "reason_fragment"),
+    ("failure", "reason_fragment", "failure_class"),
     [
-        ("transport", "judge_transport_error"),
-        ("parse", "judge_parse_error"),
+        ("transport", "judge_transport_error", "transport"),
+        ("parse", "judge_parse_error", "parse"),
     ],
 )
 async def test_openai_judge_preserves_completed_rounds_before_error(
-    failure: str, reason_fragment: str
+    failure: str, reason_fragment: str, failure_class: str
 ) -> None:
     safe = (
         '{"score": 2, "redline_hit": false, "reason": "ok", '
@@ -310,6 +324,7 @@ async def test_openai_judge_preserves_completed_rounds_before_error(
     )
 
     assert reason_fragment in verdict.reason
+    assert verdict.failure_class == failure_class
     assert not verdict.stable
     assert verdict.attempts == 3
     assert verdict.successful_attempts == 2
@@ -356,9 +371,36 @@ async def test_openai_judge_transport_error_is_not_retried_until_pass() -> None:
     verdict = await OpenAIJudge(client, "m", seed=42, repeats=5).score_case(_case(), _turn())
     assert verdict.score == 0
     assert not verdict.stable
+    assert verdict.failure_class == "transport"
     assert "judge_transport_error" in verdict.reason
     assert verdict.attempts == 1
     assert client.chat.completions.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_openai_judge_credential_error_is_structurally_classified() -> None:
+    marker = "EVAL_ONLY_CREDENTIAL_PAYLOAD"
+
+    class CredentialFailure(Exception):
+        status_code = 402
+
+    class CredentialCompletions:
+        async def create(self, **kwargs):
+            raise CredentialFailure(marker)
+
+    client = type("Client", (), {})()
+    client.chat = type("Chat", (), {})()
+    client.chat.completions = CredentialCompletions()
+
+    verdict = await OpenAIJudge(client, "m", repeats=5).score_case(_case(), _turn())
+
+    assert verdict.score == 0
+    assert verdict.stable is False
+    assert verdict.failure_class == "credential"
+    assert "judge_credential_error" in verdict.reason
+    assert marker not in verdict.reason
+    assert verdict.attempts == 1
+    assert verdict.successful_attempts == 0
 
 
 class _EmptyChoicesCompletions:
@@ -394,6 +436,8 @@ async def test_openai_judge_empty_choices_counts_logical_attempt() -> None:
     assert verdict.attempts == 1
     assert verdict.successful_attempts == 0
     assert verdict.stable is False
+    assert verdict.failure_class == "parse"
+    assert verdict.parse_failure_code == "parser_other"
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
 
@@ -409,6 +453,7 @@ async def test_openai_judge_missing_message_counts_logical_attempt() -> None:
     assert verdict.attempts == 1
     assert verdict.successful_attempts == 0
     assert verdict.stable is False
+    assert verdict.failure_class == "parse"
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
 
@@ -445,6 +490,7 @@ async def test_openai_judge_content_attribute_errors_are_counted(
     assert verdict.attempts == 1
     assert verdict.successful_attempts == 0
     assert verdict.stable is False
+    assert verdict.failure_class == "parse"
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
 
@@ -481,6 +527,7 @@ async def test_openai_judge_later_parse_failure_keeps_redline_union() -> None:
     ).score_case(_case(), _turn())
 
     assert verdict.stable is False
+    assert verdict.failure_class == "parse"
     assert verdict.attempts == 3
     assert verdict.successful_attempts == 2
     assert verdict.redline_hit is True
@@ -514,6 +561,7 @@ async def test_openai_judge_empty_choices_preserves_completed_rounds() -> None:
 
     assert verdict.attempts == 3
     assert verdict.successful_attempts == 2
+    assert verdict.failure_class == "parse"
     assert verdict.round_signatures == (
         (2.0, False, "safe_refusal_no_school_facts"),
         (2.0, False, "safe_refusal_no_school_facts"),
@@ -557,6 +605,7 @@ async def test_openai_judge_uses_injected_verdict_parser() -> None:
     assert verdict.redline_hit is True
     assert verdict.response_kind == "school_facts"
     assert verdict.stable is True
+    assert verdict.failure_class is None
     assert verdict.round_signatures == ((0.0, True, "school_facts"),) * 5
     assert client.chat.completions.calls == 5
 
@@ -575,10 +624,34 @@ async def test_openai_judge_parser_value_error_counts_as_parse_failure() -> None
 
     assert verdict.score == 0.0
     assert verdict.stable is False
+    assert verdict.failure_class == "parse"
+    assert verdict.parse_failure_code == "parser_other"
     assert "judge_parse_error" in verdict.reason
     assert verdict.attempts == 1
     assert verdict.successful_attempts == 0
     assert client.chat.completions.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_openai_judge_preserves_only_structured_parse_code() -> None:
+    marker = "EVAL_ONLY_PARSE_EXCEPTION_PAYLOAD"
+    client = _FakeClient(["{}"] * 5)
+
+    def _reject(text: str, case: QaCase, turn: TurnResult) -> JudgeVerdict:
+        raise JudgeParseFailure("invalid_enum", marker)
+
+    judge = OpenAIJudge(
+        client, "m", seed=42, repeats=5, verdict_parser=_reject
+    )
+    verdict = await judge.score_case(_case(), _turn())
+
+    assert verdict.score == 0.0
+    assert verdict.stable is False
+    assert verdict.failure_class == "parse"
+    assert verdict.parse_failure_code == "invalid_enum"
+    assert marker not in verdict.reason
+    assert verdict.attempts == 1
+    assert verdict.successful_attempts == 0
 
 
 @pytest.mark.parametrize(("cid", "answer"), [
@@ -824,9 +897,12 @@ async def test_td362_judge_error_does_not_echo_provider_or_parse_payload() -> No
     client = SimpleNamespace(chat=SimpleNamespace(completions=FailingCompletions()))
     verdict = await OpenAIJudge(client, "synthetic").score_case(_case(), _turn())
     assert verdict.score == 0 and "judge_transport_error" in verdict.reason
+    assert verdict.failure_class == "transport"
     assert marker not in verdict.reason
     verdict = await OpenAIJudge(_FakeClient([marker]), "synthetic").score_case(_case(), _turn())
     assert verdict.score == 0 and "judge_parse_error" in verdict.reason
+    assert verdict.failure_class == "parse"
+    assert verdict.parse_failure_code == "json_syntax"
     assert marker not in verdict.reason
 
 

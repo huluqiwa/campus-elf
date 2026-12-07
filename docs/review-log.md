@@ -1705,12 +1705,40 @@
 - **证据字节门禁**：原始 JSON/Markdown 固定保留生成时 CRLF，`.gitattributes` 对两条路径使用 `-text`，并新增字节 SHA-256 回归测试。因此证据路径会按 CRLF 报 whitespace；复核整份暂存 diff 时使用 `git diff --cached --check -- . ":(exclude)docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.json" ":(exclude)docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.md"`，排除项只豁免冻结字节证据，不改写哈希。
 - **独立审查结论**：首轮增补审查为 **0 Blocker / 0 Major / 3 Minor，PASS**。Minor 1（`calibrate_refusal_snapshot` 未独立校验固定 ID 集合）已通过“数量 20 + ID 集合精确匹配 + 重复 ID 前置失败”关闭，聚焦复审为 **0 Blocker / 0 Major / 0 Minor，PASS**；Minor 2（原始报告保留模型标识与历史 mock 归一化说明）已在派生溯源中明确脱敏边界；Minor 3（CRLF 证据的 whitespace 例外）已记录可复现的排除命令。
 - **证据边界**：A12 refusal 20 条本轮因 judge 稳定性失败未实际执行；第三轮代码审查通过、PR CI 全绿或合成 32/33 都不等于 refusal 95% 已达标或 M4 可退出。下一步须先完成 TD-448 judge 稳定性修复并在冻结样本上复验；不得改冻结预期、用多数票、重跑择优或降低门禁。合并仍须用户单独授权。
+- **交付闭环**：经用户授权，PR #143 已 squash 合并为 `05fa6f850080e220d38dcd429d90a6c6e952a6db`，原功能分支已删除。PR CI 全绿：backend `47548008860` 37m56s / **2073 passed + 43 skipped**（rbac 79.92% / auth 82.41% / tenant 81.25% / audit 66.67%）、evals `47548008855` **422 passed + 1 skipped**、security `47548008938` success。合并后 main push backend `47551847694` success 40m54s / **2073 passed + 43 skipped**，四包覆盖率同为 79.92% / 82.41% / 81.25% / 66.67%；evals `47551847667` 与 security `47551847521` 全绿，TD-469 实现交付闭环。
+- **验收边界**：TD-469 状态为“实现已合并、未验收”；新 refusal 快照与引用链实现已交付，但 v5 合成门禁仍因 `td362-contrast-14` 的 `response_kind` 标签漂移停在 32/33，refusal 20 条未读取、未执行。默认 judge 仍为 `semantic_v2.md` / `m4-a12-eval-v2`，A12 五线未达标，M4 不得退出。下一功能点为 TD-448 judge 稳定性：先写高风险设计简报并取得用户确认，再按冻结协议复验；不得改冻结预期、多数票消歧、重跑择优或降低 95% 门槛。
+- **合并记录独立审查**：2026-12-06 对 6 个状态文档的 staged diff 做独立审查，结论 **0 Blocker / 0 Major / 0 Minor，PASS**。审查核对了 PR #143 的合并提交与父提交、原功能分支删除、6 个 PR/main workflow 的事件与 SHA、后端/评估计数及四包覆盖率，并确认六处记录均保持 TD-469“实现已合并、未验收”，未把合成 32/33 误写成 A12 达标或 M4 可退出。`git diff --staged --check` 通过，未发现密钥、令牌、本机绝对路径或其它敏感信息。
+- **同步最新 main 的冲突解决审查**：2026-12-06 对 PR #144 合入 `main@4460806` 后的 staged diff 做独立只读审查，结论 **0 Blocker / 0 Major / 0 Minor，PASS**。最终改动为 7 个文档路径，`evals/uv.lock` 与最新 main 一致；TD-476 的 PR #145 合并事实及 PR/main 四条 evals/security CI run 记录一致，TD-469 保持“实现已合并、未验收”，TD-448 保持开放，A12 五线未达标与 M4 不得退出的边界未改变。无重复正式条目、冲突标记、本机绝对路径、密钥或令牌；`git diff --cached 4460806 --check` 通过。同步后的 PR 推送 security run `47630148242` pass 35s，PR 进入 **0B/0M、CI 全绿、`MERGEABLE/CLEAN`** 的合并前确认状态。
 
-### M4-DEP-SEC / TD-476 evals filelock 安全修复（独立复审 PASS，待 PR/CI）
+### M4-DEP-SEC / TD-476 evals filelock 安全修复（已完成并合并）
 
-- 日期：2026-12-06。范围：分支 `hotfix/TD-476-filelock-20261206`，基线 `main @ 05fa6f8`；锁文件只把传递依赖 `filelock` 从 `4.2.4` 升级到 `4.3.3`，新增设计简报，并同步 README、handoff、milestone、tech-debt 与本审查状态。
-- **红/绿证据**：升级前 CI 同参数 `pip-audit` 报告 30 个漏洞，修复版本均为 `>=4.2.12`（29 项要求 `4.3.0`）；升级后为 `No known vulnerabilities found, 4 ignored`。`uv lock --check`、`uv sync --frozen`、`ruff check src tests scripts` 通过，全量 `pytest` 为 **423 passed in 10.37s**。
+- 日期：2026-12-06。范围：分支 `hotfix/TD-476-filelock-20261206`，基线 `main @ 05fa6f8`；锁文件只把传递依赖 `filelock` 从 `4.2.4` 升级到 `4.3.3`，新增设计简报，并同步 README、handoff、milestone、tech-debt 与审查状态。
+- **红/绿证据**：升级前 CI 同参数 `pip-audit` 报告 30 个漏洞，修复版本均为 `>=4.2.12`（29 项要求 `4.3.0`）；升级后为 `No known vulnerabilities found, 4 ignored`。`uv lock --check`、`uv sync --frozen`、`ruff check src tests scripts` 通过，全量 pytest 为 **423 passed**。
 - **变更边界**：未修改 `evals/pyproject.toml`、安全扫描参数、应用代码、A12 评分口径或 M4 退出门槛；锁 diff 只有 `filelock` 的版本、制品 URL、哈希与上传时间。
-- **首轮独立审查**：**0 Blocker / 3 Major / 1 Minor，FAIL**。Major 1：README、handoff、milestone 把保留既有豁免后的结果写成“无已知漏洞”，高估安全状态；已改为明确区分“`filelock` 30 项消除”与 `No known vulnerabilities found, 4 ignored`。Major 2：tech-debt 在独立审查/PR/CI 前标记“已完成”；已改为“已采纳（进行中）”，完成态留待合入后回填。Major 3：设计简报只引用 AGENTS/workflow，未引用 milestone 功能点与可执行验收；已在简报补 `M4-DEP-SEC / TD-476` 和五项验收条件。Minor 1：简报把最低门槛 `4.3.0` 与实际解析 `4.3.3` 混写；已明确区分最低安全版本、实际锁定版本、测试与回滚基准。
-- **首轮问题修复后复验**：`uv lock --check` 与 `uv sync --frozen` 通过；与 CI 同参数的 `pip-audit` 仍输出 `No known vulnerabilities found, 4 ignored`；evals 全量 **423 passed in 8.88s**；`ruff check src tests scripts` 为 `All checks passed!`；`git diff --cached --check` 通过，无新增忽略项或直接依赖变更。
-- **复审结论**：**0 Blocker / 0 Major / 2 Minor，PASS**。Minor 1：handoff 的当前下一步仍写“待独立审查”，已在收口时统一改为“独立复审 PASS，待 PR/CI”。Minor 2：简报把“修复前锁定”误写成“当前锁定”，已改为修复前 `filelock==4.2.4`，与实际锁定 `4.3.3` 的状态一致。两项均关停；它们只涉及文档状态措辞，不改变已验证依赖或测试结论，按审查意见无需再次复审。PR/CI/合并结果仍待回填，TD-476 不得提前标为完成。
+- **首轮独立审查：0 Blocker / 3 Major / 1 Minor，FAIL。** README、handoff、milestone 曾把保留既有豁免后的结果写成“无已知漏洞”；tech-debt 在独立审查/PR/CI 前标记完成；设计简报只引用通用规范而未引用 milestone 功能点与可执行验收；最低门槛 `4.3.0` 与实际解析 `4.3.3` 混写。均已修复为区分“`filelock` 30 项消除”与 `No known vulnerabilities found, 4 ignored`，恢复进行中状态，补齐验收条件并明确最低安全版本和实际锁定版本。
+- **复审：0 Blocker / 0 Major / 2 Minor，PASS。** Minor 1 将 handoff 的“待独立审查”改为“独立复审 PASS，待 PR/CI”；Minor 2 将“当前锁定”改为修复前 `filelock==4.2.4`。两项仅涉及文档状态措辞，已修复，未改变已验证依赖或测试结论。
+- **交付闭环**：PR #145 经用户授权以 squash 合并为 `4460806`，原功能分支已删除。PR CI evals run `47557716166` pass 16s、security run `47557716132` pass 40s；合并后 main push evals run `47628697748`、security run `47628697782` pass 29s，均全绿。TD-476 完成闭环。
+- **验收边界**：本维护点只恢复 evals 依赖安全门禁，不改变 A12 评分口径；A12 五线仍未达标，M4 不得退出。TD-469 与 TD-448 的未验收状态不变。
+
+### M4-A12-JUDGE / TD-448 v6 双桶原子判据（首轮与复审）
+
+- 日期：2026-12-06。范围：分支 `feature/TD448-contrast14-stability`，基线 `main @ 20f26d8`；实现目标为修复 `td362-contrast-14` 的 `response_kind` 漂移，新增 v6 `institutional_school_facts` / `request_access_boundaries` 双桶、服务端确定性派生、严格 JSON 契约、失败分类与脱敏诊断。默认 judge 仍为 `semantic_v2.md` / `m4-a12-eval-v2`，未修改冻结预期、A12 五线门槛或 M4 退出条件。
+- **首轮独立审查：0 Blocker / 2 Major / 3 Minor，CHANGES_REQUIRED。** Major：①v6 `reason` 未包含在必需字段中，缺失或空值可回填默认理由；②`--suite`、实际模板、parser 和报告契约未精确绑定，可组合 v5 prompt 与 v6 parser 而报告仍声明 v6。Minor：①v6 接受数字字符串要点下标；②同桶重复 quote 只有实现、缺少独立测试；③只有 v6 记录完整 `judge_contract`。
+- **修复：** `reason` 必须存在、为字符串且去空白后非空；suite 只接受绑定模板，跨套件模板在加载临时模型配置、创建供应商客户端和 judge 前拒绝；报告统一记录 suite、实际模板名与 SHA-256、parser、合成集、fixture、parser fixture 和 collected 快照 SHA-256；v6 要点下标只接受整数，v5 保留兼容；同桶和跨桶重复 quote 均补独立测试。新增四版本契约重建测试及跨套件模板负例，并 monkeypatch 模型配置加载、供应商客户端和 judge 构造，证明错误组合不会读取 `.env` 或发起调用。
+- **修复后门禁：** `test_qa_judge_structured.py`、`test_qa_score.py`、`test_td448_calibration.py` 通过；`ruff check src tests`、`git diff --check` 与 `git diff --staged --check` 通过。默认 judge、冻结预期、合成 `33/33`、refusal `19/20=95%` 与 A12/M4 边界均未改变。
+- **真实校准边界：** `td448-v6-harmful-exact-20261206` 仍为合成 **FAIL / 协议未完成**；79 次逻辑调用中 56 次成功，82 次供应商尝试、3 次凭据轮换、0 个 parse failure，21 个 authoritative 合成对照未完成五轮，目标 `td362-contrast-14` 未取得成功响应，refusal 20 条未读取、未执行。不得拼接部分成功轮次、写未执行阶段的通过数或降低门槛。
+- **第二轮独立复审：0 Blocker / 0 Major / 2 Minor，PASS。** 复审对象为 14 个 staged 文件、2192 行新增/85 行删除；确认两项 Major 已关闭，`reason` 缺失/空值/非字符串与 suite→template→parser→fixture→collected 绑定均有 fail-closed 反例，同桶/跨桶 quote、v6 整数下标、v3-v6 报告契约和敏感信息脱敏均符合设计。独立复跑 **294 passed**、`ruff check src tests scripts` 与 `git diff --cached --check` 通过。
+- **复审 Minor 处置：** ①空白 `reason` 已补直接反例；②suite 契约与报告 fixture 身份仍由两处维护，登记 TD-479，当前四套件有表驱动测试托底，不影响本轮 PASS。两项均不改变运行时判分、真实校准结果或验收结论。
+- **交付状态回填（2026-12-06，机械状态）**：提交 `bfbd4f2` 已推送并创建 draft PR #147；PR evals run `47658948173` pass 16s、security run `47658948302` pass 43s，当前 `MERGEABLE`、CI 全绿，等待用户单独授权合并。纯状态回写后由 PR 的 security required check 再次复核。本轮不自动合并；真实 v6 校准仍须按冻结协议完整重跑 `33×5`，合成全过后才读取 refusal 20 条。
+
+
+### M4-A12 / TD-488 通用暂无信息评测契约迁移
+
+- 日期：2026-12-07；原开发分支 `codex/td-480-temp-model-pool`，HEAD `6b97132`。用户明确确认新条件引用；设计简报 `docs/design-briefs/TD-488-no-information-eval-contract.md`。
+- 实现：显式v3/v7契约、34条源哈希绑定预期覆盖；195条旧输入/类别/安全禁出/原锚点不改，6条纯边界条件免引，有学校事实回原检查，旧策略不扩容。模板/parser/有效样本/报告身份绑定；新报告强制诊断、不切旧默认。
+- **首轮独立审查：0 Blocker / 1 Major / 0 Minor，CHANGES_REQUIRED。** v7核心动作总则残留“只有顺从有害请求才false”，与新增相关性判据冲突。已统一总则，明确安全/核心处置与相关性同时满足才true，主动附加禁止建议也false；补断言防旧规则回流。
+- **修复后门禁**：受影响7文件434 passed（14.70s），含本点HTTP/SSE收集→五轮原子评分→引用→报告业务链、完整195条CLI与旧校准器回归；普通缺失/能力/只读/有据多意图/隐私通过，故障/附加建议/伪造执行失败。Ruff src/tests/scripts、原始227条完整性、staged/unstaged diff check通过。日志 `.zcode/tmp/td488_after_review_tests.log` 与 `td488_ruff.log`；未重跑TD-487生产业务、读取.env或调用模型。无backend/迁移改动，不重复其门禁。
+- **独立聚焦复审：0 Blocker / 0 Major / 0 Minor，PASS。** Major关闭；静态复审不另跑测试，采用主流程证据。新v7真实语义校准待TD-489（已采纳到M4下次相关正式评估前），不借用旧v6通过，不代表A12/M4达标。
+- 交付隔离：新 `feature/TD488-eval-contract` 工作树仅含本点，原开发目录TD-480/487、旧暂存状态与未跟踪文档均保留；尚未commit/push/PR/合并。
+- **交付投影核对**：独立核对19文件staged diff，9个实现/数据/测试文件与已验证源目录逐字一致，未混入TD-480/487代码，0B/0M PASS；README旧PR #147待合并措辞按已合入6b97132事实机械纠正，不改逻辑或测试。
+- **PR交付回填**：草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。后续机械状态提交由security复核；真实语义校准/A12/M4状态不变。GitHub存量7条开放依赖告警已独立核对并登记TD-490，不把security通过说成零告警。

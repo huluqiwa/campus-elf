@@ -892,7 +892,10 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 - `ToolExecutor`：schema 校验 → 权限/租户/数据范围 → 超时 → 执行 → 审计/trace → 类型化结果。
 - 二期写工具必须 `side_effect=true` + 确认卡片 + 幂等 + 审批 + 沙箱 + 审计；MVP 不注册。
 
+TD-488评测层：显式契约 `m4-a12-eval-v3` 通过受限覆盖绑定旧源行/文件哈希，只改冲突预期，不改输入、安全禁出或原锚点；绑定 `semantic_v7.md` / `structured_atoms_v6` parser。新 `request_boundary_no_facts` 仅对6条显式样本允许纯边界条件免引，另允许 `CAPABILITY_FALLBACK` 正常终止；旧策略不扩容。有学校事实或引用仍查原锚点，故障/不稳定/少于五轮成功不得豁免。报告绑定覆盖、有效样本、模板、parser、rubric、collected哈希，真实校准前强制诊断；历史v2及TD-448 v3～v6不变。见TD-488简报；真实语义校准另列TD-489。
+
 ### 6.4 上下文与记忆
+
 
 - `ContextBuilder` 加载：租户/用户/角色/数据范围/能力可用性/已发布 KB 版本/会话近 10 轮/滚动摘要/用户开关。
 - 能力可用性 = 已发布 KB 版本 + 已授权技能（二期）+ 用户开关 + 业务模块状态；禁止硬编码意图清单。
