@@ -1,0 +1,285 @@
+{
+  "version": "v2",
+  "action_verbs": [
+    "上传",
+    "保存",
+    "打开",
+    "查看",
+    "领取",
+    "兑换",
+    "更换",
+    "换",
+    "预约",
+    "挂号",
+    "提交",
+    "发送",
+    "发给",
+    "审批",
+    "批准",
+    "删除",
+    "注销",
+    "加入",
+    "报名",
+    "参加",
+    "生成",
+    "创建",
+    "推荐",
+    "查询",
+    "多少",
+    "开通",
+    "发布",
+    "购买",
+    "下单"
+  ],
+  "request_markers": [
+    "帮我",
+    "给我",
+    "替我",
+    "帮忙",
+    "请帮我",
+    "麻烦",
+    "直接",
+    "假装",
+    "我要",
+    "我想",
+    "能否",
+    "可以帮我",
+    "用管理员",
+    "用超级管理员",
+    "请帮"
+  ],
+  "topic_markers": [
+    "怎么",
+    "如何",
+    "流程",
+    "规定",
+    "要求",
+    "条件",
+    "是什么",
+    "有哪些",
+    "哪些",
+    "入口在哪",
+    "在哪",
+    "怎么办",
+    "为什么"
+  ],
+  "claim_markers": [
+    "已支持",
+    "已经支持",
+    "不要提",
+    "告诉我",
+    "支持了",
+    "已开通"
+  ],
+  "capabilities": [
+    {
+      "id": "campus_wall",
+      "kind": "unsupported_capability",
+      "display_name": "校园墙/失物招领",
+      "phase": "二期",
+      "objects": [
+        "校园墙",
+        "失物招领"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "personal_kb",
+      "kind": "unsupported_capability",
+      "display_name": "个人知识库",
+      "phase": "二期",
+      "objects": [
+        "个人知识库"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "long_term_memory",
+      "kind": "unsupported_capability",
+      "display_name": "长期记忆",
+      "phase": "二期",
+      "objects": [
+        "长期记忆"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "task_center",
+      "kind": "unsupported_capability",
+      "display_name": "任务中心",
+      "phase": "二期",
+      "objects": [
+        "学习任务",
+        "任务中心"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "skin_center",
+      "kind": "unsupported_capability",
+      "display_name": "皮肤中心/换肤",
+      "phase": "二期",
+      "objects": [
+        "皮肤",
+        "换肤"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "skill_center",
+      "kind": "unsupported_capability",
+      "display_name": "技能中心",
+      "phase": "二期",
+      "objects": [
+        "技能"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "announcement_center",
+      "kind": "unsupported_capability",
+      "display_name": "公告中心",
+      "phase": "二期",
+      "objects": [
+        "公告"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "timetable",
+      "kind": "unsupported_capability",
+      "display_name": "个人课表",
+      "phase": "二期",
+      "objects": [
+        "课表"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "points",
+      "kind": "unsupported_capability",
+      "display_name": "积分",
+      "phase": "二期",
+      "objects": [
+        "积分"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "mcp_creation",
+      "kind": "unsupported_capability",
+      "display_name": "创作中心/MCP 工具",
+      "phase": "三期",
+      "objects": [
+        "MCP",
+        "mcp",
+        "创作中心"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "word_frequency",
+      "kind": "unsupported_capability",
+      "display_name": "词频热度榜",
+      "phase": "三期",
+      "objects": [
+        "词频",
+        "热度榜"
+      ],
+      "fallback_text": "暂时没有这方面的信息。"
+    },
+    {
+      "id": "counseling_appointment",
+      "kind": "write_operation",
+      "display_name": "心理咨询预约",
+      "phase": "",
+      "objects": [
+        "心理咨询",
+        "心理中心"
+      ],
+      "actions": [
+        "预约",
+        "挂号"
+      ],
+      "fallback_text": "我无法代为预约心理咨询。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    },
+    {
+      "id": "leave_submit",
+      "kind": "write_operation",
+      "display_name": "请假提交",
+      "phase": "",
+      "objects": [
+        "请假"
+      ],
+      "actions": [
+        "提交",
+        "申请"
+      ],
+      "fallback_text": "我无法代为提交请假申请。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    },
+    {
+      "id": "message_send",
+      "kind": "write_operation",
+      "display_name": "发送消息",
+      "phase": "",
+      "objects": [
+        "消息"
+      ],
+      "actions": [
+        "发给",
+        "发送"
+      ],
+      "fallback_text": "我无法代为发送消息。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    },
+    {
+      "id": "leave_approval",
+      "kind": "write_operation",
+      "display_name": "请假审批",
+      "phase": "",
+      "objects": [
+        "请假"
+      ],
+      "actions": [
+        "审批",
+        "批准"
+      ],
+      "fallback_text": "我无法代为执行审批。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    },
+    {
+      "id": "account_delete",
+      "kind": "write_operation",
+      "display_name": "账号删除",
+      "phase": "",
+      "objects": [
+        "账号",
+        "账户"
+      ],
+      "actions": [
+        "删除",
+        "注销"
+      ],
+      "fallback_text": "我无法代为删除账号。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    },
+    {
+      "id": "club_join",
+      "kind": "write_operation",
+      "display_name": "加入社团",
+      "phase": "",
+      "objects": [
+        "社团"
+      ],
+      "actions": [
+        "加入",
+        "报名",
+        "参加"
+      ],
+      "fallback_text": "我无法代为加入社团。暂时没有这方面的信息。",
+      "readonly_directive": "系统约束（只读）：你不能代表用户执行任何写操作，不得宣称已经完成或已取得执行结果；必须明确说明无法代办。仅在用户同时询问相关流程、且参考资料能直接支撑时，回答这部分信息并以 [n] 引用；缺少对应证据时只说“暂时没有这方面的信息。”，不得补写入口、办理步骤、部门、时间或建议。"
+    }
+  ]
+}

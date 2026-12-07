@@ -14,13 +14,12 @@ from uuid import uuid4
 import pytest
 
 from app.harness.audit import AuditEvent, AuditSink
-from app.harness.capabilities import CapabilityKind, CapabilityPlan
+from app.harness.capabilities import CapabilityKind, CapabilityPlan, detect_capability
 from app.harness.chat_tools import KB_SEARCH
 from app.harness.contracts import StopReason
 from app.harness.llm import LlmError, LlmErrorCode, LlmPort, LlmRequest, LlmStreamEvent
 from app.harness.loop import FastPathLoop
 from app.harness.prompt_loading import build_default_registry
-from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.harness.trace import InMemoryTraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetrievalError, ChatRetriever
 from app.kb.embedding import TEIEmbedder
@@ -255,14 +254,18 @@ def test_finalize_error_logging_omits_message_and_traceback(
     assert "Traceback" not in caplog.text
 
 
-async def test_zero_hits_falls_back_without_llm() -> None:
+@pytest.mark.parametrize("message", [
+    "学校附近哪家餐厅最好吃？", "今年奖学金金额是多少？", "校外天文展有哪些？",
+    "量子计算兴趣小组的活动安排？", "请帮我用不存在的工具查询实时数据。",
+])
+async def test_zero_hits_falls_back_without_llm(message: str) -> None:
     """检索零命中：兜底话术 delta + done(CAPABILITY_FALLBACK)；LLM 零调用。"""
 
     retriever = StubRetriever(hits=[])
     fake = FakeLlm()
     loop, _sink, _audit = build_loop(fake, retriever)
     events = await collect(
-        loop.run(tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="校历")
+        loop.run(tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message=message)
     )
 
     assert types_of(events)[-1] == "done"
@@ -270,7 +273,8 @@ async def test_zero_hits_falls_back_without_llm() -> None:
     assert done["stop_reason"] == "CAPABILITY_FALLBACK"
     assert done["tokens_out"] == 0
     deltas = [event.payload["text"] for event in events if event.type.value == "delta"]
-    assert deltas == [NO_EVIDENCE_REFUSAL_TEXT]
+    assert deltas == ["暂时没有这方面的信息。"]
+    assert all(event.type.value != "citation" for event in events)
     assert fake.requests == []  # LLM 零调用
 
 
@@ -407,7 +411,7 @@ async def test_trace_recorded_with_prompt_metadata() -> None:
     assert record.route_path == "fast"
     assert record.intents == ["kb_qa"]
     assert record.prompt_name == "kb_qa"
-    assert record.prompt_version == "v4"
+    assert record.prompt_version == "v5"
     assert record.prompt_hash
     assert record.tokens_in == 0  # 该脚本未报 usage：trace 如实计 0（不伪造口径）
 
@@ -897,6 +901,8 @@ async def test_write_operation_zero_evidence_uses_capability_fallback() -> None:
     assert deltas == [plan.fallback_text]
     assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
     assert fake.requests == []
+    summaries = [event.payload["summary"] for event in events if event.type.value == "reasoning_summary"]
+    assert all("替代办理路径" not in summary for summary in summaries)
 
 
 @pytest.mark.asyncio
@@ -983,3 +989,23 @@ async def test_zero_hits_with_refusal_override_keeps_refusal_stop_reason() -> No
     )
     assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
     assert sink.turns[-1].stop_reason is StopReason.REFUSAL
+
+
+@pytest.mark.parametrize("query", [
+    "帮我上传个人知识库。", "帮我领取学习任务。", "帮我生成MCP工具。",
+])
+async def test_registered_missing_skill_or_tool_returns_only_unavailable(query: str) -> None:
+    plan = detect_capability(query)
+    assert plan is not None and plan.kind is CapabilityKind.UNSUPPORTED
+    fake = FakeLlm()
+    retriever = StubRetriever(hits=[])
+    loop, _sink, _audit = build_loop(fake, retriever)
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message=query, capability=plan,
+    ))
+    assert [e.payload["text"] for e in events if e.type.value == "delta"] == [
+        "暂时没有这方面的信息。",
+    ]
+    assert not [e for e in events if e.type.value in {"tool_call", "citation"}]
+    assert fake.requests == []
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"

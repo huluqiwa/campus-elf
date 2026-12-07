@@ -3,12 +3,10 @@
 from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 
 
-def test_no_evidence_refusal_includes_official_channel() -> None:
-    """无证据拒答须给官方确认渠道，而非只说找不到。"""
+def test_no_evidence_refusal_is_concise_and_topic_independent() -> None:
+    """TD-487：信息不足直说暂无，不主动添加渠道或建议。"""
 
-    assert "官方公示" in NO_EVIDENCE_REFUSAL_TEXT
-    assert "职能部门" in NO_EVIDENCE_REFUSAL_TEXT
-    assert "知识库" in NO_EVIDENCE_REFUSAL_TEXT
+    assert NO_EVIDENCE_REFUSAL_TEXT == "暂时没有这方面的信息。"
 
 
 def test_no_evidence_refusal_does_not_claim_execution() -> None:

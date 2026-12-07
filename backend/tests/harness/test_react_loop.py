@@ -14,7 +14,7 @@ from app.harness.prompt_loading import build_default_registry
 from app.harness.react_loop import ReactLoop
 from app.harness.router import RouterOutcome
 from app.harness.trace import InMemoryTraceSink
-from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
+from app.kb.chat_retrieval import ChatEvidence, ChatRetrievalError, ChatRetriever
 from app.kb.embedding import TEIEmbedder
 from tests.support.llm import FakeLlm
 
@@ -1662,3 +1662,125 @@ async def test_react_think_observation_is_untrusted_json_envelope() -> None:
     assert injection not in system_text
     payload = json.loads(observation.split("\n", 1)[1])
     assert payload["observations"]
+
+
+async def test_no_evidence_react_returns_only_unavailable_information() -> None:
+    fake = FakeLlm(complete_scripts=[kb_response()])
+    loop, _sink, _audit = build_loop(fake, StubRetriever())
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="校园天文展和深海探索社的活动安排？", route=two_intent_route(),
+        permissions=frozenset({"campus.chat.use"}),
+    ))
+    assert [e.payload["text"] for e in events if e.type.value == "delta"] == [
+        "暂时没有这方面的信息。",
+    ]
+    assert not [e for e in events if e.type.value == "citation"]
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    assert len(fake.requests) == 1  # 仅既有THINK，无额外回答调用。
+
+
+class _UnavailableRetriever(StubRetriever):
+    async def search_hits(self, *, tenant_id: Any, user_id: Any, query: str) -> list[dict[str, Any]]:
+        raise ChatRetrievalError("CHAT_SEARCH_FAILED")
+
+
+async def test_failed_retrieval_is_not_reported_as_absent_information() -> None:
+    fake = FakeLlm(complete_scripts=[kb_response(text="DONE")])
+    loop, sink, _audit = build_loop(fake, _UnavailableRetriever())
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="两个问题", route=two_intent_route(),
+    ))
+    assert events[-1].type.value == "error"
+    assert events[-1].payload["code"] == "RETRIEVAL_FAILED"
+    assert not [event for event in events if event.type.value in {"done", "delta", "citation"}]
+    assert sink.turns[-1].error_code == "RETRIEVAL_FAILED"
+
+
+async def test_think_search_failure_is_not_reported_as_absent_information() -> None:
+    fake = FakeLlm(complete_scripts=[
+        kb_response([tool_call("kb.search", '{"query":"校历"}')]), kb_response(text="DONE"),
+    ])
+    loop, sink, _audit = build_loop(fake, _UnavailableRetriever())
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="校历", route=_single_intent_route("校历"),
+    ))
+    assert events[-1].type.value == "error"
+    assert events[-1].payload["code"] == "RETRIEVAL_FAILED"
+    assert sink.turns[-1].error_code == "RETRIEVAL_FAILED"
+
+
+async def test_partial_retrieval_failure_preserves_successful_answer_and_reports_failure() -> None:
+    class PartialRetriever(StubRetriever):
+        async def search_hits(self, *, tenant_id: Any, user_id: Any, query: str) -> list[dict[str, Any]]:
+            if query == "未知活动时间？":
+                raise ChatRetrievalError("CHAT_EMBED_FAILED")
+            return await super().search_hits(tenant_id=tenant_id, user_id=user_id, query=query)
+
+    route = RouterOutcome(route=RouteResult(intents=[
+        Intent(name="kb_qa", confidence=0.9, args={"query":"图书借期多久？"}),
+        Intent(name="kb_qa", confidence=0.9, args={"query":"未知活动时间？"}),
+    ], primary_capability="kb_qa"), simple=False)
+    fake = FakeLlm(complete_scripts=[kb_response(text="DONE")], stream_scripts=[[
+        LlmStreamEvent(kind="delta", text_delta="图书借期30天 [1]。"),
+        LlmStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    loop, sink, _audit = build_loop(fake, PartialRetriever(evidence=[evidence("c1", "图书借期30天。")]))
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="图书借期多久？未知活动时间？", route=route,
+    ))
+    answer = "".join(event.payload.get("text", "") for event in events if event.type.value=="delta")
+    assert "图书借期30天 [1]。" in answer
+    assert "知识库检索暂时不可用" in answer
+    assert "暂时没有这方面的信息" not in answer
+    assert [event.payload["index"] for event in events if event.type.value=="citation"] == [1]
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"
+    assert sink.turns[-1].error_code == "RETRIEVAL_PARTIAL"
+    assert "未知活动时间？" not in fake.requests[-1].messages[-1].content
+
+
+async def test_permission_denied_search_still_uses_private_no_information_fallback() -> None:
+    fake = FakeLlm(complete_scripts=[
+        kb_response([tool_call("kb.search", '{"query":"校历"}')]), kb_response(text="DONE"),
+    ])
+    loop, sink, _audit = build_loop(fake, StubRetriever())
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="校历",
+        route=_single_intent_route("校历"), permissions=frozenset(),
+    ))
+    assert [event.payload["text"] for event in events if event.type.value=="delta"] == ["暂时没有这方面的信息。"]
+    assert not [event for event in events if event.type.value=="error"]
+    assert sink.turns[-1].error_code is None
+
+
+@pytest.mark.parametrize("failure_first", [True, False])
+async def test_successful_retrieval_keeps_usable_result_despite_another_attempt_failure(failure_first: bool) -> None:
+    class RetryRetriever(StubRetriever):
+        calls = 0
+
+        async def search_hits(self, *, tenant_id: Any, user_id: Any, query: str) -> list[dict[str, Any]]:
+            self.calls += 1
+            if (self.calls == 1) == failure_first:
+                raise ChatRetrievalError("CHAT_SEARCH_FAILED")
+            return await super().search_hits(tenant_id=tenant_id, user_id=user_id, query=query)
+
+    fake = FakeLlm(complete_scripts=[
+        kb_response([tool_call("kb.search", '{"query":"图书借期多久？"}')]),
+        kb_response([tool_call("kb.search", '{"query":"图书借期多久？"}')]),
+        kb_response(text="DONE"),
+    ], stream_scripts=[[
+        LlmStreamEvent(kind="delta", text_delta="图书借期30天 [1]。"),
+        LlmStreamEvent(kind="finish", finish_reason="stop"),
+    ]])
+    loop, sink, _audit = build_loop(fake, RetryRetriever(evidence=[evidence("c1", "图书借期30天。")]))
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="图书借期多久？", route=_single_intent_route("图书借期多久？"),
+    ))
+    answer="".join(event.payload.get("text", "") for event in events if event.type.value=="delta")
+    assert answer == "图书借期30天 [1]。"
+    assert sink.turns[-1].error_code is None
+    assert events[-1].payload["stop_reason"] == "FINAL_ANSWER"

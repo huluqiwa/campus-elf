@@ -61,10 +61,10 @@ from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "kb_qa"
-PROMPT_VERSION = "v4"
+PROMPT_VERSION = "v5"
 
 # 兜底话术（固定文案；不提示「存在但无权」——design §5.8）
-# 普通拒答与「未上线能力兜底」解耦（TD-368）：无证据拒答 + 官方确认渠道见
+# 普通拒答与「未上线能力兜底」解耦（TD-368）：无可靠信息仅简洁说明暂无，见
 # app/harness/refusal_scripts.py，能力文案仍由 capabilities.py 提供。
 RETRIEVAL_FAILED_TEXT = "知识库检索暂时不可用，请稍后重试。"
 LLM_UNCONFIGURED_TEXT = "AI 回答能力尚未配置，请联系管理员。"
@@ -361,7 +361,7 @@ class FastPathLoop:
                     and capability.kind is CapabilityKind.WRITE_OPERATION
                 ):
                     fallback_text = capability.fallback_text
-                    fallback_summary = "没有找到相关流程资料，提供替代办理路径"
+                    fallback_summary = "没有找到相关流程资料，无法代为办理"
                 else:
                     fallback_text = NO_EVIDENCE_REFUSAL_TEXT
                     fallback_summary = "没有找到相关资料"

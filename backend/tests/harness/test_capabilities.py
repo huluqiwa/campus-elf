@@ -349,3 +349,16 @@ def test_assistant_execution_guard_detects_common_claims(answer: str) -> None:
 )
 def test_assistant_execution_guard_ignores_ordinary_answers(answer: str) -> None:
     assert not finds_assistant_execution_claim(answer)
+
+
+@pytest.mark.parametrize("cap", load_registry().caps, ids=lambda cap: str(cap["id"]))
+def test_missing_capabilities_do_not_invent_alternatives(cap: dict[str, Any]) -> None:
+    """缺失技能/工具/MCP及不可执行写操作不补渠道或时间承诺。"""
+
+    text = str(cap["fallback_text"])
+    assert text.endswith("暂时没有这方面的信息。")
+    if cap["kind"] == "unsupported_capability":
+        assert text == "暂时没有这方面的信息。"
+    else:
+        assert text.startswith("我无法代为")
+    assert all(term not in text for term in ("建议", "联系", "入口", "计划", "可通过", "你可以"))
