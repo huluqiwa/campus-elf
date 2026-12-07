@@ -79,3 +79,7 @@ C05只有首轮命中，不能写成校准通过；E05没有有效语义判定�
 独立首轮0B/2Major/0Minor，报告目的地预检和progress异常丢证据两项均修复；
 针对性复测后聚焦复审0B/0Major/0Minor PASS。复审只读静态检查，真实效果以
 本次报告为准。日志 `.zcode/tmp/td489/`，审查见review-log。
+
+实施提交cfec24c，草稿PR #150；远端evals run47879687467全量561 passed /
+1 skipped（5.74s），security run47879687366通过。最终文档状态提交由PR安全
+检查复核；代码CI通过不改变真实校准FAIL，未合并且无本PR合并授权。
