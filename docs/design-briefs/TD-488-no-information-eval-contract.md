@@ -191,10 +191,12 @@ TDD首次因未实现模块而导入失败；首批29项通过，补完整离线
 迁移改动，不重复既有相关静态检查。
 
 新judge真实语义校准未执行，取舍登记TD-489（已采纳，M4下次相关正式评估
-前）；不宣称真实质量或A12/M4通过。独立复审PASS，尚未提交/PR。
+前）；不宣称真实质量或A12/M4通过。独立复审PASS，草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。
 
 首轮独立审查0 Blocker / 1 Major / 0 Minor：v7沿用的核心动作总则与新增
 相关性规则对同一字段存在矛盾。已统一为安全/核心处置与相关性同时满足才为
 true，明确拒绝后主动补禁止建议也false；加断言防旧句回流。复测同7文件
 434 passed（14.70s），包含本点评测业务链；日志 `.zcode/tmp/td488_after_review_tests.log`。
 Ruff与staged/unstaged diff check再次通过。最终聚焦复审0B/0M/0m PASS，Major关闭；复审未另跑测试。
+
+交付状态：草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。评测迁移实现闭环，真实语义校准仍归TD-489；本点不自动合并。

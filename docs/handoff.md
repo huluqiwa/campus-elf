@@ -8,7 +8,7 @@
 
 ## 1. 当前状态（截至 2026-12-07）
 
-**最新单点TD-488（2026-12-07）**：按本节既定“相关评估前先迁移”顺序实施，新契约v3/模板v7显式opt-in；34条预期覆盖绑定旧源哈希，195条原输入、类别、安全禁出及引用锚点不变。用户已确认新 `request_boundary_no_facts`：纯边界条件免引，有学校事实仍查原锚点；旧策略不扩容。受影响434 passed、Ruff、原始227条完整性通过，独立复审0B/0M/0m PASS；未commit/push/PR/合并。新judge真实校准归TD-489，报告强制diagnostic_only，不能宣布A12/M4通过。TD-480暂停项及TD-487证据沿用。
+**最新单点TD-488（2026-12-07）**：按本节既定“相关评估前先迁移”顺序实施，新契约v3/模板v7显式opt-in；34条预期覆盖绑定旧源哈希，195条原输入、类别、安全禁出及引用锚点不变。用户已确认新 `request_boundary_no_facts`：纯边界条件免引，有学校事实仍查原锚点；旧策略不扩容。受影响434 passed、Ruff、原始227条完整性通过，独立复审0B/0M/0m PASS；草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。新judge真实校准归TD-489，报告强制diagnostic_only，不能宣布A12/M4通过。TD-480暂停项及TD-487证据沿用。
 
 **下一步**：本点审查后按独立PR走CI；不合并未经授权的新PR。TD-489需在下次相关正式质量评估前执行新协议真实校准。TD-480与TD-487仅在原开发工作区保留，不随本PR提交。
 
@@ -95,7 +95,7 @@
 
 - **建议的下一步顺序**：TD-488迁移本地实现与独立复审已通过，按独立PR完成CI；TD-489在下次相关正式质量评估前完成新judge真实校准。TD-480专项继续暂停，TD-487原开发目录证据沿用，不重做已完成验证。
 - **数据库迁移 head**：`c7e9f1a3b5d7`（M3 KB-10A：versions 派生两列 + kb_chunk_edits 三态提交表 + FORCE RLS + submitted 部分唯一；downgrade 数据前提：无——新表空降、新列可空）；上一 head 为 `b8d4e6f0a2c4`（M3 KB-09B：kb_test_runs 加 `as_audiences JSONB NULL`〔批量测试运行判分视角人群；null=发起人自身视角〕，`down_revision=a5c7e9f1b3d7`；**downgrade 数据前提**：无——仅删可空列）；上一 head 为 `a5c7e9f1b3d7`（M3 KB-09A：kb_document_audiences 表〔7 类人群并集 + FORCE RLS + `UNIQUE NULLS NOT DISTINCT (version_id, audience_type, audience_id)`〕+ kb_document_versions 确认态两列 `acl_confirmed_by/at`，`down_revision=c9e1f3a5d7b9`；**downgrade 数据前提**：无——新表空降、新列可空）；上一 head 为 `c9e1f3a5d7b9`（M3 KB-05：kb_publish_aliases 表 + 状态 CHECK 放宽 PUBLISHED/OFFLINE/DELETED，`down_revision=b7d3e9f1a5c3`；**downgrade 数据前提**：库里已有 PUBLISHED/OFFLINE/DELETED 行时需先迁移发布态数据，见迁移 docstring）；上一 head 为 `b7d3e9f1a5c3`（M3 KB-04A：kb_test_sets/cases/runs 三表 + RLS + 状态放宽，`down_revision=f2a8b4c6e0d7`）；上一 head 为 `f2a8b4c6e0d7`（M3 KB-03B：kb_build_events + RLS，`down_revision=e8c2a6d0f4b9`）；上一 head 为 `e8c2a6d0f4b9`（M3 KB-03A：kb_build_jobs 全字段 + kb_chunks/kb_index_versions + RLS，`down_revision=d5e9a3c7b1f4`）；上一 head 为 `d5e9a3c7b1f4`（M3 KB-02：`approval_types`/`approval_requests`/`approval_steps`/`approval_actions`/`kb_build_jobs` 五表 + RLS + 部分唯一索引，`down_revision=b3d7f9a1c5e2`；**downgrade 数据前提**：库里已有 APPROVED/REJECTED 行时需先迁移决定态数据，见迁移 docstring）；上一 head 为 `b3d7f9a1c5e2`（M3 KB-01A 三表）；`alembic check` 应无漂移。
-- **当前下一步（2026-12-07）**：交付TD-488独立PR，待CI；不自动合并。旧TD-448 v6已随PR #147合入main@6b97132，其旧快照校准不能证明新v7契约；后续按TD-489新协议校准。A12五线与M4仍未达标。
+- **当前下一步（2026-12-07）**：TD-488草稿PR #149已创建，实施CI全绿，独立复审0B/0M/0m PASS；未经本PR单独合并授权不合并。TD-489需在下一次相关正式质量评估前真实校准新协议；旧v6通过不代表新v7通过。TD-480暂停、TD-487不重做；依赖安全告警另列TD-490，不混改本点。
 - 最近提交：`main` 已含 M1-D2 MFA、M1-E1 鉴权内核与 M1-E2 数据范围/职责分离交付（不写具体哈希，避免每次提交后自相矛盾）；工作树应保持干净。
 - 远端：`origin = git@github.com:huluqiwa/campus-elf.git`（SSH；本机 github.com 的 HTTPS 被重置，SSH 的 22/443 可用）。
 - 远端 CI：4 条工作流（backend / frontend / evals / security）。backend/frontend/evals 在面向 `main` 的 PR 与 `main` 推送时按目录路径过滤触发；`security` 在面向 `main` 的 PR、`main` 推送与每周一 03:00 定时运行；同一 PR 的新推送会取消旧运行。**PR 的 CI 未全绿不得合并**（工作流见 AGENTS.md §7）。
