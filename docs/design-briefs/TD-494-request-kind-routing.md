@@ -282,3 +282,6 @@ TD-494实施审查修正（2026-12-08）：v6两条生成路径统一不注入�
 最终聚焦独立实施复审0 Blocker/0 Major/0 Minor PASS，原2 Major关闭。修后Ruff、mypy353、Bandit app通过，首轮未受影响迁移门禁沿用；准备单点提交和草稿PR，生产默认/真实分类门禁不变。
 
 实施提交de231bf，草稿PR #152（依赖#151）。最终CI run/head身份见PR描述；状态文档仅记录交付事实，不把CI执行中当全绿，不把opt-in实现当默认已上线。
+
+
+远端交付证据（2026-12-08）：实施de231bf的backend workflow_dispatch run47908467294 SUCCESS，2164 passed / 44 skipped / 1 warning，测试2416.63s、job41m34s；四包分支覆盖率79.92%/82.41%/81.25%/66.67%，门槛73/82/81/66%全部通过。新增TEI业务链在远端按服务缺位skip，本地真实业务1 passed证据另列，不把skip算passed。实现security47908466999及文档状态1120ef4的security47908860677均SUCCESS。后续纯状态文档不改backend代码/测试/锁，backend diff为空，沿用同源码全量证据，文档最终head安全检查身份另见PR描述。PR #152仍草稿未合并，依赖#151；v6默认/TD-497门禁不变。

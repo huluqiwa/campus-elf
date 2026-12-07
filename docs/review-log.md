@@ -1793,3 +1793,6 @@
 - **聚焦独立复审：0 Blocker / 0 Major / 0 Minor，PASS。** 原M1/M2均关闭：v6编排器/快/慢路径统一隔离历史，v5保留原行为，TD-499记录指代局限；故障仍输出固定子项后ERROR/partial=true，无成功DONE，正文partial入库/trace错误语义与真实反例一致。未发现补丁新增实质问题。复审只读，不改文件、不运行测试/业务/网络/模型、不读.env；测试数字来自主流程落盘证据。进入独立提交/草稿PR及远端CI，无合并授权。
 
 - 交付投影：实施de231bf已提交到codex/td-494-request-kind，独立草稿PR #152，base=codex/td-487-no-information（依赖PR #151未合并）。远端全量backend/security使用现有workflow_dispatch，无工作流改动；最终commit/run/conclusion记录在PR描述，未经全绿不得合并。本次后续状态回填仅文档，无生产/测试实质变化，不重复审查。新PR未获合并授权，v6默认启用门禁保留。
+
+
+远端交付证据（2026-12-08）：实施de231bf的backend workflow_dispatch run47908467294 SUCCESS，2164 passed / 44 skipped / 1 warning，测试2416.63s、job41m34s；四包分支覆盖率79.92%/82.41%/81.25%/66.67%，门槛73/82/81/66%全部通过。新增TEI业务链在远端按服务缺位skip，本地真实业务1 passed证据另列，不把skip算passed。实现security47908466999及文档状态1120ef4的security47908860677均SUCCESS。后续纯状态文档不改backend代码/测试/锁，backend diff为空，沿用同源码全量证据，文档最终head安全检查身份另见PR描述。PR #152仍草稿未合并，依赖#151；v6默认/TD-497门禁不变。
