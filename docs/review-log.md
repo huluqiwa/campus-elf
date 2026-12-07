@@ -1791,3 +1791,5 @@
 - 修正后静态：Ruff、mypy app/tests353文件、Bandit app均通过；迁移/依赖未变化，首轮迁移Bandit与alembic check证据沿用，无真实模型调用。进入原2 Major聚焦复审。
 
 - **聚焦独立复审：0 Blocker / 0 Major / 0 Minor，PASS。** 原M1/M2均关闭：v6编排器/快/慢路径统一隔离历史，v5保留原行为，TD-499记录指代局限；故障仍输出固定子项后ERROR/partial=true，无成功DONE，正文partial入库/trace错误语义与真实反例一致。未发现补丁新增实质问题。复审只读，不改文件、不运行测试/业务/网络/模型、不读.env；测试数字来自主流程落盘证据。进入独立提交/草稿PR及远端CI，无合并授权。
+
+- 交付投影：实施de231bf已提交到codex/td-494-request-kind，独立草稿PR #152，base=codex/td-487-no-information（依赖PR #151未合并）。远端全量backend/security使用现有workflow_dispatch，无工作流改动；最终commit/run/conclusion记录在PR描述，未经全绿不得合并。本次后续状态回填仅文档，无生产/测试实质变化，不重复审查。新PR未获合并授权，v6默认启用门禁保留。

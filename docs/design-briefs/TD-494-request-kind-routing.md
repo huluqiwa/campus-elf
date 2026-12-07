@@ -280,3 +280,5 @@ TD-494实施审查修正（2026-12-08）：v6两条生成路径统一不注入�
 堆叠PR base为codex/td-487-no-information；backend/security的pull_request仅对main触发，本点用既有workflow_dispatch在功能分支明确运行全量CI，记录head/run身份；不改工作流、不合并依赖PR规避门禁。后续依赖合并并按正常流程改base时还需对应PR检查全绿。没有任何新PR合并授权。
 
 最终聚焦独立实施复审0 Blocker/0 Major/0 Minor PASS，原2 Major关闭。修后Ruff、mypy353、Bandit app通过，首轮未受影响迁移门禁沿用；准备单点提交和草稿PR，生产默认/真实分类门禁不变。
+
+实施提交de231bf，草稿PR #152（依赖#151）。最终CI run/head身份见PR描述；状态文档仅记录交付事实，不把CI执行中当全绿，不把opt-in实现当默认已上线。
