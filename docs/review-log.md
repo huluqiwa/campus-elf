@@ -1742,3 +1742,17 @@
 - 交付隔离：新 `feature/TD488-eval-contract` 工作树仅含本点，原开发目录TD-480/487、旧暂存状态与未跟踪文档均保留；尚未commit/push/PR/合并。
 - **交付投影核对**：独立核对19文件staged diff，9个实现/数据/测试文件与已验证源目录逐字一致，未混入TD-480/487代码，0B/0M PASS；README旧PR #147待合并措辞按已合入6b97132事实机械纠正，不改逻辑或测试。
 - **PR交付回填**：草稿PR #149，分支feature/TD488-eval-contract，实施提交648b23b；PR evals run47855053548全量530 passed / 1 skipped、security run47855053529通过，未合并。后续机械状态提交由security复核；真实语义校准/A12/M4状态不变。GitHub存量7条开放依赖告警已独立核对并登记TD-490，不把security通过说成零告警。
+
+- **合并交付闭环**：2026-12-07用户单独授权后，PR #149以squash合并为a398f5260e06526c18e3fb75cb77b90e533f4b7a；远端feature/TD488-eval-contract已删除。合并后main push evals run47856736956与security run47856736741均success。 采用既有审查/测试证据，未重复跑本地测试或调用模型；真实v7校准/A12/M4边界不变。本条及当前状态为合并后本地回填，尚未另开文档PR或提交，禁止直推main。
+
+
+### M4-DEP-SEC / TD-490 cross-spawn与pnpm真实审计门禁
+
+- 日期：2026-12-07启动，2026-12-08审查；现有Dependabot PR #146，基线main@a398f52。简报 `docs/design-briefs/TD-490-cross-spawn-security.md`。
+- 范围：cross-spawn锁7.0.6→7.1.2，仅目标节点/integrity/ESLint引用改变。复现pnpm11 `audit --ignore`仅写配置后退出的CI假绿；把原TD-325单条GHSA豁免移workspace显式配置，CI运行普通audit，无新增忽略项/阈值变化/其他依赖升级。
+- 红→绿：官方源旧锁真正audit返回1，检出1 critical/2 high；旧CI命令返回0但未扫描。修复后显式同豁免下普通audit仍旧锁失败，新锁成功（high/critical=0，2 moderate保留）。GitHub剩余告警与本地审计分开报告，不假称全部清零。
+- 本地：官方tarball SHA512与锁一致、无preinstall/install/postinstall；ignore-scripts冻结安装未运行prepare=husky。Windows9组诊断通过（5种batch写法×10类参数、目录定位、三种换行拒绝、命令/参数分离、无额外标记执行）。lint/format/typecheck/build、auth客户端目标28 passed；登录mock首跑5 passed/1导航load超时，未改断言/代码/timeout，审计配置修正后串行复测相同6例6 passed（4.1m），并发稳定性未定论归TD-189。YAML、锁图不漂移、diff检查通过。证据 `.zcode/tmp/td490/`，未读取.env或调用模型。
+- **独立首轮：0 Blocker / 0 Major / 2 Minor，PASS。** Minor①TD-189/325补充说明落在六列表格外，已并入证据单元格，TD-325解除动作改为删除ignoreGhsas配置项；Minor②handoff仍要求已完成E2E/TD-488 PR流程，已统一为更新PR #146及等待新CI。均为机械文档修正，无实质实现变更，不重复独立复审或测试。
+- 审查覆盖staged相对origin/main@a398f52的9个路径，确认豁免不扩容、真正扫描、锁图最小变化、Windows诊断范围与原始输出相符。审查全程只读，无测试/探针/网络/模型；测试采用主流程证据。
+- 取舍：包新增prepare但本点不运行；构建802.16KB与本机Chrome波动沿TD-189/M6，picomatch旧豁免沿TD-325，minimatch沿TD-283，评估依赖沿TD-060；不放宽产品安全、引用或A12门槛。TD-488合并事实机械回填，本点不带其实现。
+- 状态：待提交本次补充、普通push更新现有PR及远端CI；尚未合并PR #146，须独立授权。
