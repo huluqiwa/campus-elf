@@ -35,8 +35,29 @@ def local_temp_module() -> ModuleType:
     return cast(ModuleType, diag.import_temp_module(path, diag.digest(path)))
 
 
-def test_frozen_plan_has_120_cells_and_uses_current_router() -> None:
-    plan = diag.load_plan(ROOT)
+def current_test_freeze() -> dict[str, Any]:
+    """仅内存mock测试身份；不改历史文件或授予新真实调用预算。"""
+    freeze: dict[str, Any] = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    freeze["canonical_text_hashes"] = {
+        path: diag.digest(ROOT / path, canonical=True) for path in freeze["canonical_text_hashes"]
+    }
+    return freeze
+
+
+def offline_plan() -> dict[str, Any]:
+    matrix: dict[str, Any] = json.loads((ROOT / diag.MATRIX).read_text(encoding="utf-8"))
+    diag.validate_plan(matrix, current_test_freeze(), ROOT)
+    matrix["identity"] = {"test_only": True}
+    return matrix
+
+
+def test_historical_freeze_rejects_parser_drift_before_configuration() -> None:
+    with pytest.raises(diag.DiagnosticError, match=r"^source_drift$"):
+        diag.load_plan(ROOT)
+
+
+def test_offline_plan_has_120_cells_and_uses_current_router() -> None:
+    plan = offline_plan()
     assert len(plan["cases"]) == 40
     assert len(diag.cells(plan)) == 120
     assert plan["budget"]["max_output_tokens_per_attempt"] == 4096
@@ -45,7 +66,7 @@ def test_frozen_plan_has_120_cells_and_uses_current_router() -> None:
 @pytest.mark.parametrize("change", ["budget", "query", "duplicate", "ref", "authorization", "drift"])
 def test_preflight_rejects_before_configuration(tmp_path: Path, change: str) -> None:
     matrix = json.loads((ROOT / diag.MATRIX).read_text(encoding="utf-8"))
-    freeze = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    freeze = current_test_freeze()
     if change == "budget":
         matrix["budget"]["logical_calls"] = 121
     elif change == "query":
@@ -58,12 +79,15 @@ def test_preflight_rejects_before_configuration(tmp_path: Path, change: str) -> 
         freeze["authorization"]["approved"] = False
     else:
         freeze["canonical_text_hashes"][diag.MATRIX] = "0" * 64
-    with pytest.raises(diag.DiagnosticError):
+    expected = {"budget": "invalid_budget", "query": "matrix_changed",
+                "duplicate": "matrix_changed", "ref": "matrix_changed",
+                "authorization": "not_authorized", "drift": "source_drift"}[change]
+    with pytest.raises(diag.DiagnosticError, match=f"^{expected}$"):
         diag.validate_plan(matrix, freeze, ROOT)
 
 
 def test_compare_distinguishes_semantics_spans_and_protocol() -> None:
-    plan = diag.load_plan(ROOT)
+    plan = offline_plan()
     expected = copy.deepcopy(plan["cases"][0]["expected"])
     assert diag.compare(expected, expected) == []
     punctuation = copy.deepcopy(expected)
@@ -79,7 +103,7 @@ def test_compare_distinguishes_semantics_spans_and_protocol() -> None:
 
 
 def test_compare_multiset_keeps_duplicates_and_ignores_order() -> None:
-    case = next(c for c in diag.load_plan(ROOT)["cases"] if c["id"] == "M03")
+    case = next(c for c in offline_plan()["cases"] if c["id"] == "M03")
     actual = copy.deepcopy(case["expected"])
     actual["intents"].reverse()
     assert diag.compare(case["expected"], actual) == []
@@ -134,7 +158,7 @@ def response_for(case: dict[str, Any]) -> str:
 
 
 async def test_business_entry_reports_all_120_cells_without_judge(tmp_path: Path) -> None:
-    plan = diag.load_plan(ROOT)
+    plan = offline_plan()
     state = {"index": 0}
     requests: list[dict[str, Any]] = []
 
@@ -152,6 +176,8 @@ async def test_business_entry_reports_all_120_cells_without_judge(tmp_path: Path
         diag.ReportWriter(tmp_path, "business"), transport=httpx.MockTransport(handler),
     )
     assert report["status"] == "PASS" and report["logical_calls"] == 120
+    assert report["version"] == "request-kind-report-v2"
+    assert all(r["protocol_failure_code"] is None for r in report["completed"])
     assert report["provider_attempts"] == 120 and len(report["unexecuted"]) == 0
     assert len(requests) == 120 and all(r["max_tokens"] == 4096 for r in requests)
     assert all(r["temperature"] == 0 and r["reasoning_effort"] == "none" for r in requests)
@@ -163,7 +189,7 @@ async def test_business_entry_reports_all_120_cells_without_judge(tmp_path: Path
 
 
 async def test_failure_is_not_retried_or_counted_as_no_information(tmp_path: Path) -> None:
-    plan = diag.load_plan(ROOT)
+    plan = offline_plan()
     sent = 0
 
     async def handler(request: httpx.Request) -> httpx.Response:
@@ -180,14 +206,20 @@ async def test_failure_is_not_retried_or_counted_as_no_information(tmp_path: Pat
     assert "sensitive-provider-message" not in json.dumps(report)
 
 
-async def test_empty_output_counts_failure_but_does_not_retry(tmp_path: Path) -> None:
-    plan = diag.load_plan(ROOT)
+@pytest.mark.parametrize("invalid,code", [
+    ("", "json_missing"), ('{"scope":}', "json_invalid"),
+    ('{"scope":"allow"}', "top_fields"),
+])
+async def test_invalid_output_counts_failure_but_does_not_retry(
+    tmp_path: Path, invalid: str, code: str,
+) -> None:
+    plan = offline_plan()
     index = 0
 
     async def handler(request: httpx.Request) -> httpx.Response:
         nonlocal index
         case = plan["cases"][index % 40]
-        value = "" if index == 0 else response_for(case)
+        value = invalid if index == 0 else response_for(case)
         index += 1
         return httpx.Response(200, json={"id": "fixture", "model": "mock",
             "choices": [{"index": 0, "finish_reason": "stop",
@@ -199,10 +231,40 @@ async def test_empty_output_counts_failure_but_does_not_retry(tmp_path: Path) ->
     )
     assert report["status"] == "FAIL" and report["provider_attempts"] == 120
     assert report["cases_passed"] == 39 and report["completed"][0]["failures"] == ["protocol_error"]
+    assert report["completed"][0]["protocol_failure_code"] == code
+    assert all(row["protocol_failure_code"] is None for row in report["completed"][1:])
+
+
+async def test_internal_exception_is_execution_error_not_protocol(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = offline_plan()
+
+    async def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("private-provider-text")
+
+    monkeypatch.setattr(diag.LlmRouter, "route", broken)
+    report = await diag.run_with_settings(plan, ROOT, fake_settings(), local_temp_module(),
+        diag.ReportWriter(tmp_path, "internal"), transport=httpx.MockTransport(lambda req: httpx.Response(200)))
+    assert report["stop_code"] == "internal_error"
+    assert report["completed"][0]["failures"] == ["execution_error"]
+    assert report["completed"][0]["protocol_failure_code"] is None
+    assert report["provider_attempts"] == 0
+    assert "private-provider-text" not in json.dumps(report)
+
+
+def test_historical_report_retains_unknown_protocol_reasons() -> None:
+    path = ROOT / "docs/evals/td497-request-kind-v1-20261208.json"
+    assert diag.digest(path) == "a62fcf891249d04a6fb1f99e5d2f9e9a5e438673c4e6fd9cf53b7fa9c9cad9a4"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    assert report["version"] == "td497-report-v1"
+    failed = [row for row in report["completed"] if "protocol_error" in row["failures"]]
+    assert len(failed) == 15
+    assert all("protocol_failure_code" not in row for row in failed)
 
 
 async def test_interruption_keeps_incomplete_report(tmp_path: Path) -> None:
-    plan = diag.load_plan(ROOT)
+    plan = offline_plan()
 
     async def handler(request: httpx.Request) -> httpx.Response:
         raise asyncio.CancelledError
@@ -238,7 +300,7 @@ async def test_nonquota_failure_has_no_retry_and_exhausted_pool_stops(
         return httpx.Response(429, json={"error": {"message": code, "code": code}})
 
     report = await diag.run_with_settings(
-        diag.load_plan(ROOT), ROOT, fake_settings(("fixture-key-1", "fixture-key-2")),
+        offline_plan(), ROOT, fake_settings(("fixture-key-1", "fixture-key-2")),
         local_temp_module(), diag.ReportWriter(tmp_path, failure),
         transport=httpx.MockTransport(handler),
     )
@@ -253,7 +315,7 @@ async def test_nonquota_failure_has_no_retry_and_exhausted_pool_stops(
 async def test_full_ten_key_rotation_stays_within_129_actual_requests(
     tmp_path: Path, frozen_external: bool,
 ) -> None:
-    plan = diag.load_plan(ROOT)
+    plan = offline_plan()
     requests: list[httpx.Request] = []
     success = 0
 
@@ -301,12 +363,15 @@ def test_default_cli_only_preflights_without_loading_configuration(
 
     monkeypatch.setattr(diag, "execute", forbidden)
     monkeypatch.setattr(diag.sys, "argv", ["request_kind_diagnostic.py"])
-    assert diag.main() == 0
-    assert "actual_calls=0" in capsys.readouterr().out
+    assert diag.main() == 2
+    assert "DIAGNOSTIC_STOPPED" in capsys.readouterr().err
 
 
-async def test_execute_refuses_alternate_configuration_root(tmp_path: Path) -> None:
-    with pytest.raises(diag.DiagnosticError):
+async def test_execute_refuses_alternate_configuration_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(diag, "load_plan", lambda root: offline_plan())
+    with pytest.raises(diag.DiagnosticError, match=r"^wrong_development_root$"):
         await diag.execute(ROOT, tmp_path, tmp_path / "out", "wrong-root")
     assert not (tmp_path / "out").exists()
 
@@ -331,6 +396,7 @@ async def test_configuration_failure_does_not_leak_or_start_a_batch(
     module.load_temp_model_settings = load  # type: ignore[attr-defined]
     monkeypatch.setattr(diag, "DEVELOPMENT_ROOT", tmp_path)
     monkeypatch.setattr(diag, "import_temp_module", lambda *args: module)
+    monkeypatch.setattr(diag, "load_plan", lambda root: offline_plan())
     report = await diag.execute(ROOT, tmp_path, tmp_path / "out", "config")
     assert seen == [(tmp_path / ".env", True)]
     assert report["stop_code"] == "configuration_error" and report["logical_calls"] == 0

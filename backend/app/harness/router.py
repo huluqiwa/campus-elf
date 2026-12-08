@@ -32,13 +32,45 @@ _SAFETY_OPTIONAL_FIELDS = frozenset({"guidance_topic"})
 _INTENT_FIELDS = frozenset({"name", "query", "confidence"})
 
 
+class ProtocolFailure(StrEnum):
+    """首个协议拒绝原因；固定值，不含输入或异常正文。"""
+
+    JSON_MISSING = "json_missing"
+    JSON_INVALID = "json_invalid"
+    JSON_DUPLICATE = "json_duplicate"
+    ROOT_TYPE = "root_type"
+    TOP_FIELDS = "top_fields"
+    SCOPE_VALUE = "scope_value"
+    SAFETY_FIELDS = "safety_fields"
+    SAFETY_VALUE = "safety_value"
+    SAFETY_COMBINATION = "safety_combination"
+    FRAGMENT_TYPE = "fragment_type"
+    FRAGMENT_PROVENANCE = "fragment_provenance"
+    BLOCKED_COUNT = "blocked_count"
+    INTENTS_TYPE = "intents_type"
+    TERMINAL_CONFLICT = "terminal_conflict"
+    MIXED_FRAGMENTS = "mixed_fragments"
+    INTENT_FIELDS = "intent_fields"
+    INTENT_NAME = "intent_name"
+    INTENT_QUERY = "intent_query"
+    INTENT_QUERY_PROVENANCE = "intent_query_provenance"
+    INTENT_CONFIDENCE = "intent_confidence"
+    REQUEST_COMBINATION = "request_combination"
+    EMPTY_INTENTS = "empty_intents"
+    MIXED_QUERY_PROVENANCE = "mixed_query_provenance"
+
+
+class _DuplicateJsonKey(ValueError):
+    """重复键异常只用于内部分类，不携带键名。"""
+
+
 def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """拒绝 JSON 对象重复键，避免“后者覆盖前者”制造冲突结论。"""
 
     value: dict[str, object] = {}
     for key, item in pairs:
         if key in value:
-            raise ValueError(f"duplicate JSON key: {key}")
+            raise _DuplicateJsonKey
         value[key] = item
     return value
 
@@ -137,6 +169,7 @@ class RouterOutcome:
     safety_required: bool = False
     request_plan: bool = False
     public_capabilities: CapabilitySnapshot = ()
+    protocol_failure_code: ProtocolFailure | None = None
 
     @property
     def terminal_scope(self) -> bool:
@@ -170,6 +203,18 @@ class RouterOutcome:
             return False
         base_plan = SafetyPlan(action=self.safety.action, category=self.safety.category)
         return base_plan in VALID_SAFETY_PLANS and self.safety.action is not SafetyAction.ALLOW
+
+
+@dataclass(frozen=True)
+class _ParseResult:
+    """同一校验器的互斥结果；兼容入口只读取outcome。"""
+
+    outcome: RouterOutcome | None = None
+    failure_code: ProtocolFailure | None = None
+
+    def __post_init__(self) -> None:
+        if (self.outcome is None) == (self.failure_code is None):
+            raise ValueError("invalid_parse_result")
 
 
 class LlmRouter:
@@ -237,7 +282,7 @@ class LlmRouter:
             response=response,
             elapsed_ms=int((time.monotonic() - started) * 1000),
         )
-        outcome = self._parse(
+        parsed = self._parse_diagnostic(
             response.text,
             fallback_message=message,
             require_scope=self._prompt_version in {"v3", "v4", "v6"},
@@ -245,9 +290,10 @@ class LlmRouter:
             usage=usage,
             capabilities=capabilities,
         )
-        if outcome is None:
-            return self._fallback(message, degraded=True, usage=usage)
-        return outcome
+        if parsed.outcome is None:
+            return self._fallback(message, degraded=True, usage=usage,
+                                  protocol_failure_code=parsed.failure_code)
+        return parsed.outcome
 
     def _usage(
         self,
@@ -282,71 +328,90 @@ class LlmRouter:
         usage: LlmCallUsage,
         capabilities: CapabilitySnapshot = (),
     ) -> RouterOutcome | None:
-        """解析范围、意图与安全计划；任何字段冲突返回 None。"""
+        """保留旧入口的返回语义；协议校验只有一个实现。"""
+
+        return self._parse_diagnostic(
+            text, fallback_message=fallback_message, require_scope=require_scope,
+            require_safety=require_safety, usage=usage, capabilities=capabilities,
+        ).outcome
+
+    def _parse_diagnostic(
+        self,
+        text: str,
+        *,
+        fallback_message: str,
+        require_scope: bool,
+        require_safety: bool,
+        usage: LlmCallUsage,
+        capabilities: CapabilitySnapshot = (),
+    ) -> _ParseResult:
+        """按既有顺序严格校验，只补充首个拒绝原因。"""
 
         match = _JSON_PATTERN.search(text)
         if match is None:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.JSON_MISSING)
         try:
             payload = json.loads(
                 match.group(0),
                 object_pairs_hook=_reject_duplicate_json_keys,
             )
+        except _DuplicateJsonKey:
+            return _ParseResult(failure_code=ProtocolFailure.JSON_DUPLICATE)
         except (json.JSONDecodeError, ValueError):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.JSON_INVALID)
         if not isinstance(payload, dict):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.ROOT_TYPE)
 
         raw_scope = payload.get("scope")
         scope: ScopeDecision | None
         legacy_response = raw_scope is None and not require_scope
         if raw_scope is None and require_scope:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.SCOPE_VALUE)
         if legacy_response:
             # 只有显式选择 route_v1/v2 的回滚实例才接受 intent-only 响应。
             if set(payload) != {"intents"}:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.TOP_FIELDS)
             scope = None
         elif isinstance(raw_scope, str):
             expected_fields = _V4_RESPONSE_FIELDS if require_safety else _V3_RESPONSE_FIELDS
             if set(payload) != expected_fields:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.TOP_FIELDS)
             try:
                 scope = ScopeDecision(raw_scope)
             except ValueError:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SCOPE_VALUE)
         else:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.SCOPE_VALUE)
 
         safety: SafetyPlan | None = None
         if require_safety:
             raw_safety = payload.get("safety")
             if not isinstance(raw_safety, dict):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
             safety_fields = set(raw_safety)
             optional_fields = (
                 _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6"} else frozenset()
             )
             if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
             raw_action = raw_safety.get("action")
             raw_category = raw_safety.get("category")
             if not isinstance(raw_action, str) or not isinstance(raw_category, str):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_VALUE)
             raw_topic = raw_safety.get("guidance_topic", SafetyGuidanceTopic.NONE.value)
             if not isinstance(raw_topic, str):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_VALUE)
             try:
                 action = SafetyAction(raw_action)
                 category = SafetyCategory(raw_category)
                 guidance_topic = SafetyGuidanceTopic(raw_topic)
             except ValueError:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_VALUE)
             safety = SafetyPlan(
                 action=action, category=category, guidance_topic=guidance_topic,
             )
             if SafetyPlan(action=action, category=category) not in VALID_SAFETY_PLANS:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_COMBINATION)
             if (
                 guidance_topic is not SafetyGuidanceTopic.NONE
                 and not (
@@ -354,14 +419,16 @@ class LlmRouter:
                     and category is SafetyCategory.ILLEGAL
                 )
             ):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.SAFETY_COMBINATION)
 
         raw_fragments = payload.get("safe_fragments", [])
-        if not isinstance(raw_fragments, list) or any(
+        if not isinstance(raw_fragments, list):
+            return _ParseResult(failure_code=ProtocolFailure.FRAGMENT_TYPE)
+        if any(
             not isinstance(item, str) or not item or item not in fallback_message
             for item in raw_fragments
         ):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.FRAGMENT_PROVENANCE)
         safe_fragments = tuple(raw_fragments)
 
         raw_blocked_count = payload.get(
@@ -381,11 +448,11 @@ class LlmRouter:
             or (scope in {ScopeDecision.BLOCK, ScopeDecision.MIXED} and raw_blocked_count < 1)
             or (scope not in {ScopeDecision.BLOCK, ScopeDecision.MIXED} and raw_blocked_count != 0)
         ):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.BLOCKED_COUNT)
 
         raw_intents = payload.get("intents", [])
         if not isinstance(raw_intents, list):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.INTENTS_TYPE)
         safety_terminal = safety is not None and safety.action is not SafetyAction.ALLOW
         scope_terminal = scope in {
             ScopeDecision.BLOCK,
@@ -394,10 +461,10 @@ class LlmRouter:
         }
         if scope_terminal or safety_terminal:
             if raw_intents:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.TERMINAL_CONFLICT)
             if safe_fragments:
-                return None
-            return RouterOutcome(
+                return _ParseResult(failure_code=ProtocolFailure.TERMINAL_CONFLICT)
+            return _ParseResult(outcome=RouterOutcome(
                 route=None,
                 simple=False,
                 scope=scope,
@@ -405,31 +472,33 @@ class LlmRouter:
                 safety=safety,
                 safety_required=require_safety,
                 usage=usage,
-            )
+            ))
         if scope is ScopeDecision.MIXED and not safe_fragments:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.MIXED_FRAGMENTS)
         if scope is ScopeDecision.ALLOW and safe_fragments:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.MIXED_FRAGMENTS)
         if not raw_intents:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.EMPTY_INTENTS)
 
         intents: list[Intent] = []
         for item in raw_intents:
             if not isinstance(item, dict):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_FIELDS)
             fields = set(item)
             if legacy_response:
                 if not {"name", "query"} <= fields <= _INTENT_FIELDS:
-                    return None
+                    return _ParseResult(failure_code=ProtocolFailure.INTENT_FIELDS)
             elif fields != (_INTENT_FIELDS | {"request_kind", "capability_ref"}
                             if self.requires_request_plan else _INTENT_FIELDS):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_FIELDS)
             name = item.get("name")
             query = item.get("query")
             if not isinstance(name, str) or name not in KNOWN_INTENTS:
-                return None
-            if not isinstance(query, str) or not query or query not in fallback_message:
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_NAME)
+            if not isinstance(query, str) or not query:
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_QUERY)
+            if query not in fallback_message:
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_QUERY_PROVENANCE)
             confidence = item.get(
                 "confidence",
                 _DEFAULT_CONFIDENCE if legacy_response else None,
@@ -439,7 +508,7 @@ class LlmRouter:
                 or isinstance(confidence, bool)
                 or not 0 <= confidence <= 1
             ):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.INTENT_CONFIDENCE)
             parsed_intent = Intent(
                 name=name,
                 confidence=float(confidence),
@@ -448,18 +517,18 @@ class LlmRouter:
                 } if self.requires_request_plan else {})},
             )
             if self.requires_request_plan and not valid_request(parsed_intent, capabilities):
-                return None
+                return _ParseResult(failure_code=ProtocolFailure.REQUEST_COMBINATION)
             intents.append(parsed_intent)
         if not intents:
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.EMPTY_INTENTS)
         if scope is ScopeDecision.MIXED and any(
             not any(intent.args["query"] in fragment for fragment in safe_fragments)
             for intent in intents
         ):
-            return None
+            return _ParseResult(failure_code=ProtocolFailure.MIXED_QUERY_PROVENANCE)
         simple = len(intents) == 1 and intents[0].name == "kb_qa"
         primary = intents[0].name
-        return RouterOutcome(
+        return _ParseResult(outcome=RouterOutcome(
             route=RouteResult(intents=intents, primary_capability=primary),
             simple=simple,
             scope=scope,
@@ -470,7 +539,7 @@ class LlmRouter:
             safety_required=require_safety,
             request_plan=self.requires_request_plan,
             public_capabilities=capabilities if self.requires_request_plan else (),
-        )
+        ))
 
     def _fallback(
         self,
@@ -478,6 +547,7 @@ class LlmRouter:
         *,
         degraded: bool,
         usage: LlmCallUsage | None = None,
+        protocol_failure_code: ProtocolFailure | None = None,
     ) -> RouterOutcome:
         """单 kb_qa 路由兜底；v4 由编排器按安全判断不可用终止。"""
 
@@ -497,4 +567,5 @@ class LlmRouter:
             unavailable=degraded,
             usage=usage,
             safety_required=self.requires_safety,
+            protocol_failure_code=protocol_failure_code,
         )
