@@ -101,3 +101,21 @@ TD-501/502本地门禁、独立审查及远端backend/security均已通过，草
 - 文件：2脚本（旧核心+新入口）、1新测试、简报、原候选与最终freeze、新20题JSON/表、README/handoff/milestone/test-plan/review-log/tech-debt。旧矩阵/报告/freeze和app未变。当前未commit/真实调用；独立实施及执行就绪审查0 Blocker /0 Major /0 Minor PASS，随后无需再次问预算，按已批准批次直接运行一次。
 
 TD-503独立实施及执行就绪审查0 Blocker /0 Major /0 Minor PASS：单一profile核心旧默认/新固定预算、两组/独占锁、TEMP前全部192身份/授权/金标/导入路径检查符合简报；旧样本/历史FAIL/app/提示词未改，原E:加载器hash匹配且批次锁不存在，94项与静态日志已核对。只读不运行/联网/模型/.env，可按已有授权执行一次，不再确认或探测余额；不代表真实分类通过或允许合并。
+
+## 12. 远端扫描误报处置
+
+实现46b6af0/草稿PR #156，backend48084442231运行中；security48084453058在gitleaks阶段失败。6处generic-api-key命中均为最终freeze中已入Git的`api/auth.py`、`auth/passwords.py`、`auth/tokens.py`源码SHA-256（原字节及canonical各1）；主流程逐一重算确认，不是凭据，未读取根.env或输出模型Key。
+
+修复仅新增`.gitleaksignore`的6个精确`commit:file:rule:line`指纹，限定46b6af0该文件该历史命中；不豁免目录、后续提交、任意hash/Key或关闭规则。新增的清单本身仍扫描，不修改正在运行批次的freeze/源码/预算，不重跑真实模型。该低成本误报处置归本点TD-503，无新独立维护项；精确例外经聚焦独立复核后提交，远端扫描验证效果。
+
+backend48084442231在mypy scripts阶段发现namespace package身份冲突：同一core以request_kind_diagnostic和scripts.request_kind_diagnostic被识别两次。本地按-p scripts.*检查通过，但CI按scripts目录检查，命令形态不同。修复仅为该命令增加--explicit-package-bases，使namespace包按当前工作目录统一命名；仍全量检查同一scripts目录，无exclude/ignore/type放宽，不改冻结的执行器/pyproject/业务源码或真实报告。不触及CI凭据导出链，TD-500保持原处置；本地按CI完整静态命令验证后聚焦复核。
+
+## 13. 一次真实批次结果
+
+用户已批准的一次批次完整180/180格，180逻辑/provider、0轮换/0未执行，耗时249480ms，provider输入604596/输出13140 token、usage缺失0。结果FAIL：56/60稳定三轮全中、170/180格；原40题37/40与111/120（历史v6为20/40、69/120）、新20题19/20与59/60。
+
+10格均request_mismatch，K01将查公告判操作、K10将阅读解释已授权证据判能力询问、M08漏不明确项各3轮，H08无导航权限时一次把入口能力绑定kb.search。该批无协议/响应门禁/安全/范围偏差，不能扩成全局安全结论。完整报告`docs/evals/td503-v7-v1-20261208.json`，SHA256 `02bf05f4dcc716b86a7970c330c27ddb4b2fcb9abfcfb53daa4fd19d087603f1`，分析`td503-v7-20261208.md`。
+
+不补跑/改输入、预期、提示词或历史成绩。原freeze与candidate保持执行前快照，真实次数以报告为准。剩余语义边界/覆盖/ref匹配问题归TD-494/RK-A2继续通用设计，不加这4题关键词；默认v5不变，非A12/M4验收。结果独立核对待结论。
+
+结果证据与CI参数聚焦复核：0 Blocker /0 Major /0 Minor PASS；独立重算全部180格/分组/失败/实际usage/hash身份，FAIL保留。namespace基准参数不削弱检查，仍覆盖全部5脚本。本轮只读，无重复测试/模型/.env。源码hash误报精确指纹例外另已复核0B/0M/0m，远端CI修复验证待运行。

@@ -1,0 +1,9 @@
+# TD-503: exact historical findings are public SHA-256 hashes of tracked source files,
+# verified against file bytes/canonical LF; no credential or directory exemption.
+# Format: commit:file:rule:line. Any changed commit/path/rule/line remains scanned.
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:53
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:80
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:85
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:247
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:274
+46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:279

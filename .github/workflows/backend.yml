@@ -76,7 +76,9 @@ jobs:
         run: |
           uv run ruff check app tests scripts alembic
           uv run mypy app tests
-          uv run mypy scripts
+          # scripts is a namespace package; use cwd as its package base so
+          # scripts.* imports and checked files have the same module identity.
+          uv run mypy --explicit-package-bases scripts
 
       - name: 迁移漂移检查（TD-223）
         # 此前 CI 只跑应用测试，模型与迁移漂移要到本地手动 `alembic check` 才暴露。
