@@ -91,6 +91,8 @@ TD-507登记：提示词规范化效果未知/冗余填字段仍在→默认启�
 
 业务首轮遇Windows对象路径277字符导致FileNotFoundError，仅本轮ignored运行器把临时根缩短（代表对象214字符），真实写入读回和正常/异常自动清理验证；后续新测试曾误将回答prompt主trace当route身份、范围plan码当guard码，已按实际契约修正测试：route v9/hash检查scope_router span，回答沿kb_qa/react v5；mixed实际guard为input.cross_tenant。不放宽生产断言或更改执行器。
 
-Ruff app/tests/scripts/alembic、mypy app/tests366及scripts6、Bandit app（已有离线uv工具缓存）通过；未安装全局依赖/重建镜像，无表/迁移变化沿TD-504/506alembic证据。gitleaks8.24.3完整历史扫描exit0、零发现，无新增豁免。独立实施审查0 Blocker/0 Major/0 Minor PASS（全部16个staged文件），无需修复或复审；审查只读，未运行测试/模型/联网/配置读取，不改变真实FAIL。测试临时数据/本轮容器交付前清理，开发服务保持。
+Ruff app/tests/scripts/alembic、mypy app/tests366及scripts6、Bandit app（已有离线uv工具缓存）通过；未安装全局依赖/重建镜像，无表/迁移变化沿TD-504/506alembic证据。gitleaks8.24.3完整历史扫描exit0、零发现，无新增豁免。独立实施审查0 Blocker/0 Major/0 Minor PASS（全部16个staged文件），无需修复或复审；审查只读，未运行测试/模型/联网/配置读取，不改变真实FAIL。本轮临时数据、随机测试凭据与3个专属测试容器/匿名卷均已清理；9个开发容器ID/启动时间未变，脱敏日志/运行器证据保持。
+
+本点交付身份：实施0634c63，独立草稿PR #159依赖#158；backend48130441297/security48130450574按实施head各显式启动一次，security已SUCCESS，backend仍运行中、未结束不记通过；后续只文档状态回填不再启动backend全量。无PR合并/默认启用/真实模型预算授权。
 
 TD-506既有backend最终2365 passed/47 skipped/1 warning/2466.50s和四包覆盖率门槛通过，单独回填提交e7db57d已推到旧PR #158，文档security48127487606成功，未重复backend全量或已完成审查。本点不包含真实模型预算、默认启用或合并。

@@ -856,7 +856,7 @@ GET  /api/v1/platform/tenants/{id}/review-records
 
 ### 6.2 状态与预算
 
-**TD-507已确认（2026-12-09，实施中）**：显式route_v9完整协议表达/输出示范规范化，JSON接受拒绝契约复用v8；router各版本能力门禁及渲染一致接入，不回落旧intents路径。安全与范围独立、联合状态决定是否有普通语义项；两次原文scope后一次execution组装、真实ToolSpec/权限匹配及observe_only保持。已有v8规则齐全，重组表达改善效果尚未证实；默认v5、旧资源/冻结FAIL/锁不变，不追加模型调用/重试。简报TD-507/PC-A1～A6。
+**TD-507已确认并实施（2026-12-09，独立审查PASS、草稿PR #159远端CI中）**：显式route_v9完整协议表达/输出示范规范化，JSON接受拒绝契约复用v8；router各版本能力门禁及渲染一致接入，不回落旧intents路径。安全与范围独立、联合状态决定是否有普通语义项；两次原文scope后一次execution组装、真实ToolSpec/权限匹配及observe_only保持。已有v8规则齐全，重组表达改善效果尚未证实；默认v5、旧资源/冻结FAIL/锁不变，不追加模型调用/重试。简报TD-507/PC-A1～A6。
 
 **TD-504已确认并实施（2026-12-09，仅显式v8）**：版本化v8单次模型只判原文片段role/mode/desired_result与自报confidence，不输入本轮工具候选/可用性、不返回工具ID；可信ToolSpec.supported_results与available(ctx)在服务端生成执行计划。片段ID由服务端输入结构生成，mixed/终止按原安全范围优先；coverage只能检结构ID、不能证明语义拆分完整。分数只作为诊断观测，不设未经校准自动阈值；后续模型/提示词/schema身份绑定校准归TD-505。旧协议/默认v5保持，详细组合、取舍、验证与确认边界见TD-504简报。
 

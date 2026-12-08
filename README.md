@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-**协议表达整改TD-507实施中（2026-12-09，方案A已确认）**：新增显式route_v9完整重组安全/范围/终止结构与语义项说明，补全合法输出示范；严格schema/parser/工具匹配复用v8，默认v5和observe_only不变。最终受影响218 passed/62.20s，增量45 passed/8.25s（重叠不相加）；新真实双租户PG/Qdrant/TEI业务1 passed/51.68s，Ruff/mypy366+scripts6/Bandit通过，独立实施审查0 Blocker/0 Major/0 Minor PASS；本点零真实模型调用，不把表达优化当真实效果修复。TD-506完整FAIL/旧冻结/报告/锁保留，原一次授权不复用；其他独立技术债及TD-480暂停保持。简报`docs/design-briefs/TD-507-route-protocol-consistency.md`。
+**协议表达整改TD-507本地实施与独立审查完成（2026-12-09，草稿PR #159远端CI中）**：新增显式route_v9完整重组安全/范围/终止结构与语义项说明，补全合法输出示范；严格schema/parser/工具匹配复用v8，默认v5和observe_only不变。最终受影响218 passed/62.20s，增量45 passed/8.25s（重叠不相加）；新真实双租户PG/Qdrant/TEI业务1 passed/51.68s，Ruff/mypy366+scripts6/Bandit通过，独立实施审查0 Blocker/0 Major/0 Minor PASS；本点零真实模型调用，不把表达优化当真实效果修复。TD-506完整FAIL/旧冻结/报告/锁保留，原一次授权不复用；其他独立技术债及TD-480暂停保持。简报`docs/design-briefs/TD-507-route-protocol-consistency.md`。
 
 **新版真实验证已完成，未通过（2026-12-09）**：用户批准的一次80题×3轮完整完成240/240逻辑及实际请求、0轮换/0未执行；71/80题三轮全中，219/240次符合全部预期。此前4题各3/3，但9题仍有安全分类/学校范围/终止输出协议及一次能力询问误判；14次协议错、3次安全错、3次范围错、1次语义/映射/最终计划同格错，标签不相加。279 gold/275预测，245条有分数可对齐项244对1错，0.9高分错仍存在，observe_only不设阈值。实现ecb7fab/草稿PR #158、132 passed/1 skipped及静态/独立实施就绪审查通过；真实报告与分析见docs/evals/td506-v8-20261209.md，结果独立核对0B/0M/1Minor PASS（机械旧状态已修）。backend48117310284已SUCCESS（2365 passed/47 skipped/1 warning/2466.50s，四包分支覆盖率门槛通过），security48117319702及最终证据48119391608均成功；默认v5/旧FAIL保持，不补跑，A12/M4未验收，TD-480专项暂停。
 
