@@ -590,6 +590,7 @@ class ChatOrchestrator:
             safety_required=outcome.safety_required,
             request_plan=outcome.request_plan,
             public_capabilities=outcome.public_capabilities,
+            clarify_uncertain=outcome.clarify_uncertain,
         )
 
     async def _save_completed_messages(
@@ -1925,6 +1926,7 @@ class ChatOrchestrator:
                 history=history,
                 capability=capability,
                 request_intent=route_result.intents[0] if outcome.request_plan else None,
+                clarify_uncertain=outcome.clarify_uncertain,
             )
         else:
             event_stream = self._react_loop.run(

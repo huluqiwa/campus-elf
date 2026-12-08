@@ -150,6 +150,7 @@ class FastPathLoop:
         capability: CapabilityPlan | None = None,
         success_stop_reason: StopReason | None = None,
         request_intent: Intent | None = None,
+        clarify_uncertain: bool = False,
     ) -> AsyncIterator[AgentEvent]:
         """执行一个快路径回合；产出 SSE 事件（类型化 AgentEvent）。
 
@@ -177,7 +178,9 @@ class FastPathLoop:
             else frozenset({"campus.chat.use", "campus.nav"}),
         )
         if request_intent is not None:
-            response = fixed_response(request_intent, capability_snapshot(registry, ctx))
+            response = fixed_response(request_intent, capability_snapshot(registry, ctx),
+                clarification_text=self._prompt_registry.render("request_clarification", "v1").strip()
+                if clarify_uncertain else None)
             capability = (CapabilityPlan(
                 id="request_fixed", kind=CapabilityKind.UNSUPPORTED,
                 display_name="当前请求", phase="", fallback_text=response,
