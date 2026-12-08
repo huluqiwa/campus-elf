@@ -221,3 +221,5 @@ TD-496入口页面本身尚未实现的问题照旧，本点只修请求匹配�
 - Ruff、mypy app/tests357文件、Bandit app通过；脚本/迁移未改，脚本mypy沿TD-501已通过证据，无新迁移。alembic check通过，无新迁移。
 - 文件清单：上述2版本文件、6实现文件（router/prompt_loading/request_plan/orchestrator/loop/react_loop）、新unit/业务测试、旧oracle测试排除新增false字段1行、Spec/design/milestone/test-plan/tech-debt/review-log/README/handoff与本简报。历史样本/manifest/报告不改。
 - 独立实施审查0 Blocker / 0 Major / 0 Minor PASS，只读审查完整暂存差异与现有日志，未重复测试/联网/模型/.env；远端CI未全绿不得合并。实现可能仍受模型理解/复杂度影响，真实效果须下次新冻结身份/未入提示词样本和单独预算；TD-499历史指代、TD-496导航占位、TD-495安全续答、TD-500凭据掩码保持原处置。当前不启用默认、不合并PR、不宣称A12/M4通过。
+
+交付身份：实现9f0cde3，独立草稿PR #155（base codex/td-501-protocol-diagnostics / PR #154）；backend48045407682、security48045418018按实现head启动，未完成不写为通过。测试后已删除本轮新起的独立测试栈，开发容器未操作；日志/oracle来源证据保留。当前分支codex/td-502-request-understanding，TD-480原工作树未动，无PR合并授权。
