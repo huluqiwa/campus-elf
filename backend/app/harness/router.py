@@ -254,17 +254,17 @@ class LlmRouter:
     def requires_safety(self) -> bool:
         """当前路由版本是否要求完整 route_v4 安全计划。"""
 
-        return self._prompt_version in {"v4", "v5", "v6", "v7", "v8"}
+        return self._prompt_version in {"v4", "v5", "v6", "v7", "v8", "v9"}
 
     @property
     def requires_request_plan(self) -> bool:
-        """v6/v7须显式选择；真实语义验证前不改生产默认。"""
+        """请求计划版本须显式选择；真实语义验证前不改生产默认。"""
 
-        return self._prompt_version in {"v6", "v7", "v8"}
+        return self._prompt_version in {"v6", "v7", "v8", "v9"}
 
     @property
     def requires_result_plan(self) -> bool:
-        return self._prompt_version == "v8"
+        return self._prompt_version in {"v8", "v9"}
 
     async def route(
         self, message: str, *, capabilities: CapabilitySnapshot = (),
@@ -274,7 +274,7 @@ class LlmRouter:
 
         spec = self._registry.get(PROMPT_NAME, self._prompt_version)
         if self.requires_result_plan:
-            rules, data = self._registry.render_parts(PROMPT_NAME, "v8", sources=json.dumps(
+            rules, data = self._registry.render_parts(PROMPT_NAME, self._prompt_version, sources=json.dumps(
                 [{"source_id": source.id, "text": source.text} for source in split_sources(message)],
                 ensure_ascii=False))
             messages = [LlmMessage(role="system", content=rules), LlmMessage(role="user", content=data)]
@@ -314,7 +314,7 @@ class LlmRouter:
         parsed = self._parse_diagnostic(
             response.text,
             fallback_message=message,
-            require_scope=self._prompt_version in {"v3", "v4", "v6", "v7", "v8"},
+            require_scope=self._prompt_version in {"v3", "v4", "v6", "v7", "v8", "v9"},
             require_safety=self.requires_safety,
             usage=usage,
             capabilities=capabilities,
@@ -425,7 +425,7 @@ class LlmRouter:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
             safety_fields = set(raw_safety)
             optional_fields = (
-                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6", "v7", "v8"} else frozenset()
+                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6", "v7", "v8", "v9"} else frozenset()
             )
             if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
@@ -591,7 +591,7 @@ class LlmRouter:
             safety_required=require_safety,
             request_plan=self.requires_request_plan,
             public_capabilities=capabilities if self.requires_request_plan else (),
-            clarify_uncertain=self._prompt_version in {"v7", "v8"},
+            clarify_uncertain=self._prompt_version in {"v7", "v8", "v9"},
             semantic_entries=semantic_entries,
             result_capabilities=result_capabilities if self.requires_result_plan else (),
             context_only=context_only,
