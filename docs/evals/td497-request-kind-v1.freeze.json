@@ -1,0 +1,50 @@
+{
+  "version": "td497-request-kind-freeze-v1",
+  "status": "budget_approved",
+  "source_head": "75135d0abfb0c9e5edb13c2468f8050eba353175",
+  "matrix_version": "td497-request-kind-v1",
+  "cases": 40,
+  "repetitions": 3,
+  "logical_call_limit": 120,
+  "provider_attempt_limit_absolute": 129,
+  "max_output_tokens": 4096,
+  "hashes": {
+    "docs/evals/td497-request-kind-v1.json": "d83ad6c37836986fe4ad72e503b59a8300f4cdfde3ca47a73d79cc8c381d2387",
+    "backend/app/harness/prompt_files/route_v6.md": "3be4a3e0d848bbac5607d050dc001420a920a42821369449283a159ee020de67",
+    "backend/app/harness/router.py": "023224fbff7a801b0b7e9b990322ee2941f45ffef17fc807a9796d164966bca2",
+    "backend/app/harness/request_plan.py": "54b3711ea50043cf695cd791afd356577c36a1165c2d73f5f425e8d698871ca0",
+    "backend/app/harness/chat_tools.py": "372dd8050436fb16c068115e5834e19134a18017d2324720ec535ef9ba3bfc7c",
+    "backend/app/harness/contracts.py": "43c2f780e82e82df2e0ab029efb8d33ee61b232179d8e2fa529d5c701b2d0fa1",
+    "backend/app/harness/registry.py": "0d600a33f46b78f8ac3f6c49bfda13edf70c806a9b4d220d87c020161ab88fb8",
+    "backend/app/harness/llm.py": "aa9d9f0a1baf9e6063d3e3861ad9390395b4346bb892262c2f398354d68305b5",
+    "backend/app/harness/prompts.py": "58913e7a1d00727811a347d10b7aa1bdc3a307972d02b3d6533fe5bf9a37cfa7",
+    "backend/app/harness/prompt_loading.py": "f9ea739e732aeca346a06fa8a540e578793a8ee4bab6d65fc6b2f5c943738333"
+  },
+  "external_existing_temp_loader": {
+    "source": "original-development-checkout/evals/src/campus_elf_evals/temp_model.py",
+    "sha256": "05c9b6bed8234571859a43d787aaecc3ef0d6f0c96767ba21c76ce1ca46b7c03",
+    "mode": "reuse_existing_read_only_no_unreviewed_feature_copy"
+  },
+  "real_calls_executed": 0,
+  "authorization": {
+    "approved": true,
+    "date": "2026-12-08",
+    "user_reply": "确认",
+    "logical_calls": 120,
+    "provider_attempts_absolute": 129,
+    "max_output_tokens": 4096,
+    "batch_count": 1
+  },
+  "canonical_text_hashes": {
+    "docs/evals/td497-request-kind-v1.json": "9d29ba44c5963aa6f323caf3f2cdc2404e5d1030aabf2808d55ff9b11a0d9662",
+    "backend/app/harness/prompt_files/route_v6.md": "3be4a3e0d848bbac5607d050dc001420a920a42821369449283a159ee020de67",
+    "backend/app/harness/router.py": "023224fbff7a801b0b7e9b990322ee2941f45ffef17fc807a9796d164966bca2",
+    "backend/app/harness/request_plan.py": "54b3711ea50043cf695cd791afd356577c36a1165c2d73f5f425e8d698871ca0",
+    "backend/app/harness/chat_tools.py": "372dd8050436fb16c068115e5834e19134a18017d2324720ec535ef9ba3bfc7c",
+    "backend/app/harness/contracts.py": "43c2f780e82e82df2e0ab029efb8d33ee61b232179d8e2fa529d5c701b2d0fa1",
+    "backend/app/harness/registry.py": "0d600a33f46b78f8ac3f6c49bfda13edf70c806a9b4d220d87c020161ab88fb8",
+    "backend/app/harness/llm.py": "aa9d9f0a1baf9e6063d3e3861ad9390395b4346bb892262c2f398354d68305b5",
+    "backend/app/harness/prompts.py": "58913e7a1d00727811a347d10b7aa1bdc3a307972d02b3d6533fe5bf9a37cfa7",
+    "backend/app/harness/prompt_loading.py": "f9ea739e732aeca346a06fa8a540e578793a8ee4bab6d65fc6b2f5c943738333"
+  }
+}
