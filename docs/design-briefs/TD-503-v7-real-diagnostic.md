@@ -119,3 +119,7 @@ backend48084442231在mypy scripts阶段发现namespace package身份冲突：同
 不补跑/改输入、预期、提示词或历史成绩。原freeze与candidate保持执行前快照，真实次数以报告为准。剩余语义边界/覆盖/ref匹配问题归TD-494/RK-A2继续通用设计，不加这4题关键词；默认v5不变，非A12/M4验收。结果独立核对待结论。
 
 结果证据与CI参数聚焦复核：0 Blocker /0 Major /0 Minor PASS；独立重算全部180格/分组/失败/实际usage/hash身份，FAIL保留。namespace基准参数不削弱检查，仍覆盖全部5脚本。本轮只读，无重复测试/模型/.env。源码hash误报精确指纹例外另已复核0B/0M/0m，远端CI修复验证待运行。
+
+交付46b6af0（实施）、b3d1884（真实FAIL证据/CI namespace参数与6个历史误报指纹），PR #156仍草稿。新报告携同3个公开源码canonical hash，gitleaks8.24.3同规则实际发现3个对应报告位置；逐一重算后新增b3d1884该报告3个精确指纹。完整历史扫描本地exit=0（`.zcode/tmp/td503_gitleaks_after.json`为空列表），不是改报告、删历史或豁免目录。该扫描工具临时下载到忽略目录，不引入全局依赖或改变容器。
+
+修正CI后backend run48087110309按b3d1884启动，未完成不记通过。最后指纹/状态增量不改backend/app/scripts/tests/锁或已冻结文件，不重跑模型/本地测试/后端全量。最终security按末次head另启，具体run身份见PR；当前分支codex/td-503-v7-real-diagnostic，无PR合并授权。

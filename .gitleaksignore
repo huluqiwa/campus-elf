@@ -7,3 +7,7 @@
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:247
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:274
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:279
+# TD-503 immutable real report: same three verified canonical source SHA-256 values.
+b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:10
+b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:37
+b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:42
