@@ -1935,4 +1935,4 @@ TD-504交付身份：实现da4d543，草稿PR #157依赖未合并#156；backend4
 
 **0 Blocker /0 Major /1 Minor PASS**：240唯一格、71/80稳定、219/240格/分组与21失败9题无重复标签计数；279gold/275预测/245合法有分数244对1错、N10第2轮0.9错及4个protocol缺分请求准确；机器/临时报告同字节SHA、196冻结身份/运行ecb7fab/lock及旧证据一致，安全白名单与FAIL局限表述恰当。Minor为README/handoff旧准备段和台账仍有当前“待审/零调用”字样；已删除重复准备段、机械更新当前状态及显式历史记录，无代码/数据/预算改变，无需复审。审查只读，未测试/联网/模型/.env；本PASS仅证据可靠，真实诊断仍FAIL。
 
-TD-504远端backend48108688215已SUCCESS：2335 passed/47 skipped/1 warning/2837.04s，rbac79.92/auth82.41/tenant81.25/audit66.67各包分支覆盖率门槛通过；两个security此前已SUCCESS。本轮只抽取CI最终测试/覆盖率行，未输出原环境日志；不重跑旧测试。TD-506 backend48117310284仍运行、security48117319702SUCCESS，未合并。
+TD-504远端backend48108688215已SUCCESS：2335 passed/47 skipped/1 warning/2837.04s，rbac79.92/auth82.41/tenant81.25/audit66.67各包分支覆盖率门槛通过；两个security此前已SUCCESS。本轮只抽取CI最终测试/覆盖率行，未输出原环境日志；不重跑旧测试。TD-506 backend48117310284已SUCCESS：2365 passed/47 skipped/1 warning/2466.50s，rbac79.92/auth82.41/tenant81.25/audit66.67四包分支门槛通过；实现security48117319702和最终证据security48119391608均SUCCESS，未合并。此处为接手后机械回填既有运行最终结果，仅输出严格允许的测试/覆盖率行，未重启CI、重跑测试或模型；真实诊断仍FAIL，不重复已完成审查。
