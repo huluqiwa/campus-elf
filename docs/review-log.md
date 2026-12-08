@@ -22,6 +22,14 @@
 
 ## 当前评审状态
 
+### TD-506 新版真实验证准备（2026-12-09）
+
+- 工作树td487-no-information、分支codex/td-506-v8-real-diagnostic、基线350018b；审查范围为简报/80题JSON/可读矩阵/不可执行候选freeze及同步状态文档，生产代码/测试/旧输入/旧报告未改，未写执行器或读TEMP。
+- 首轮独立只读审查：**0 Blocker /2 Major /0 Minor，REQUEST CHANGES**。M1：中间映射和最终执行query未区分，漏背景/限制的金标会误判，无法验证TD-504上下文修正。M2：N20“我是来问本校暗房规定的”也可理解为间接请求，唯一context预期有歧义。
+- 修复：pre_execution_mapping与final_execution_plan独立字面gold分开，8题明确最终背景/限制组合，列表多重集及query顺序规则、context-only/terminal固定收尾与阶段边界写清。N20改为明确“补充背景：地点是本校暗房；请说明使用规定”；JSON/矩阵/candidate hash同步，不改prompt或旧60题。
+- 准备复核最终80/80：生产v8 parser、两次原文_scope_route+一次_execution_route无工具投影与独立计划一致；60输入权限原样、20新题不为prompt原句、candidate hash一致。日志.zcode/tmp/td506_preparation_check.log。0.env读取/0HTTP/0真实模型调用；离线注入0.5仅解析夹具，gold无confidence。聚焦独立复审 **0 Blocker /0 Major /0 Minor PASS**，两项Major关闭，材料/哈希/日志及原60题/生产保持一致。复审只读无运行/联网/模型/.env，不冒充实施或真实效果通过。
+- 差距与去向：人工合成非客户盲测→TD-477/294b正式样本；自报分数未经校准→TD-505启用前验证、当前observe_only；旧v7预算已使用→TD-506新预期/240逻辑249provider一次上限待一次确认，不以“继续”重复执行旧批次。生产默认/工具/权限不变，不合并PR；TD-480专项暂停。
+
 ### M4-A12-JUDGE / TD-365 faithfulness 评分完整性（首轮独立审查 0B/0M/5m，已全部处置）
 
 - 日期：2026-11-30；分支 `feature/td-365-a12-judge`；基线 `main`=`2740d2d`；简报 `docs/design-briefs/M4-A12-JUDGE.md`。审查对象为 7 个 staged 文件（实现 + 测试 + 简报）。
@@ -1916,3 +1924,9 @@ TD-504第二轮Major修正复测：所有_scope_route保持原始query/entry，�
 TD-504最终聚焦复审0 Blocker /0 Major /0 Minor PASS。此前背景丢失、组合query被再次当原文核验两个Major均关闭：原始query/entry与执行query分开，所有安全范围校验后只组合一次；后置/交错背景、完整mixed与失效score覆盖。118项/增强真实业务1项及静态日志已核对，复审只读，无重复测试/联网/模型/.env；此PASS不代表真实模型效果通过。最后语义测试文件36项/9.84s为前次增量，无需相加；最终118项/11.87s和业务1项/67.17s是最终审查修正证据。
 
 TD-504交付身份：实现da4d543，草稿PR #157依赖未合并#156；backend48108688215/security48108699245按实现head启动，未完成不记通过。gitleaks8.24.3全历史本地扫描exit=0，零发现；本轮新起测试栈已清理，开发服务未操作。当前分支codex/td-504-request-plan-confidence，后续仅身份/状态文档回填不改backend源码/测试/锁，不重复本地或远端backend全量，最终文档head另做security。无PR合并授权/真实模型新调用。
+
+### TD-506 实施及执行就绪（2026-12-09）
+
+用户已明确“同意，按方案完成并执行一次验证”，执行器/196身份最终freeze独立于已审候选，原输入/旧执行器/app/历史报告不变。受影响132 passed/1 skipped/146.83s，SDK-v8双完整MockTransport业务240/249次；Ruff/mypy364与scripts6/Bandit通过，无表迁移变化沿TD504，变更文件gitleaks零发现。默认预检cases80 planned240 actual0，无.env/模型调用，lock未建立；独立实施/执行就绪审查待结论，通过后按现有授权直接一次执行，不再确认预算。数据/协议/金标比较和技术债详简报§3/§9；原13文件stage审查，无合并/启用默认授权。
+
+独立实施及执行就绪审查 **0 Blocker /0 Major /0 Minor PASS**：240/249/4096硬限、无普通重试、停批及配置失败也不可重开、196源码/依赖身份与原E:加载器字节hash及六个导入路径均核对；新批次lock不存在，语义/中间/最终计划独立判断及observe_only脱敏完整分母符合方案。132 passed/1 skipped和静态/零调用预检证据已核对，旧源码/输入/freeze/成绩未改。只读无测试/网络/模型/.env；可按已有授权直接一次执行，无需再次确认，真实效果/默认/合并不在结论内。
