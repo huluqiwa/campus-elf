@@ -1945,4 +1945,4 @@ TD-504远端backend48108688215已SUCCESS：2335 passed/47 skipped/1 warning/2837
 
 取舍/差距处置：模型冗余字段仍可能错、表达收益未知→TD-507默认启用前新真实证据；本点不采用新判别schema（需另定义来源/计数与兼容、成本证据不足）。合成非客户泛化TD-477/294b、未校准分数TD-505、历史指代/导航/安全续答/CI掩码TD-499/496/495/500沿原处置，TD-480暂停。
 
-交付：TD-507实施0634c63/草稿PR #159依赖#158，backend48130441297/security48130450574按实现head显式各一次；实现security48130450574已SUCCESS，backend48130441297已SUCCESS：2409 passed/48 skipped/1 warning/2284.11s；rbac79.92/auth82.41/tenant81.25/audit66.67四包分支覆盖率门槛通过。最终文档head security48130870762也SUCCESS。旧TD-506CI机械回填e7db57d单独推旧#158，security48127487606成功。当前只文档身份回填，不再跑本地/真实批次或重复backend全量，不合并。本轮3个专属测试容器/匿名卷、3个随机测试凭据文件及临时对象/失败pytest/temp目录已精确清理，9个开发容器ID/启动时间未变，9份脱敏日志和launcher/worker证据保持。
+交付：TD-507实施0634c63、状态回填bd659b3/b70b8b2，草稿PR #159依赖#158，最终head b70b8b2；backend48130441297 SUCCESS（2409 passed/48 skipped/1 warning/2284.11s），rbac79.92/auth82.41/tenant81.25/audit66.67四包门槛均过；实现/初次文档/最终文档security48130450574/48130870762/48144367441均SUCCESS。PR保持draft/OPEN，未合并/未启用默认。旧TD-506CI机械回填e7db57d单独推旧#158，原真实FAIL/锁保持，不重跑。TD-507无真实模型调用/授权，表达效果待新真实证据；本轮专属测试容器/匿名卷/凭据/临时目录已精确清理，开发9个容器未变。
