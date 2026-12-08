@@ -95,4 +95,4 @@ Ruff app/tests/scripts/alembic、mypy app/tests366及scripts6、Bandit app（已
 
 本点交付身份：实施0634c63，独立草稿PR #159依赖#158；backend48130441297/security48130450574按实施head各显式启动一次，security已SUCCESS，backend仍运行中、未结束不记通过；后续只文档状态回填不再启动backend全量。无PR合并/默认启用/真实模型预算授权。
 
-TD-506既有backend最终2365 passed/47 skipped/1 warning/2466.50s和四包覆盖率门槛通过，单独回填提交e7db57d已推到旧PR #158，文档security48127487606成功，未重复backend全量或已完成审查。本点不包含真实模型预算、默认启用或合并。
+backend48130441297已SUCCESS：2409 passed/48 skipped/1 warning/2284.11s；rbac79.92/auth82.41/tenant81.25/audit66.67四包覆盖率门槛通过。安全实现48130450574与最终文档head48130870762均SUCCESS；最终gitleaks8.24.3全历史313提交零发现。本点CI绿和实施PASS不代表真实模型分类正确；TD-506真实FAIL/A12/M4未验收、PR #159保持draft。
