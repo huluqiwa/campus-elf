@@ -1914,3 +1914,5 @@ TD-504首轮独立实施审查0B/1M/0m，REQUEST CHANGES。Major为context/const
 TD-504第二轮Major修正复测：所有_scope_route保持原始query/entry，分派前_execution_route才一次组装，后置/交错背景不再误判来源或失效错分数。完整orchestrator快路径/ReAct前置/后置/交错多项、完整mixed净化去除不支持/外租内容、两次scope后真正失效score均覆盖；最终118 passed/11.87s（.zcode/tmp/td504_review_fix2_final.log），增强真实业务背景后置两路径1 passed/67.17s（.zcode/tmp/td504_business_after_review2.log），mypy363/Ruff全范围/受影响Bandit通过。mixed测试原安全片段缺本校独立归属而被既有guard正确拒绝，已改测试片段明确本校、不改安全门禁。旧测试数字均重叠不相加，真实模型0。聚焦复审待结论。
 
 TD-504最终聚焦复审0 Blocker /0 Major /0 Minor PASS。此前背景丢失、组合query被再次当原文核验两个Major均关闭：原始query/entry与执行query分开，所有安全范围校验后只组合一次；后置/交错背景、完整mixed与失效score覆盖。118项/增强真实业务1项及静态日志已核对，复审只读，无重复测试/联网/模型/.env；此PASS不代表真实模型效果通过。最后语义测试文件36项/9.84s为前次增量，无需相加；最终118项/11.87s和业务1项/67.17s是最终审查修正证据。
+
+TD-504交付身份：实现da4d543，草稿PR #157依赖未合并#156；backend48108688215/security48108699245按实现head启动，未完成不记通过。gitleaks8.24.3全历史本地扫描exit=0，零发现；本轮新起测试栈已清理，开发服务未操作。当前分支codex/td-504-request-plan-confidence，后续仅身份/状态文档回填不改backend源码/测试/锁，不重复本地或远端backend全量，最终文档head另做security。无PR合并授权/真实模型新调用。

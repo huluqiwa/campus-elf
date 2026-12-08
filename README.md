@@ -4,7 +4,7 @@
 
 ## 当前状态
 
-**新版请求理解已实施（2026-12-09，独立实施复审通过、待PR CI）**：用户阅读完整链路后明确授权TD-504。显式route_v8模型只判role/mode/期望结果，不收工具候选或输出工具ID；服务端按真实ToolSpec.supported_results与权限匹配，检查结构片段覆盖、不明确项逐项澄清。confidence记录/诊断对齐已实现observe_only，无自动数值阈值；旧v5～v7回滚、默认v5和TD-503真实FAIL保持。首轮受影响465 passed/1 skipped，最终审查修正后118 passed（重叠不相加）；增强真实双租户PG/Qdrant/TEI业务复测1 passed/67.17s，Ruff/mypy363/Bandit/alembic通过。当前零真实模型调用，TD-480专项暂停。
+**新版请求理解已实施（2026-12-09，独立复审通过、草稿PR #157远端CI中）**：用户阅读完整链路后明确授权TD-504。显式route_v8模型只判role/mode/期望结果，不收工具候选或输出工具ID；服务端按真实ToolSpec.supported_results与权限匹配，检查结构片段覆盖、不明确项逐项澄清。confidence记录/诊断对齐已实现observe_only，无自动数值阈值；旧v5～v7回滚、默认v5和TD-503真实FAIL保持。首轮受影响465 passed/1 skipped，最终审查修正后118 passed（重叠不相加）；增强真实双租户PG/Qdrant/TEI业务复测1 passed/67.17s，Ruff/mypy363/Bandit/alembic通过。当前零真实模型调用，TD-480专项暂停。
 
 **新版判断一次真实验证已完成，FAIL（2026-12-08）**：TD-503按用户批准完整执行60题×3轮，180逻辑/provider实际、0轮换/0未执行，56/60题三轮全中、逐格170/180；原40题37/40稳定（历史v6为20/40），新20题19/20。10格均为request_mismatch，K01/K10/M08各3格、H08一格；本批无协议/响应门禁/安全/范围错误，不能扩为普遍安全保证。只用原TEMP，无余额探测、不补跑/改金标/提示词；默认v5不变，A12/M4未验收。实现46b6af0/草稿PR #156，受影响94项/静态/独立实施与就绪审查通过；真实报告与分析见docs/evals/td503-v7-20261208.md，结果独立核对0B/0M/0m PASS；CI命名参数/精确hash指纹已修，最终security48087873950通过，backend48087110309已SUCCESS。TD-480专项暂停。
 
