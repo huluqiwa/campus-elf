@@ -121,6 +121,10 @@ class ToolSpec(BaseModel):
     audit_level: Literal["none", "basic", "full"] = "basic"
     availability_flag: str | None = None
     public_description: str | None = Field(default=None, min_length=1, max_length=300)
+    supported_results: tuple[Literal[
+        "document_content", "authorized_evidence", "page_entry",
+        "live_business_record", "state_change",
+    ], ...] = ()
 
 
 class ToolCall(BaseModel):

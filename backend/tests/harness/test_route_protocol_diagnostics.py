@@ -31,6 +31,9 @@ def test_prechange_acceptance_and_success_plans_are_unchanged() -> None:
         if actual is not None:
             actual.pop("protocol_failure_code")
             assert actual.pop("clarify_uncertain") is False
+            assert actual.pop("semantic_entries") == ()
+            assert actual.pop("result_capabilities") == ()
+            assert actual.pop("context_only") is False
             actual = json.loads(json.dumps(actual, default=lambda value: value.model_dump()))
         assert actual == case["expected"], case
         assert (result.failure_code is None) == (result.outcome is not None)

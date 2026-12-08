@@ -1887,3 +1887,30 @@ TD-503结果独立核对及CI参数聚焦复核0 Blocker /0 Major /0 Minor PASS�
 报告提交b3d1884再次携同3个canonical源码hash，gitleaks8.24.3全历史实扫定位报告10/37/42行，逐一与源码重算相符，追加仅b3d1884该文件/规则/行3个精确指纹。修复后同版全历史本地扫描exit=0、报告空列表，未变更真实报告或runtime身份。backend修复后48087110309运行中；末次head只改指纹/状态，另做security，不重复backend全量/模型调用。
 
 最后3个报告hash指纹聚焦复核0B/0M/0m PASS：独立重算canonical SHA及精确提交/文件/规则/行一致，完整历史扫描日志和空报告匹配，无目录或后续提交豁免。只读，不运行测试/联网/模型/.env；无需重复实施复审。
+
+### TD-504方案与confidence现场核对（2026-12-08，仅设计）
+
+- 用户询问最终改法与置信度；只读追踪确认Intent.confidence及router仅数字0～1合法性校验，orchestrator复制分数，没有阈值分派；旧诊断签名未保存分数，不能给4题补分或推断高/低自信。
+- 新简报比较加例子+拍阈值、单次语义→程序匹配、多模型、词表四方案；推荐B。新增v8role/mode/结果协议、真实ToolSpec结果声明、结构片段ID覆盖、confidence诊断observe_only；Spec/design均明确拟议未生效，等待一次高风险方案确认后才编码。
+- 未改app/测试/提示词、未调用模型/读.env、未重跑已完成验证，旧TD-503真实FAIL保留。差距处置：结构覆盖非语义全覆盖→TD-504真实对照；自评分未校准/历史无分数→TD-505启用前验证，未校准不设阈值。TD-499/496/495/500原去向保持。
+- 独立方案复核待执行，不等同实施审查；当前分支codex/td-504-request-plan-confidence，本轮仅设计与文档同步，未提交/推送/开PR。
+
+TD-504首轮方案复核0B/2M/1m，REQUEST CHANGES。Major-1明确但不支持的诉求缺合法结果类型→补other_clear_result，fulfill/ask_capability均固定无匹配、不能当工具通配，不将录音转写等塞知识或unclear。Major-2分数/gold对应不闭合→补服务端唯一预测ID/冻结gold ID、独立于预测类别的唯一原文锚点及missing/extra/span_unmatched/alignment_ambiguous/scope_invalidated/protocol_unavailable状态，correct可空/缺分不伪造且全量覆盖分母保留。Minor授权措辞矛盾已机械修正。仅文档修正，不运行测试/模型或改代码，聚焦复核待结论。
+
+TD-504聚焦设计复核0B/0M/0m PASS，首轮问题全部修正；明确其他任务的无匹配出口、禁止兜底类型工具通配；分数/gold唯一锚点独立于分类标签，漏项/歧义/失效不伪造分数或正确性、全量覆盖分母保留。只读无文件修改/测试/联网/模型/.env，不等同实施或真实效果通过。当前方案待用户一次确认，未编码。
+
+### TD-504实施（2026-12-09）
+
+- 用户阅读完整链路后明确“按你说的做”，已批准v8协议/真实ToolSpec结果声明/程序匹配/结构覆盖/置信度诊断observe_only，不重复确认；无新真实模型预算/默认上线/合并授权。
+- 生产实现：semantic_requests.py严格来源/条目/闭合组合、确定性结果匹配；router v8只输入原文ID片段，顶层安全范围校验复用，不接模型工具ID。orchestrator及fast loop传可信快照/净化失效分数与纯约束固定收尾；ReAct沿同一已生成兼容计划，真实执行权限/只读/引用不放宽。
+- confidence_observation.py按独立于分类标签的唯一锚点对齐，只存固定ID/状态/闭集语义/分数/可空correct，无原文/自由理由；漏项/拆合/歧义/失效与分母保留，策略observe_only。旧历史无分数不补写。
+- 受影响465 passed/1 skipped，最终增量88 passed（两者重叠不加）；真实双租户PG/Qdrant/TEI业务1 passed100.97s，Ruff全范围、mypy363、Bandit及alembic check通过。真实模型调用0。新脚本模块不改，TD-503真实CLI保持漂移拒绝，测试仅内存身份验证mock，旧冻结文件未改。
+- 差距：模型仍可能错分或把事项标背景、同段漏项→结构覆盖不保证语义正确，TD-504下一真实诊断验证；未校准分数→不能据0.8等拍阈值反复追问，TD-505启用前验证；同结果多工具暂保守不匹配→扩工具前复查TD-504。历史指代/导航目标/安全续答/CI掩码沿TD-499/496/495/500。独立实施审查待执行。
+
+TD-504首轮独立实施审查0B/1M/0m，REQUEST CHANGES。Major为context/constraint已被理解但执行链丢掉，检索/生成可能答错对象/忽略版本限制。已修：范围复核后仅将合法本轮背景/限制与获支持请求组合为内部execution_query，两loop同源消费；不携已排除操作/能力/不明确/危险/外租内容，原语义/score锚点保持，不能安全保留背景时澄清并失效所有相关分数。
+
+修后受影响114 passed/13.12s（`.zcode/tmp/td504_review_fix_tests.log`），增强本点真实业务1 passed/77.31s（`.zcode/tmp/td504_business_after_review.log`）：实际search query与答案模型两条路径保留当前背景/限制，引用/审计/持久化/双租户/ACL/故障断言仍通过，mixed排除内容不重入。mypy363、完整Ruff通过，最后不安全背景失效标记加断言后仅本文件复测结果另附；受影响Bandit复测。以上与原测试数重叠不相加，无真实模型调用或旧业务全量重跑；聚焦复审待结论。
+
+TD-504第二轮Major修正复测：所有_scope_route保持原始query/entry，分派前_execution_route才一次组装，后置/交错背景不再误判来源或失效错分数。完整orchestrator快路径/ReAct前置/后置/交错多项、完整mixed净化去除不支持/外租内容、两次scope后真正失效score均覆盖；最终118 passed/11.87s（.zcode/tmp/td504_review_fix2_final.log），增强真实业务背景后置两路径1 passed/67.17s（.zcode/tmp/td504_business_after_review2.log），mypy363/Ruff全范围/受影响Bandit通过。mixed测试原安全片段缺本校独立归属而被既有guard正确拒绝，已改测试片段明确本校、不改安全门禁。旧测试数字均重叠不相加，真实模型0。聚焦复审待结论。
+
+TD-504最终聚焦复审0 Blocker /0 Major /0 Minor PASS。此前背景丢失、组合query被再次当原文核验两个Major均关闭：原始query/entry与执行query分开，所有安全范围校验后只组合一次；后置/交错背景、完整mixed与失效score覆盖。118项/增强真实业务1项及静态日志已核对，复审只读，无重复测试/联网/模型/.env；此PASS不代表真实模型效果通过。最后语义测试文件36项/9.84s为前次增量，无需相加；最终118项/11.87s和业务1项/67.17s是最终审查修正证据。

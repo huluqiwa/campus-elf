@@ -62,6 +62,7 @@ from app.harness.request_plan import (
     capability_snapshot,
     fixed_response,
 )
+from app.harness.semantic_requests import ResultSnapshot, result_snapshot
 from app.harness.tools import ToolExecutor
 from app.harness.trace import TraceRecorder, TraceSink
 from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
@@ -135,6 +136,9 @@ class FastPathLoop:
 
         return capability_snapshot(build_turn_tools(retriever=self._retriever, state=TurnToolState()), ctx)
 
+    def routing_results(self, ctx: TenantContext) -> ResultSnapshot:
+        return result_snapshot(build_turn_tools(retriever=self._retriever, state=TurnToolState()), ctx)
+
     async def run(
         self,
         *,
@@ -151,6 +155,7 @@ class FastPathLoop:
         success_stop_reason: StopReason | None = None,
         request_intent: Intent | None = None,
         clarify_uncertain: bool = False,
+        context_only: bool = False,
     ) -> AsyncIterator[AgentEvent]:
         """执行一个快路径回合；产出 SSE 事件（类型化 AgentEvent）。
 
@@ -181,6 +186,8 @@ class FastPathLoop:
             response = fixed_response(request_intent, capability_snapshot(registry, ctx),
                 clarification_text=self._prompt_registry.render("request_clarification", "v1").strip()
                 if clarify_uncertain else None)
+            if context_only:
+                response = self._prompt_registry.render("request_context", "v1").strip()
             capability = (CapabilityPlan(
                 id="request_fixed", kind=CapabilityKind.UNSUPPORTED,
                 display_name="当前请求", phase="", fallback_text=response,
