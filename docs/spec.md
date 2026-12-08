@@ -357,7 +357,7 @@
 
 **TD-504已确认并实施（2026-12-09，仅显式v8）**：显式v8以每项用户期望结果替代模型直接选择工具，服务端按真实ToolSpec结果类型与available(ctx)映射；结构片段ID覆盖不等同语义零漏项，缺信息时澄清/明确无资料暂无信息/安全范围与故障区别保持。诊断新增每项自报confidence与实际分类对错观测，当前策略observe_only，未经校准不设自动阈值或追问开关；默认v5及v6/v7不变。用户阅读完整链路后明确授权，详见TD-504简报。
 
-**TD-507已确认并实施（2026-12-09，仅显式v9，独立审查PASS、草稿PR #159远端CI中）**：按安全/范围独立判断与联合终止结构完整重组提示词，补全合法输出示范；复用v8严格schema/parser/服务端工具匹配，不能清空冲突字段或猜补计数。已有v8规则齐全，本点是待验证的表达优化，不宣称真实效果已修复；默认v5、confidence observe_only、旧冻结/FAIL/锁保持，无新真实模型批次授权。PC-A1～A6及取舍见`docs/design-briefs/TD-507-route-protocol-consistency.md`。
+**TD-507已确认并实施（2026-12-09，仅显式v9，独立审查PASS，PR #159后端/安全CI全绿）**：按安全/范围独立判断与联合终止结构完整重组提示词，补全合法输出示范；复用v8严格schema/parser/服务端工具匹配，不能清空冲突字段或猜补计数。已有v8规则齐全，本点是待验证的表达优化，不宣称真实效果已修复；默认v5、confidence observe_only、旧冻结/FAIL/锁保持，无新真实模型批次授权。PC-A1～A6及取舍见`docs/design-briefs/TD-507-route-protocol-consistency.md`。
 
 #### AI-02 流式
 - SSE 事件 `meta/step/tool_call/tool_result/reasoning_summary/delta/citation/done/error`。
