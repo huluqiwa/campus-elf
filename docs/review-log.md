@@ -1,5 +1,13 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-495 隔离交付（2026-12-10）
+
+- 原实现 d654077，原独立复审最终0 Blocker/0 Major/0 Minor PASS；发现并修复旧简报活动范围矛盾、引用集合不匹配/人工序号上限、重复标记、bool索引；正向测试已独立收集。原Ruff/mypy通过；最终五文件测试实际收集102项，旧100项记录误计。
+- 从1e1e64e建立feature/TD495-safety-publication；仅提取四个backend路径及简报，四个backend文件须与原提交逐字节一致，文档只同步本点，不夹带后续原型。
+- 隔离交付验证：102 passed/18.91s；Ruff/mypy通过；Bandit1.9.4（Python3.13）无findings（存量nosec警告）；alembic check通过。真实五主题首次4过1败/148.57s，病假主题无正文；单项诊断1 passed/26.40s，完整复测5 passed/90.28s，生产代码未改，不抹首次失败，原因未定位，不作为泛化稳定保证。远端backend/security待运行，且CI无TEI，不能替代本地业务链。
+- 独立交付核对：0 Blocker/0 Major/1 Minor PASS，确认四个backend文件与d654077字节一致、前像与基线一致，无其他TD/产物/凭据夹带。Minor为旧Bandit缺失措辞，已改为本次实际通过证据；业务证据更新如上。无新生产代码，不重复实施审查。不合并、不切默认；A12/M4未验收。
+
+
 ### M4-AI / TD-487 通用暂无信息规则
 
 - **独立PR交付记录（2026-12-08）**：实施a754ca1已推送codex/td-487-no-information，创建草稿PR #151；最终backend/security检查状态见该PR，保持草稿，不自动合并。实施首次远端静态与迁移检查已通过，完整测试尚在执行；本次仅机械回填PR地址，最终提交检查为准。不将原工作区455项当新CI测试数；原目录index/status及另一工作树10份TD-493本地文档保持，核对通过。

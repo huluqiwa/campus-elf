@@ -6,7 +6,9 @@
 
 ---
 
-## 1. 当前状态（截至 2026-12-09）
+## 1. 当前状态（截至 2026-12-10）
+
+**TD-495 隔离交付准备中，未验收**：本地原提交 `d654077` 已审；四个 backend 实现/测试路径逐字提取到 `feature/TD495-safety-publication`，依赖基线 `origin/codex/td-506-v8-real-diagnostic@1e1e64e`，不夹带 TD-508/505/477/499/496。原独立复审0B/0M/0m PASS；隔离交付102 passed/18.91s，Ruff/mypy、Bandit1.9.4/Python3.13、测试库alembic check通过。五主题业务复测5 passed/90.28s；首次4过1败（病假主题无正文）原因未定位，保留并跟踪稳定性。草稿PR需手动触发backend/security，CI无TEI，业务证据由本地提供。原 E: 工作区及旧 C: 工作树/模拟产物保留。不合并、不切默认，不重新调用模型。
 
 **TD-507协议表达整改（2026-12-09，显式v9已实施/独立审查通过，草稿PR #159后端与安全CI全绿）**：显式route_v9完整重组安全/范围/终止结构与语义项说明，补全合法输出示范；复用v8严格schema/parser/服务端匹配，默认v5、observe_only、两次原文scope后一次execution保持。受影响218 passed/62.20s，增量45 passed/8.25s（重叠不相加）；新真实双租户PG/Qdrant/TEI业务1 passed/51.68s，Ruff/mypy366+scripts6/Bandit通过，独立实施审查0 Blocker/0 Major/0 Minor PASS；零真实模型调用，真实改善尚无新证据，不改TD-506完整FAIL/旧冻结/报告/锁或复用旧授权。独立分支feature/TD507-route-protocol-consistency，简报TD-507/PC-A1～A6；TD-480专项仍暂停。
 
