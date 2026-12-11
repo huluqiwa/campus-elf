@@ -1,13 +1,29 @@
-# TD-503: exact historical findings are public SHA-256 hashes of tracked source files,
-# verified against file bytes/canonical LF; no credential or directory exemption.
-# Format: commit:file:rule:line. Any changed commit/path/rule/line remains scanned.
+# TD-503 冻结身份与真实报告里的“密钥”是公开源码文件的 SHA-256（64 位小写十六进制），
+# 已逐一与源码字节重算核对，不是凭证。
+# 注意：gitleaks 的 ignore 指纹绑定 commit id，squash 合并会生成新 commit，
+# 因此 4c491a2（#156 squash）需要在原始 46b6af0/b3d1884 之外重新登记精确指纹；
+# 仍不做目录/规则/后续提交豁免。
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:53
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:80
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:85
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:247
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:274
 46b6af072b617ddf9df97f5cd9eecb366a1ab9d1:docs/evals/td503-v7-v1.freeze.json:generic-api-key:279
-# TD-503 immutable real report: same three verified canonical source SHA-256 values.
 b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:10
 b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:37
 b3d18847d82e6e4a0176a1d94ac6096350609bbb:docs/evals/td503-v7-v1-20261208.json:generic-api-key:42
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:53
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:80
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:85
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:247
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:274
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.executed.json:generic-api-key:279
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1-20261208.json:generic-api-key:10
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1-20261208.json:generic-api-key:37
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1-20261208.json:generic-api-key:42
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:54
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:81
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:86
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:248
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:275
+4c491a2bb08dcc65e939060d63ad79719b5b8fee:docs/evals/td503-v7-v1.freeze.json:generic-api-key:280

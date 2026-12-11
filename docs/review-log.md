@@ -26,7 +26,9 @@ TD-504 第二轮 Major 修正复测：所有 `_scope_route` 保持原始 query/e
 
 TD-504 最终聚焦复审 0 Blocker / 0 Major / 0 Minor PASS。此前背景丢失、组合 query 被再次当原文核验两个 Major 均关闭：原始 query/entry 与执行 query 分开，所有安全范围校验后只组合一次；后置/交错背景、完整 mixed 与失效 score 覆盖。118 项/增强真实业务 1 项及静态日志已核对；此 PASS 不代表真实模型效果通过。
 
-- **交付状态（2026-12-11）**：TD-503 #156 已合并 `4c491a2`。PR #157 已改基 `main@4c491a2` 并合并 main（代码取分支超集；文档以 main 为基底回填 TD-504；冻结文件取 main 的 v1.1，执行快照保留）。本地 `ruff`、`mypy app tests` 363 文件、`mypy scripts --explicit-package-bases` 通过；受影响用例复跑通过。待远端 CI 与合并；本结论不代表已可合并。
+- **交付状态（2026-12-11）**：TD-503 #156 已合并 `4c491a2`。PR #157 已改基 `main@4c491a2` 并合并 main（代码取分支超集；文档以 main 为基底回填 TD-504；冻结文件取 main 的 v1.1，执行快照保留）。本地 `ruff`、`mypy app tests` 363 文件、`mypy scripts --explicit-package-bases` 通过；受影响用例复跑通过。
+- **gitleaks 回归与修复**：TD-503 的 `.gitleaksignore` 按 `commit:file:rule:line` 登记公开源码 SHA-256 误报，squash 合并生成 `4c491a2` 后 commit id 变化，main push security `48843956829` 重新误报 15 条。本 PR 为 `4c491a2` 重新登记精确指纹（freeze / freeze.executed / 真实报告），仍不做目录或规则豁免；本地用 gitleaks 8.24.3 容器全历史与 `4c491a2` 单点扫描均 `no leaks found`。教训：指纹式豁免对 squash 不稳定，后续新证据文件优先按“固定文件 + secret 形态”评估，仍不得整目录放行。
+- 待远端 CI 与合并；本结论不代表已可合并。
 
 ### TD-503 v7 真实验证（2026-12-08 执行，PR #156）
 
