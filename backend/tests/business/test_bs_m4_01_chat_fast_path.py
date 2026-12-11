@@ -431,7 +431,7 @@ async def test_bs_m4_02_acl_fail_closed_no_leak(
     ]
     assert events[4][1]["hits"] == 0  # ACL filter 真实生效（零召回）
     delta = events[6][1]
-    assert delta["text"] == "抱歉，学校知识库暂时没有与这个问题相关的已发布内容。你可以关注学校官方公示或官方通知，或联系对应的学校职能部门、管理员进一步确认。"
+    assert delta["text"] == "暂时没有这方面的信息。"
     # 零泄漏：整条流不出现文档标题/章节/正文片段
     assert "财务报销手册" not in response.text
     assert "差旅报销需要发票" not in response.text

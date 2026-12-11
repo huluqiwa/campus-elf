@@ -57,7 +57,7 @@ from app.harness.contracts import (
 from app.harness.contracts import GuardResult as GuardResultContract
 from app.harness.guards.stream_guard import StreamSentinel
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStreamEvent
-from app.harness.loop import format_evidence
+from app.harness.loop import RETRIEVAL_FAILED_TEXT, format_evidence
 from app.harness.prompts import PromptRegistry
 from app.harness.ref_finalize import (
     build_finalize_observations,
@@ -74,10 +74,16 @@ logger = logging.getLogger(__name__)
 
 REACT_THINK_PROMPT = "react_think"
 REACT_ANSWER_PROMPT = "react"
-# 回答提示词升级到 v2（TD-368）：拒违规但答合法规则 / 未规定给相邻规则 / 官方渠道；
+# TD-487：缺少可靠资料或能力时简洁说明暂无；有依据部分逐项回答。
 # 思考步用 react_think/v2（工具规则进 system，意图清单进不可信 user）。
-PROMPT_VERSION = "v4"
+PROMPT_VERSION = "v5"
 THINK_PROMPT_VERSION = "v2"
+
+# 只有明确的依赖/执行故障才记检索不可用；权限、参数、未知入口不泄露存在性。
+_RETRIEVAL_SERVICE_ERRORS = frozenset({
+    "TOOL_TIMEOUT", "TOOL_ERROR", "CHAT_EMBED_FAILED",
+    "CHAT_SEARCH_FAILED", "QDRANT_UNAVAILABLE",
+})
 
 # 兜底话术（与快路径同文案——用户视角一致的兜底体验；TD-368 解耦至拒答话术）
 FALLBACK_TEXT = NO_EVIDENCE_REFUSAL_TEXT
@@ -286,6 +292,9 @@ class ReactLoop:
             max_retrievals=self._max_retrievals,
             max_tokens=self._token_budget,
         )
+        unavailable_queries: set[str] = set()
+        retrieved_queries: set[str] = set()
+        prefetch_query_members = {" ".join(group): group for group in prefetch_groups}
         evidence: list[ChatEvidence] = []
         seen_chunk_ids: set[str] = set()
         yielded_any_delta = False
@@ -505,6 +514,8 @@ class ReactLoop:
                             ctx,
                         )
                         budget.record_tool_call()
+                        if not result.ok and result.error_code in _RETRIEVAL_SERVICE_ERRORS:
+                            unavailable_queries.update(query for query in group if query not in retrieved_queries)
                         prefetch_payload: dict[str, object] = {
                             "tool": KB_SEARCH,
                             "status": "ok" if result.ok else "error",
@@ -522,6 +533,8 @@ class ReactLoop:
                                     )
                                 )
                                 merge_evidence(loaded)
+                                unavailable_queries.difference_update(group)
+                                retrieved_queries.update(group)
                         yield event(AgentEventType.TOOL_RESULT, prefetch_payload)
                     yield event(
                         AgentEventType.REASONING_SUMMARY,
@@ -566,6 +579,10 @@ class ReactLoop:
                             ToolCall(tool=name, args=args, trace_id=resolved_trace), ctx
                         )
                         budget.record_tool_call()
+                        query = str(args.get("query", "")).strip()
+                        query_members = prefetch_query_members.get(query, [query])
+                        if name == KB_SEARCH and not result.ok and result.error_code in _RETRIEVAL_SERVICE_ERRORS:
+                            unavailable_queries.update(item for item in query_members if item not in retrieved_queries)
                         result_payload: dict[str, object] = {
                             "tool": name,
                             "status": "ok" if result.ok else "error",
@@ -583,6 +600,8 @@ class ReactLoop:
                                     )
                                 )
                                 merge_evidence(loaded)
+                                unavailable_queries.difference_update(query_members)
+                                retrieved_queries.update(query_members)
                             else:
                                 observe_parts.append({"note": "检索预算已耗尽"})
                         elif name == CAMPUS_NAVIGATE and result.ok and isinstance(result.data, dict):
@@ -622,6 +641,18 @@ class ReactLoop:
                     AgentEventType.STEP, {"stage": "generate", "label": "正在组织回答"}
                 )
                 if not evidence:
+                    if unavailable_queries:
+                        yield event(AgentEventType.ERROR, {
+                            "code": "RETRIEVAL_FAILED", "message": RETRIEVAL_FAILED_TEXT,
+                            "retryable": True, "partial": False,
+                        })
+                        await self._flush_audit()
+                        await self._flush_guards()
+                        finish_trace(
+                            stop_reason=None, error_code="RETRIEVAL_FAILED",
+                            tokens_in=think_tokens_in, tokens_out=think_tokens_out,
+                        )
+                        return
                     fallback_parts: list[str] = []
                     for index in sorted(fallback_indices):
                         plan = intent_caps[index]
@@ -653,6 +684,17 @@ class ReactLoop:
                         tokens_out=think_tokens_out,
                     )
                     return
+                # 确定性预取失败的意图不交给模型当作“没有资料”补答。
+                failed_intent_indices = frozenset(
+                    index for index in generation_indices
+                    if isinstance(intents[index].args, dict)
+                    and str(intents[index].args.get("query", "")).strip() in unavailable_queries
+                )
+                if failed_intent_indices:
+                    generation_question = "；".join(
+                        str(intents[index].args.get("query", ""))
+                        for index in generation_indices if index not in failed_intent_indices
+                    )
                 # TD-368：规则走可信 system 消息，问题/意图/证据走不可信 user 数据。
                 system_rules, answer_body = self._registry.render_parts(
                     REACT_ANSWER_PROMPT,
@@ -660,7 +702,7 @@ class ReactLoop:
                     question=generation_question,
                     intents_block=_intents_block(
                             route,
-                            excluded_indices=fallback_indices,
+                            excluded_indices=fallback_indices | failed_intent_indices,
                         ),
                     evidence_block=format_evidence(evidence),
                 )
@@ -803,6 +845,13 @@ class ReactLoop:
                     if plan is None:
                         continue
                     parts.append(_capability_section(plan))
+                if unavailable_queries:
+                    if failed_intent_indices:
+                        for index in sorted(failed_intent_indices):
+                            parts.append(f"\n\n### 第 {index + 1} 个问题\n{RETRIEVAL_FAILED_TEXT}")
+                    else:
+                        # 模型自发检索无法可靠归属到某个意图时，不猜测话题。
+                        parts.append(f"\n\n### 检索状态\n{RETRIEVAL_FAILED_TEXT}")
                 return "".join(parts)
 
             if guard_terminated:
@@ -918,7 +967,7 @@ class ReactLoop:
             await self._flush_guards()
             finish_trace(
                 stop_reason=StopReason.FINAL_ANSWER,
-                error_code=None,
+                error_code="RETRIEVAL_PARTIAL" if unavailable_queries else None,
                 tokens_in=tokens_in or 0,
                 tokens_out=tokens_out or 0,
             )

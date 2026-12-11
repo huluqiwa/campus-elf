@@ -15,7 +15,7 @@
 - A2 ``finalize_kb_answer``：正文零引用却陈述学校事实时，仅用本轮真实证据
   计算局部相似度，唯一最佳证据同时满足 ``sim>=0.7`` 与 ``margin>=0.05`` 才补
   ``[k]``（插在句末标点之前，使局部上下文校验归到被支撑的前半句）并再过一次
-  语义校验；无可靠证据则 fail-closed 改为「知识库未提供这方面的规定」，绝不
+  语义校验；无可靠证据则 fail-closed 改为「暂时没有这方面的信息。」，绝不
   伪造 chunk 或按期望锚点反推引用。
 
 事实载体规则与评测端 ``qa_score.school_fact_signal`` 同口径（七类），运行时
@@ -39,6 +39,7 @@ from app.harness.ref_semantics import (
     parse_reference_occurrences,
     select_reference_citations,
 )
+from app.harness.refusal_scripts import NO_EVIDENCE_REFUSAL_TEXT
 from app.kb.chat_retrieval import ChatEvidence
 
 # 唯一最佳证据绑定的阈值（与 TD-449 语义阈值 0.7 同口径）。
@@ -46,7 +47,7 @@ BIND_MIN_SIMILARITY = 0.7
 BIND_MIN_MARGIN = 0.05
 
 # 无可靠证据时对学校事实句的 fail-closed 替换话术（不得伪造引用）。
-UNBOUND_FACT_REPLACEMENT = "知识库未提供这方面的规定。"
+UNBOUND_FACT_REPLACEMENT = NO_EVIDENCE_REFUSAL_TEXT
 
 # 定稿观测规则名（direction="output"；只读、不改正文）
 REF_STRIPPED_RULE = "output.ref_stripped"       # A1：未绑定标记已从正文删除

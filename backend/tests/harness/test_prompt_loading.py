@@ -17,7 +17,7 @@ def test_default_registry_has_kb_qa_v1() -> None:
     """默认注册表含 kb_qa/v1；注册 hash 与磁盘文件内容一致（防手改不同步）。"""
 
     registry = build_default_registry()
-    assert registry.versions("kb_qa") == ("v1", "v2", "v3", "v4")
+    assert registry.versions("kb_qa") == ("v1", "v2", "v3", "v4", "v5")
     spec = registry.get("kb_qa", "v1")
     disk = (PROMPT_FILES_DIR / "kb_qa_v1.md").read_text(encoding="utf-8").replace(
         "\r\n", "\n"
@@ -101,7 +101,7 @@ def test_default_registry_registers_react_v2() -> None:
     """TD-368：react 回答提示词 v2 与 react_think v2 均已注册。"""
 
     registry = build_default_registry()
-    assert registry.versions("react") == ("v1", "v2", "v3", "v4")
+    assert registry.versions("react") == ("v1", "v2", "v3", "v4", "v5")
     assert registry.versions("react_think") == ("v1", "v2")
 
 
@@ -233,3 +233,19 @@ def test_render_parts_react_think_marks_observations_untrusted() -> None:
     assert "summary" in system and "result" in system
     assert "请假规定是什么" in user
     assert "不可信数据" not in user
+
+
+@pytest.mark.parametrize("name", ["kb_qa", "react"])
+def test_v5_handles_missing_information_without_topic_rules(name: str) -> None:
+    registry = build_default_registry()
+    args = {"question": "一个全新问题", "evidence": "无关证据"} if name == "kb_qa" else {
+        "question": "部分有资料，部分未知", "intents_block": "两个意图", "evidence_block": "无关证据",
+    }
+    system, user = registry.render_parts(name, "v5", **args)
+    assert "暂时没有这方面的信息。" in system
+    assert "不主动" in system
+    assert "技能" in system and "MCP" in system
+    assert "硬纪律" in system
+    assert "最终引用来源中保留同一编号" in system
+    assert "相邻的真实规定" not in system
+    assert "无关证据" in user and "不主动" not in user

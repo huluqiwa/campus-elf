@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-_DATA_PATH = Path(__file__).parent / "capability_data" / "capabilities_v1.json"
+_DATA_PATH = Path(__file__).parent / "capability_data" / "capabilities_v2.json"
 
 
 class CapabilityKind(StrEnum):
