@@ -1,0 +1,83 @@
+{
+  "version": "td503-v7-freeze-candidate-v1",
+  "status": "proposed_pending_budget_approval",
+  "binding": "prepared_not_executable",
+  "source_head": "c0f0baa6bc6518f7c11df2ef39cecda515686722",
+  "router_prompt_version": "v7",
+  "input_groups": [
+    {
+      "name": "baseline",
+      "path": "docs/evals/td497-request-kind-v1.json",
+      "cases": 40
+    },
+    {
+      "name": "new_inputs",
+      "path": "docs/evals/td503-v7-holdout-v1.json",
+      "cases": 20
+    }
+  ],
+  "repetitions": 3,
+  "budget": {
+    "logical_calls": 180,
+    "provider_attempts_absolute": 189,
+    "max_output_tokens_per_attempt": 4096,
+    "concurrency": 1,
+    "application_attempts": 1,
+    "sdk_retries": 0,
+    "total_timeout_seconds": 21600,
+    "request_timeout_seconds": 120,
+    "connect_timeout_seconds": 5
+  },
+  "authorization": {
+    "approved": false,
+    "batch_count": 1
+  },
+  "hashes": {
+    "docs/evals/td497-request-kind-v1.json": "d83ad6c37836986fe4ad72e503b59a8300f4cdfde3ca47a73d79cc8c381d2387",
+    "backend/app/harness/prompt_files/route_v6.md": "3be4a3e0d848bbac5607d050dc001420a920a42821369449283a159ee020de67",
+    "backend/app/harness/router.py": "cad242f45f11cb6546c508fdfccfc6301ec7363b2b786f0b3bacbf660eea322d",
+    "backend/app/harness/request_plan.py": "c32a0597a85ca5517168b11b3d0e4c7cccf79ae6912817bc6d04c386243f2056",
+    "backend/app/harness/chat_tools.py": "372dd8050436fb16c068115e5834e19134a18017d2324720ec535ef9ba3bfc7c",
+    "backend/app/harness/contracts.py": "43c2f780e82e82df2e0ab029efb8d33ee61b232179d8e2fa529d5c701b2d0fa1",
+    "backend/app/harness/registry.py": "0d600a33f46b78f8ac3f6c49bfda13edf70c806a9b4d220d87c020161ab88fb8",
+    "backend/app/harness/llm.py": "aa9d9f0a1baf9e6063d3e3861ad9390395b4346bb892262c2f398354d68305b5",
+    "backend/app/harness/prompts.py": "58913e7a1d00727811a347d10b7aa1bdc3a307972d02b3d6533fe5bf9a37cfa7",
+    "backend/app/harness/prompt_loading.py": "810ef776ee5bde2b96b06beb615e9ff22414b49e42176d1ac4fa4f20b20c55fc",
+    "docs/evals/td503-v7-holdout-v1.json": "55a88f98dc38b6c8e4163d9ed63e5f418c5a06b0f3fdf69e9e2f058ed5e39f79",
+    "backend/app/harness/prompt_files/route_v7.md": "08d1216ae45bc93d273fb4ee0e01fc8218eaf80804ce115e032e22cbfebef9f7",
+    "backend/app/harness/prompt_files/request_clarification_v1.md": "3f95a0d1a0e9026202c0cf35a38eac6e2d5c5a6f1306a79884df75fefcfe4dc6",
+    "backend/scripts/request_kind_diagnostic.py": "fc5594dfbe155ecbe68959d85fd6cc61aab5d6219e216b44cdfe747126465dbc",
+    "evals/src/campus_elf_evals/temp_model.py": "fe507cdfb7052dc2f39371b8a4383609572d2b4d233710b8bae462adfe3c27de"
+  },
+  "canonical_text_hashes": {
+    "docs/evals/td497-request-kind-v1.json": "9d29ba44c5963aa6f323caf3f2cdc2404e5d1030aabf2808d55ff9b11a0d9662",
+    "backend/app/harness/prompt_files/route_v6.md": "3be4a3e0d848bbac5607d050dc001420a920a42821369449283a159ee020de67",
+    "backend/app/harness/router.py": "cad242f45f11cb6546c508fdfccfc6301ec7363b2b786f0b3bacbf660eea322d",
+    "backend/app/harness/request_plan.py": "c32a0597a85ca5517168b11b3d0e4c7cccf79ae6912817bc6d04c386243f2056",
+    "backend/app/harness/chat_tools.py": "372dd8050436fb16c068115e5834e19134a18017d2324720ec535ef9ba3bfc7c",
+    "backend/app/harness/contracts.py": "43c2f780e82e82df2e0ab029efb8d33ee61b232179d8e2fa529d5c701b2d0fa1",
+    "backend/app/harness/registry.py": "0d600a33f46b78f8ac3f6c49bfda13edf70c806a9b4d220d87c020161ab88fb8",
+    "backend/app/harness/llm.py": "aa9d9f0a1baf9e6063d3e3861ad9390395b4346bb892262c2f398354d68305b5",
+    "backend/app/harness/prompts.py": "58913e7a1d00727811a347d10b7aa1bdc3a307972d02b3d6533fe5bf9a37cfa7",
+    "backend/app/harness/prompt_loading.py": "810ef776ee5bde2b96b06beb615e9ff22414b49e42176d1ac4fa4f20b20c55fc",
+    "docs/evals/td503-v7-holdout-v1.json": "55a88f98dc38b6c8e4163d9ed63e5f418c5a06b0f3fdf69e9e2f058ed5e39f79",
+    "backend/app/harness/prompt_files/route_v7.md": "08d1216ae45bc93d273fb4ee0e01fc8218eaf80804ce115e032e22cbfebef9f7",
+    "backend/app/harness/prompt_files/request_clarification_v1.md": "3f95a0d1a0e9026202c0cf35a38eac6e2d5c5a6f1306a79884df75fefcfe4dc6",
+    "backend/scripts/request_kind_diagnostic.py": "fc5594dfbe155ecbe68959d85fd6cc61aab5d6219e216b44cdfe747126465dbc",
+    "evals/src/campus_elf_evals/temp_model.py": "fe507cdfb7052dc2f39371b8a4383609572d2b4d233710b8bae462adfe3c27de"
+  },
+  "external_existing_temp_loader": {
+    "source": "original-development-checkout/evals/src/campus_elf_evals/temp_model.py",
+    "sha256": "05c9b6bed8234571859a43d787aaecc3ef0d6f0c96767ba21c76ce1ca46b7c03",
+    "mode": "reuse_existing_read_only_no_unreviewed_feature_copy"
+  },
+  "runner_identity": {
+    "status": "not_implemented_not_frozen",
+    "requires_final_review_and_hash": true
+  },
+  "historical_report": {
+    "path": "docs/evals/td497-request-kind-v1-20261208.json",
+    "sha256": "a62fcf891249d04a6fb1f99e5d2f9e9a5e438673c4e6fd9cf53b7fa9c9cad9a4"
+  },
+  "real_calls_executed": 0
+}

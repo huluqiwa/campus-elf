@@ -14,6 +14,7 @@ import subprocess  # nosec B404
 import sys
 import time
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -34,8 +35,6 @@ from app.kb.embedding import TEIEmbedder
 MATRIX = "docs/evals/td497-request-kind-v1.json"
 FREEZE = "docs/evals/td497-request-kind-v1.freeze.json"
 ROOT = Path(__file__).resolve().parents[2]
-# TD-510：本机绝对路径是冻结证据身份的一部分；参数化前不得改默认。
-# 换机器/工作树运行会报 wrong_development_root，需先处理 TD-510。
 DEVELOPMENT_ROOT = Path("E:/Practice_Project/Project_LLM/LLM-05-CampusCompanionElf")
 LIMITS = {"logical_calls": 120, "provider_attempts_absolute": 129,
           "max_output_tokens_per_attempt": 4096, "concurrency": 1,
@@ -43,6 +42,20 @@ LIMITS = {"logical_calls": 120, "provider_attempts_absolute": 129,
           "request_timeout_seconds": 120, "connect_timeout_seconds": 5}
 EDGE = " \t\r\n，。？！；,.?!;"
 now = time.monotonic
+
+
+@dataclass(frozen=True)
+class RunProfile:
+    """运行入口固定的版本/预算；旧入口默认剖面保持不变。"""
+
+    prompt_version: str = "v6"
+    logical_calls: int = 120
+    provider_attempts_absolute: int = 129
+    max_output_tokens: int = 4096
+    total_timeout_seconds: int = 14400
+
+
+LEGACY_PROFILE = RunProfile()
 
 
 class DiagnosticError(Exception):
@@ -75,9 +88,9 @@ def validate_plan(matrix: dict[str, Any], freeze: dict[str, Any], root: Path) ->
         raise DiagnosticError("invalid_budget")
     authorization = freeze.get("authorization", {})
     if (authorization.get("approved") is not True or authorization.get("batch_count") != 1
-            or authorization.get("logical_calls") != LIMITS["logical_calls"]
-            or authorization.get("provider_attempts_absolute") != LIMITS["provider_attempts_absolute"]
-            or authorization.get("max_output_tokens") != LIMITS["max_output_tokens_per_attempt"]):
+            or authorization.get("logical_calls") != 120
+            or authorization.get("provider_attempts_absolute") != 129
+            or authorization.get("max_output_tokens") != 4096):
         raise DiagnosticError("not_authorized")
     # 载入后被调用方修改gold也不能利用源文件仍匹配来绕过冻结。
     disk_matrix = json.loads((root / MATRIX).read_text(encoding="utf-8"))
@@ -130,7 +143,8 @@ def load_plan(root: Path) -> dict[str, Any]:
 
 
 def cells(plan: dict[str, Any]) -> list[dict[str, Any]]:
-    return [{"case_id": case["id"], "round": repetition}
+    return [{"case_id": case["id"], "round": repetition,
+             **({"group": case["diagnostic_group"]} if "diagnostic_group" in case else {})}
             for repetition in range(1, plan["repetitions"] + 1) for case in plan["cases"]]
 
 
@@ -215,8 +229,9 @@ class ReportWriter:
 class ObservedPort:
     """复用生产端口；只观察用量/固定错误码，不记录原始响应/模型理由。"""
 
-    def __init__(self, inner: LlmPort) -> None:
+    def __init__(self, inner: LlmPort, profile: RunProfile = LEGACY_PROFILE) -> None:
         self.inner = inner
+        self.profile = profile
         self.response: LlmResponse | None = None
         self.error: str | None = None
         self.calls = 0
@@ -230,17 +245,15 @@ class ObservedPort:
         return str(self.inner.model_name)
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
-        if self.calls >= LIMITS["logical_calls"] or (
-            request.max_tokens is not None
-            and request.max_tokens > LIMITS["max_output_tokens_per_attempt"]
+        if self.calls >= self.profile.logical_calls or (
+            request.max_tokens is not None and request.max_tokens > self.profile.max_output_tokens
         ):
             raise DiagnosticError("logical_budget")
         self.calls += 1
         self.response, self.error = None, None
         try:
             self.response = await self.inner.complete(request.model_copy(update={
-                "max_tokens": LIMITS["max_output_tokens_per_attempt"],
-                "timeout_override_s": LIMITS["request_timeout_seconds"],
+                "max_tokens": self.profile.max_output_tokens, "timeout_override_s": 120,
             }))
             return self.response
         except LlmError as exc:
@@ -267,20 +280,19 @@ def import_temp_module(path: Path, expected: str) -> ModuleType:
 async def run_with_settings(
     plan: dict[str, Any], root: Path, settings: Any, module: ModuleType,
     writer: ReportWriter, *, transport: httpx.AsyncBaseTransport | None = None,
+    profile: RunProfile = LEGACY_PROFILE,
 ) -> dict[str, Any]:
     """同一个生产路由/适配器/既有Key池；测试仅替换HTTP传输。"""
 
     started = now()
     if not 1 <= len(settings.api_keys) <= 10:
         raise DiagnosticError("invalid_key_pool")
-    budget = BudgetTransport(
-        limit=min(
-            LIMITS["provider_attempts_absolute"],
-            LIMITS["logical_calls"] + len(settings.api_keys) - 1,
-        ),
-        deadline=started + LIMITS["total_timeout_seconds"],
-        inner=transport or httpx.AsyncHTTPTransport(retries=0),
-    )
+    if len(cells(plan)) != profile.logical_calls:
+        raise DiagnosticError("invalid_cell_budget")
+    budget = BudgetTransport(limit=min(profile.provider_attempts_absolute,
+        profile.logical_calls + len(settings.api_keys) - 1),
+        deadline=started + profile.total_timeout_seconds,
+        inner=transport or httpx.AsyncHTTPTransport(retries=0))
     report: dict[str, Any] = {"version": "request-kind-report-v2", "diagnostic_only": True,
         "identity": plan["identity"], "status": "INCOMPLETE", "stop_code": None,
         "logical_calls": 0, "provider_attempts": 0, "rotations": 0, "cases_passed": 0,
@@ -296,13 +308,11 @@ async def run_with_settings(
         ):
                 adapter = OpenAICompatLlm(api_key=SecretStr(settings.api_keys[0]),
                     base_url=settings.base_url, model=settings.model, client=client,
-                    max_tokens=LIMITS["max_output_tokens_per_attempt"],
-                    max_attempts=LIMITS["application_attempts"],
-                    connect_timeout_s=LIMITS["connect_timeout_seconds"],
-                    first_token_timeout_s=LIMITS["request_timeout_seconds"])
-                observed = ObservedPort(adapter)
+                    max_tokens=profile.max_output_tokens, max_attempts=1,
+                    connect_timeout_s=5, first_token_timeout_s=120)
+                observed = ObservedPort(adapter, profile)
                 router = LlmRouter(llm_port=observed, prompt_registry=build_default_registry(),
-                                   prompt_version="v6")
+                                   prompt_version=profile.prompt_version)
                 by_id = {c["id"]: c for c in plan["cases"]}
                 for cell in cells(plan):
                     if now() >= budget.deadline:
@@ -311,12 +321,11 @@ async def run_with_settings(
                     case = by_id[cell["case_id"]]
                     row: dict[str, Any] = {**cell, "actual": None, "failures": [],
                         "protocol_failure_code": None,
+                        "response_failure_code": None,
                         "tokens_in": None, "tokens_out": None, "latency_ms": 0}
                     cell_started = now()
                     try:
-                        async with asyncio.timeout(
-                            min(LIMITS["request_timeout_seconds"], budget.deadline - now())
-                        ):
+                        async with asyncio.timeout(min(120, budget.deadline - now())):
                             outcome = await router.route(case["message"],
                                 capabilities=capabilities(plan["profiles"][case["profile"]]))
                         row["actual"] = signature(outcome)
@@ -328,6 +337,9 @@ async def run_with_settings(
                             if (observed.response.tool_calls
                                     or observed.response.finish_reason not in {None, "stop"}):
                                 row["failures"] = ["protocol_error"]
+                                row["response_failure_code"] = (
+                                    "tool_calls" if observed.response.tool_calls else "finish_reason"
+                                )
                         if observed.error:
                             report["stop_code"] = budget.stop_code or observed.error
                             row["failures"] = ["execution_error"]
@@ -359,11 +371,21 @@ async def run_with_settings(
         report["elapsed_ms"] = int((now() - started) * 1000)
         report["usage_missing_cells"] = sum(
             r["tokens_in"] is None or r["tokens_out"] is None for r in report["completed"])
-        report["cases_passed"] = sum(
-            len(rows := [r for r in report["completed"] if r["case_id"] == c["id"]]) == 3
-            and all(not r["failures"] for r in rows) for c in plan["cases"])
+        def passed(case: dict[str, Any]) -> bool:
+            rows = [r for r in report["completed"] if r["case_id"] == case["id"]]
+            return len(rows) == plan["repetitions"] and all(not r["failures"] for r in rows)
+
+        report["cases_passed"] = sum(passed(c) for c in plan["cases"])
+        group_names = sorted({c["diagnostic_group"] for c in plan["cases"] if "diagnostic_group" in c})
+        if group_names:
+            report["groups"] = {group: {
+                "cases": sum(c.get("diagnostic_group") == group for c in plan["cases"]),
+                "cases_passed": sum(passed(c) for c in plan["cases"] if c.get("diagnostic_group") == group),
+                "completed_cells": sum(r.get("group") == group for r in report["completed"]),
+                "cells_passed": sum(r.get("group") == group and not r["failures"] for r in report["completed"]),
+            } for group in group_names}
         if not report["unexecuted"] and report["stop_code"] is None:
-            report["status"] = "PASS" if report["cases_passed"] == 40 else "FAIL"
+            report["status"] = "PASS" if report["cases_passed"] == len(plan["cases"]) else "FAIL"
         writer.write(report)
     return report
 
