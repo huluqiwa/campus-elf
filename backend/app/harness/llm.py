@@ -424,7 +424,7 @@ class OpenAICompatLlm:
                 # 这里仍做幂等释放，防 M1 类名额泄漏复活。
                 self._breaker.release_trial()
                 raise
-            except Exception as exc:  # noqa: BLE001——统一映射为内部错误码
+            except Exception as exc:  # 统一映射为内部错误码
                 code, retryable = _classify_exception(exc)
                 self._breaker.record_failure()
                 self._log_failure(exc, code, attempt)
@@ -483,7 +483,7 @@ class OpenAICompatLlm:
                 # 前提与防御同 complete（复审 m3）：幂等释放试探名额。
                 self._breaker.release_trial()
                 raise
-            except Exception as exc:  # noqa: BLE001——统一映射为内部错误码
+            except Exception as exc:  # 统一映射为内部错误码
                 code, retryable = _classify_exception(exc)
                 self._breaker.record_failure()
                 self._log_failure(exc, code, attempt)

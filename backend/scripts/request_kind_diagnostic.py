@@ -34,6 +34,8 @@ from app.kb.embedding import TEIEmbedder
 MATRIX = "docs/evals/td497-request-kind-v1.json"
 FREEZE = "docs/evals/td497-request-kind-v1.freeze.json"
 ROOT = Path(__file__).resolve().parents[2]
+# TD-510：本机绝对路径是冻结证据身份的一部分；参数化前不得改默认。
+# 换机器/工作树运行会报 wrong_development_root，需先处理 TD-510。
 DEVELOPMENT_ROOT = Path("E:/Practice_Project/Project_LLM/LLM-05-CampusCompanionElf")
 LIMITS = {"logical_calls": 120, "provider_attempts_absolute": 129,
           "max_output_tokens_per_attempt": 4096, "concurrency": 1,
@@ -73,9 +75,9 @@ def validate_plan(matrix: dict[str, Any], freeze: dict[str, Any], root: Path) ->
         raise DiagnosticError("invalid_budget")
     authorization = freeze.get("authorization", {})
     if (authorization.get("approved") is not True or authorization.get("batch_count") != 1
-            or authorization.get("logical_calls") != 120
-            or authorization.get("provider_attempts_absolute") != 129
-            or authorization.get("max_output_tokens") != 4096):
+            or authorization.get("logical_calls") != LIMITS["logical_calls"]
+            or authorization.get("provider_attempts_absolute") != LIMITS["provider_attempts_absolute"]
+            or authorization.get("max_output_tokens") != LIMITS["max_output_tokens_per_attempt"]):
         raise DiagnosticError("not_authorized")
     # 载入后被调用方修改gold也不能利用源文件仍匹配来绕过冻结。
     disk_matrix = json.loads((root / MATRIX).read_text(encoding="utf-8"))
@@ -228,13 +230,17 @@ class ObservedPort:
         return str(self.inner.model_name)
 
     async def complete(self, request: LlmRequest) -> LlmResponse:
-        if self.calls >= 120 or (request.max_tokens is not None and request.max_tokens > 4096):
+        if self.calls >= LIMITS["logical_calls"] or (
+            request.max_tokens is not None
+            and request.max_tokens > LIMITS["max_output_tokens_per_attempt"]
+        ):
             raise DiagnosticError("logical_budget")
         self.calls += 1
         self.response, self.error = None, None
         try:
             self.response = await self.inner.complete(request.model_copy(update={
-                "max_tokens": 4096, "timeout_override_s": 120,
+                "max_tokens": LIMITS["max_output_tokens_per_attempt"],
+                "timeout_override_s": LIMITS["request_timeout_seconds"],
             }))
             return self.response
         except LlmError as exc:
@@ -267,8 +273,14 @@ async def run_with_settings(
     started = now()
     if not 1 <= len(settings.api_keys) <= 10:
         raise DiagnosticError("invalid_key_pool")
-    budget = BudgetTransport(limit=min(129, 120 + len(settings.api_keys) - 1),
-        deadline=started + 14400, inner=transport or httpx.AsyncHTTPTransport(retries=0))
+    budget = BudgetTransport(
+        limit=min(
+            LIMITS["provider_attempts_absolute"],
+            LIMITS["logical_calls"] + len(settings.api_keys) - 1,
+        ),
+        deadline=started + LIMITS["total_timeout_seconds"],
+        inner=transport or httpx.AsyncHTTPTransport(retries=0),
+    )
     report: dict[str, Any] = {"version": "request-kind-report-v2", "diagnostic_only": True,
         "identity": plan["identity"], "status": "INCOMPLETE", "stop_code": None,
         "logical_calls": 0, "provider_attempts": 0, "rotations": 0, "cases_passed": 0,
@@ -284,7 +296,10 @@ async def run_with_settings(
         ):
                 adapter = OpenAICompatLlm(api_key=SecretStr(settings.api_keys[0]),
                     base_url=settings.base_url, model=settings.model, client=client,
-                    max_tokens=4096, max_attempts=1, connect_timeout_s=5, first_token_timeout_s=120)
+                    max_tokens=LIMITS["max_output_tokens_per_attempt"],
+                    max_attempts=LIMITS["application_attempts"],
+                    connect_timeout_s=LIMITS["connect_timeout_seconds"],
+                    first_token_timeout_s=LIMITS["request_timeout_seconds"])
                 observed = ObservedPort(adapter)
                 router = LlmRouter(llm_port=observed, prompt_registry=build_default_registry(),
                                    prompt_version="v6")
@@ -299,7 +314,9 @@ async def run_with_settings(
                         "tokens_in": None, "tokens_out": None, "latency_ms": 0}
                     cell_started = now()
                     try:
-                        async with asyncio.timeout(min(120, budget.deadline - now())):
+                        async with asyncio.timeout(
+                            min(LIMITS["request_timeout_seconds"], budget.deadline - now())
+                        ):
                             outcome = await router.route(case["message"],
                                 capabilities=capabilities(plan["profiles"][case["profile"]]))
                         row["actual"] = signature(outcome)

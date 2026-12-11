@@ -56,7 +56,7 @@ class DbTraceSink:
                 embedded_keys |= {
                     (s.trace_id, s.span_type, s.name, s.start_ms) for s in record.spans
                 }
-            except Exception as exc:  # noqa: BLE001——尽力落库：失败不中断回合
+            except Exception as exc:  # 尽力落库：失败不中断回合
                 logger.warning(
                     "chat trace 落库失败 turn_id=%s：%s.%s",
                     record.turn_id,
@@ -73,7 +73,7 @@ class DbTraceSink:
             try:
                 await save_trace_span(tenant_id=span.tenant_id, record=span)
                 written += 1
-            except Exception as exc:  # noqa: BLE001——尽力落库：失败不中断回合
+            except Exception as exc:  # 尽力落库：失败不中断回合
                 logger.warning(
                     "chat trace span 落库失败 trace_id=%s：%s.%s",
                     span.trace_id,
