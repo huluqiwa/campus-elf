@@ -61,7 +61,7 @@ class DbAuditSink:
                         metadata=metadata,
                     )
                 written += 1
-            except Exception as exc:  # noqa: BLE001——尽力落库：失败不中断回合
+            except Exception as exc:  # 尽力落库：失败不中断回合
                 logger.warning(
                     "chat 工具审计落库失败 action=%s：%s.%s",
                     event.action,
