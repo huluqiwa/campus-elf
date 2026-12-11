@@ -59,7 +59,9 @@ def valid_request(intent: Intent, capabilities: CapabilitySnapshot) -> bool:
     return ref is None
 
 
-def fixed_response(intent: Intent, capabilities: CapabilitySnapshot) -> str | None:
+def fixed_response(
+    intent: Intent, capabilities: CapabilitySnapshot, *, clarification_text: str | None = None,
+) -> str | None:
     """返回无需检索/生成的响应；None表示沿用知识或既有导航链。"""
 
     if not valid_request(intent, capabilities):
@@ -69,6 +71,8 @@ def fixed_response(intent: Intent, capabilities: CapabilitySnapshot) -> str | No
         return None
     if kind == "operation":
         return OPERATION_UNAVAILABLE_TEXT
+    if kind == "uncertain" and clarification_text is not None:
+        return clarification_text
     if kind == "platform_capability":
         ref = intent.args["capability_ref"]
         if ref == "catalog":
@@ -78,10 +82,12 @@ def fixed_response(intent: Intent, capabilities: CapabilitySnapshot) -> str | No
     return NO_EVIDENCE_REFUSAL_TEXT
 
 
-def planned_capability(intent: Intent, capabilities: CapabilitySnapshot, index: int) -> CapabilityPlan | None:
+def planned_capability(
+    intent: Intent, capabilities: CapabilitySnapshot, index: int, *, clarification_text: str | None = None,
+) -> CapabilityPlan | None:
     """适配逐项响应槽位，仅消费已校验计划，不重新匹配用户话题。"""
 
-    response = fixed_response(intent, capabilities)
+    response = fixed_response(intent, capabilities, clarification_text=clarification_text)
     if response is None:
         return None
     kind = intent.args["request_kind"]

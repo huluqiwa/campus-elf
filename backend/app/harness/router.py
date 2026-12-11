@@ -170,6 +170,7 @@ class RouterOutcome:
     request_plan: bool = False
     public_capabilities: CapabilitySnapshot = ()
     protocol_failure_code: ProtocolFailure | None = None
+    clarify_uncertain: bool = False
 
     @property
     def terminal_scope(self) -> bool:
@@ -235,13 +236,13 @@ class LlmRouter:
     def requires_safety(self) -> bool:
         """当前路由版本是否要求完整 route_v4 安全计划。"""
 
-        return self._prompt_version in {"v4", "v5", "v6"}
+        return self._prompt_version in {"v4", "v5", "v6", "v7"}
 
     @property
     def requires_request_plan(self) -> bool:
-        """v6显式选择才启用新分流；真实语义验证前不改生产默认。"""
+        """v6/v7须显式选择；真实语义验证前不改生产默认。"""
 
-        return self._prompt_version == "v6"
+        return self._prompt_version in {"v6", "v7"}
 
     async def route(
         self, message: str, *, capabilities: CapabilitySnapshot = (),
@@ -285,7 +286,7 @@ class LlmRouter:
         parsed = self._parse_diagnostic(
             response.text,
             fallback_message=message,
-            require_scope=self._prompt_version in {"v3", "v4", "v6"},
+            require_scope=self._prompt_version in {"v3", "v4", "v6", "v7"},
             require_safety=self.requires_safety,
             usage=usage,
             capabilities=capabilities,
@@ -390,7 +391,7 @@ class LlmRouter:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
             safety_fields = set(raw_safety)
             optional_fields = (
-                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6"} else frozenset()
+                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6", "v7"} else frozenset()
             )
             if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
@@ -539,6 +540,7 @@ class LlmRouter:
             safety_required=require_safety,
             request_plan=self.requires_request_plan,
             public_capabilities=capabilities if self.requires_request_plan else (),
+            clarify_uncertain=self._prompt_version == "v7",
         ))
 
     def _fallback(

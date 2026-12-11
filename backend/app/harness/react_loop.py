@@ -221,7 +221,9 @@ class ReactLoop:
                           else frozenset({"campus.chat.use", "campus.nav"})),
         ) if route.request_plan else ()
         intent_caps: list[CapabilityPlan | None] = [
-            planned_capability(intent, request_capabilities, index)
+            planned_capability(intent, request_capabilities, index,
+                clarification_text=self._registry.render("request_clarification", "v1").strip()
+                if route.clarify_uncertain else None)
             if route.request_plan else
             detect_capability(str(intent.args.get("query", "")))
             if isinstance(intent.args, dict)
