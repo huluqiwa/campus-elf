@@ -38,6 +38,7 @@ def build_default_registry() -> PromptRegistry:
     load_prompt(registry, "route", "v6")
     load_prompt(registry, "route", "v7")
     load_prompt(registry, "route", "v8")
+    load_prompt(registry, "route", "v9")
     load_prompt(registry, "request_context", "v1")
     load_prompt(registry, "request_clarification", "v1")
     load_prompt(registry, "react_think", "v1")

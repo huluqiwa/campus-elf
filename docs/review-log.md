@@ -1,5 +1,34 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-507 完整协议表达与显式 v9（2026-12-09）
+
+- 用户确认方案 A，先落盘简报/决策再实现；新增 v9 完整联合安全/范围/终止示范并接入既有 v8 严格 schema/parser/mapper，默认 v5、`observe_only`、旧冻结 FAIL 和锁保持。只读研究确认规则原已齐全（14 协议错 = 7 终止 / 4 来源 / 3 计数），新表达只是假设性优化，零真实模型调用。
+- TDD 红相为 v9 未注册；新版本澄清开关遗漏被业务式单元抓到并补齐。受影响 218 passed/62.20s，后续增量 45 passed/8.25s（与前次重叠，不相加）；旧诊断成功预检测试在源码新增后正确被 `freeze_fields` 拒绝，测试改为明确期待 TEMP 前漂移拒绝，旧冻结/预算/报告/锁不变。Ruff、mypy app/tests 366 及 scripts 6、Bandit 通过，无表/迁移变化。
+- 新真实业务首跑因 Windows 对象路径 277 字符写文件失败，专属临时根缩短后代表对象 214 字符，写入与自动清理验证通过；测试 trace 误把最终回答 prompt 当 route、把范围计划规则当 guard 规则，均按实际契约修正测试，未改生产协议或数据面。最终新业务 1 passed/51.68s，覆盖双租户真实引用/快路径与 ReAct/后置背景/终止零数据面/故障 partial/ACL 撤回。
+- 独立实施审查 **0 Blocker / 0 Major / 0 Minor PASS**：16 个 staged 文件及相关实现、日志/业务输出、staged 密钥扫描均核对；v9 版本门禁、渲染、v8 严格 parser/mapper、联合状态表、两次原文 scope 后一次 execution、真实审计与 route span、历史冻结漂移拒绝均符合简报。审查只读，零测试/模型/联网；此 PASS 仅当前实施，不代表真实分类更准，TD-506 真实 FAIL/A12/M4 状态不变。
+- 取舍/差距：模型冗余字段仍可能错、表达收益未知→默认启用前需新真实证据，不重复旧批次授权；本点不采用新的判别 schema（需另定义来源/计数与兼容，成本证据不足）。合成非客户泛化 TD-477/294b、未校准分数 TD-505、历史指代/导航/安全续答/CI 掩码 TD-499/496/495/500 沿原处置，TD-480 暂停。
+- **交付状态（2026-12-11）**：TD-507 原草稿 PR #159（backend `48130441297` pass 2409 passed/48 skipped、security 三次 SUCCESS）已并入 #158 分支，随 #158 一并收口；TD-506 的 v8 诊断证据与旧 FAIL 保持。
+
+### TD-506 新版真实验证准备（2026-12-09）
+
+- 工作树 td487-no-information、分支 `codex/td-506-v8-real-diagnostic`、基线 `350018b`；审查范围为简报/80 题 JSON/可读矩阵/不可执行候选 freeze 及同步状态文档，生产代码/测试/旧输入/旧报告未改，未写执行器或读 TEMP。
+- 首轮独立只读审查：**0 Blocker / 2 Major / 0 Minor，REQUEST CHANGES**。M1：中间映射和最终执行 query 未区分，漏背景/限制的金标会误判，无法验证 TD-504 上下文修正。M2：N20“我是来问本校暗房规定的”也可理解为间接请求，唯一 context 预期有歧义。
+- 修复：`pre_execution_mapping` 与 `final_execution_plan` 独立字面 gold 分开，8 题明确最终背景/限制组合，列表多重集及 query 顺序规则、context-only/terminal 固定收尾与阶段边界写清。N20 改为明确“补充背景：地点是本校暗房；请说明使用规定”；JSON/矩阵/candidate hash 同步，不改 prompt 或旧 60 题。
+- 准备复核最终 80/80：生产 v8 parser、两次原文 `_scope_route` + 一次 `_execution_route` 无工具投影与独立计划一致；60 输入权限原样、20 新题不为 prompt 原句、candidate hash 一致。0 `.env` 读取/0 HTTP/0 真实模型调用；离线注入 0.5 仅解析夹具，gold 无 confidence。聚焦独立复审 **0 Blocker / 0 Major / 0 Minor PASS**。
+- 差距与去向：人工合成非客户盲测→TD-477/294b 正式样本；自报分数未经校准→TD-505 启用前验证、当前 `observe_only`；旧 v7 预算已使用→TD-506 新预期/240 逻辑 249 provider 一次上限。
+
+### TD-506 实施及执行就绪（2026-12-09）
+
+- 用户已明确“同意，按方案完成并执行一次验证”，执行器/196 身份最终 freeze 独立于已审候选，原输入/旧执行器/app/历史报告不变。
+- 受影响 132 passed/1 skipped/146.83s，SDK-v8 双完整 MockTransport 业务 240/249 次；Ruff/mypy 364 与 scripts 6/Bandit 通过，无表迁移变化沿 TD-504，变更文件 gitleaks 零发现。默认预检 cases 80 planned 240 actual 0，无 `.env`/模型调用，lock 未建立。
+- 独立实施及执行就绪审查 **0 Blocker / 0 Major / 0 Minor PASS**：240/249/4096 硬限、无普通重试、停批及配置失败也不可重开、196 源码/依赖身份与原 E: 加载器字节 hash 及六个导入路径均核对；语义/中间/最终计划独立判断及 `observe_only` 脱敏完整分母符合方案。
+
+### TD-506 真实结果独立核对（2026-12-09）
+
+**0 Blocker / 0 Major / 1 Minor PASS**：240 唯一格、71/80 稳定、219/240 格/分组与 21 失败 9 题无重复标签计数；279 gold/275 预测/245 合法有分数 244 对 1 错、N10 第 2 轮 0.9 错及 4 个 protocol 缺分请求准确；机器/临时报告同字节 SHA、196 冻结身份/运行 ecb7fab/lock 及旧证据一致，安全白名单与 FAIL 局限表述恰当。Minor 为 README/handoff 旧准备段和台账仍有当前“待审/零调用”字样；已删除重复准备段、机械更新当前状态及显式历史记录，无代码/数据/预算改变，无需复审。本 PASS 仅证据可靠，真实诊断仍 FAIL。
+
+- **交付状态（2026-12-11）**：TD-504 #157 已合并 `2eae60e`。PR #158 已改基 `main@2eae60e` 并合并 main（代码/脚本/证据取分支；状态文档以 main 为基底回填 TD-506；TD-503 冻结文件取 main 的 v1.1 与执行快照）。gitleaks 需为本 PR squash 后的新提交重新登记精确指纹（squash 会改 commit id，沿用 TD-503 的教训），本地用 8.24.3 全历史校验。待远端 CI 与合并；本结论不代表已可合并。
+
 ### TD-504 方案与 confidence 现场核对（2026-12-08，仅设计）
 
 - 用户询问最终改法与置信度；只读追踪确认 `Intent.confidence` 及 router 仅做 0～1 合法性校验，orchestrator 复制分数，没有阈值分派；旧诊断签名未保存分数，不能给 4 题补分或推断高/低自信。
