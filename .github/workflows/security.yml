@@ -52,18 +52,22 @@ jobs:
 
       - name: pip-audit（后端依赖漏洞）
         working-directory: backend
+        # 忽略项见 TD-509：orjson 3.13.0 为上游最新版且无修复版本（由 langgraph-sdk /
+        # langsmith 传递引入，生产不向不可信输入直接调用其 loads/dumps）；上游发版后必须
+        # 移除忽略并升级，不得长期保留。
         run: |
           uv sync --frozen
-          uv run --with pip-audit pip-audit --skip-editable
+          uv run --with pip-audit pip-audit --skip-editable --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
         continue-on-error: false
 
       - name: pip-audit（evals 依赖漏洞）
         working-directory: evals
         # 忽略项见 TD-060：ragas/diskcache 当前为上游最新版且无修复版本（evals 为隔离的
         # 本地评估项目，不进生产镜像）；上游发布修复后必须移除忽略并升级。
+        # 另见 TD-509：orjson 3.13.0 上游无修复版本（传递引入），同上处理。
         run: |
           uv sync --frozen
-          uv run --with pip-audit pip-audit --skip-editable --ignore-vuln PYSEC-2026-2447 --ignore-vuln PYSEC-2026-3046
+          uv run --with pip-audit pip-audit --skip-editable --ignore-vuln PYSEC-2026-2447 --ignore-vuln PYSEC-2026-3046 --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
         continue-on-error: false
 
       - name: bandit（后端静态安全分析）
