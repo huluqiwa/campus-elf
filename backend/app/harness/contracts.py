@@ -120,6 +120,7 @@ class ToolSpec(BaseModel):
     idempotent: bool = True
     audit_level: Literal["none", "basic", "full"] = "basic"
     availability_flag: str | None = None
+    public_description: str | None = Field(default=None, min_length=1, max_length=300)
 
 
 class ToolCall(BaseModel):

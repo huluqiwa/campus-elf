@@ -856,6 +856,8 @@ GET  /api/v1/platform/tenants/{id}/review-records
 
 ### 6.2 状态与预算
 
+**TD-494已确认的增量设计（2026-12-08）**：以下图保留历史管线演进；当前默认route_v5，新增route_v6只允许显式装配。v6复用一次路由同时判安全、租户范围和每项请求性质；新增request_kind/capability_ref，与name/query/confidence组成闭合协议，组合表以TD-494简报§4.1为准。能力候选只从同一ToolRegistry.available(ctx)的ToolSpec.public_description派生，规则/候选放system，原文放user。查询文本被范围净化替换后原分类失效为uncertain。快路径与ReAct共用固定响应策略，knowledge不再消费旧objects预检；模型生成不接收排除的操作/能力原题或相关历史。ReAct执行表按计划与当前权限收窄，知识仅search/read_chunk，合法导航仅navigate；旧执行器继续校验权限、schema、证据白名单和只读。未知/操作确定性片段逐项合并，检索故障另说明，引用定稿不放宽。无新增模型调用/工具/权限/表/迁移。默认启用前另需TD-497真实语义证据；TD-495安全续答和TD-496真实导航不在本点整改范围。
+
 ```text
 Fast Path（M4-AI01b 落地）：输入轻检 → ROUTE（规则直通单意图，零 LLM 调用）→
 RETRIEVE（kb.search 工具 + 证据文本 PG 回查）→ GENERATE（LLM 流式）→
@@ -1157,3 +1159,6 @@ TD-488评测层：显式契约 `m4-a12-eval-v3` 通过受限覆盖绑定旧源�
 | Langfuse 独立主机未提供 | 生产观测缺失 | M6 交付部署方案；未提供则本地 trace+Ragas，最终阶段补 |
 | 阶段冲突未定 | 范围/排期 | spec 标“待确认”；不纳入 MVP |
 | 测试数据/密钥泄露 | 合规 | .gitignore、secret 扫描、测试环境隔离 |
+
+
+TD-494实施审查修正（2026-12-08）：v6两条生成路径统一不注入历史消息（含当前纯知识回合），避免上一轮原始混合操作在下一轮重入；会话记录/历史查看照常保存，不改默认v5短期记忆。安全可复用的结构化历史需后续单点设计，局限与去向TD-499。知识检索全失败时，已确认的能力/不能执行/不确定固定子项仍先输出；随后error=RETRIEVAL_FAILED、partial=true，不发成功done，不将故障冒充暂无资料。可见固定正文持久化为partial，用户消息也不进入后续上下文，DB trace保留错误码；没有固定子项则沿原无正文故障路径。
