@@ -114,7 +114,7 @@ async def env(
 
 
 async def _chain_to_published(env: KbEnv, monkeypatch: pytest.MonkeyPatch) -> UUID:
-    """上传 → 审批 → 人群配置 → 真实构建 → TEST_PASSED → 发布（HTTP 全链）。"""
+    """上传 → 审批 → 人群配置 → 真实构建 → 脚手架置 TEST_PASSED → 发布（HTTP 全链）。"""
 
     from app.main import create_app
 

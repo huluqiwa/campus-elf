@@ -1,5 +1,13 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### 合并提交复核与 2026-12-11 审计整改
+
+- **对象**：`main@80e2256`；三个 squash 合并提交 `3b0a8ab`（#152 TD-494）、`5abe668`（#153 TD-497）、`80e2256`（#154 TD-501）。本次为只读复核 + 文档/静态清理，不重复审查已审分支内容，不授予 A12 验收。
+- **合并提交复核：0 Blocker / 0 Major / 1 Minor。** 三提交改动均限于对应 TD 的实现/测试/简报/状态文档；无二进制文件；无真实密钥（#152 唯一命中是测试脚手架 `PASSWORD` 常量）；#153/#154 的诊断证据 JSON 与冻结文件均声明 `diagnostic_only`。Minor：README/handoff 的合并进度停在 #154 之前、tech-debt 的 TD-501 仍写“待PR”、milestone 未回填合并状态，已随本 PR 修复。
+- **只读审计（`main@80e2256`）**：①CI 测试栈只启 PG/Redis/Qdrant，M4 六条真实 TEI 业务链与 KB 构建用例整模块 skip，`2189 passed/45 skipped` 不含这些链路（TD-295 已延后 M6，本次补充说明，不改变其去向）；②诊断入口写死本机绝对路径（登记 TD-510，保留冻结证据身份，本 PR 不改诊断语义）；③诊断脚本常量未引用 `LIMITS`（已改为引用，数值与行为不变）；④7 处 `# noqa: BLE001——中文` 写法无效（已移除无效指令、保留中文说明）；⑤M4 业务用例把 SQL 置 `TEST_PASSED` 写成真实状态迁移（已改为“脚手架置”；KB-04A 门禁由 `test_kb_acl_retrieval.py` 的真实 `run_kb_test` 覆盖）。
+- **复测**：`ruff check app tests scripts` 通过；`mypy app tests` 355 文件、`mypy scripts` 4 文件通过；`pytest tests/test_request_kind_diagnostic.py` 31 passed；受影响三个业务文件 collect 34 项通过。真实栈业务链证据见 PR CI 与本地记录。
+- **结论**：未发现 Blocker/Major 级代码缺陷；A12 五线与 M4 退出状态不变。
+
 ### M4-AI / TD-487 通用暂无信息规则
 
 - **独立PR交付记录（2026-12-08）**：实施a754ca1已推送codex/td-487-no-information，创建草稿PR #151；最终backend/security检查状态见该PR，保持草稿，不自动合并。实施首次远端静态与迁移检查已通过，完整测试尚在执行；本次仅机械回填PR地址，最终提交检查为准。不将原工作区455项当新CI测试数；原目录index/status及另一工作树10份TD-493本地文档保持，核对通过。
