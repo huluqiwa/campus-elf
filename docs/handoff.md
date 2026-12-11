@@ -8,7 +8,9 @@
 
 ## 1. 当前状态（截至 2026-12-11）
 
-**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）。当前 TD-506 PR #158 已改基 main，待 CI/合并。
+**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）已并入 #158 分支。当前 TD-506 PR #158（含 TD-507）已改基 main，待 CI/合并。
+
+**TD-507 协议表达整改（2026-12-09 实施、独立审查 PASS；已并入 TD-506 PR #158）**：显式 route_v9 完整重组安全/范围/终止结构与语义说明，补齐合法输出示范；复用 v8 严格 schema/parser/工具匹配，默认 v5 与 `observe_only` 不变、零真实模型调用。受影响 218 passed/62.20s（增量 45 项不相加），新真实双租户业务 1 passed/51.68s，独立实施审查 0B/0M/0m PASS；表达改善的真实效果未证实，简报 `docs/design-briefs/TD-507-route-protocol-consistency.md`。
 
 **TD-506 新版真实验证（2026-12-09 执行，FAIL；PR #158 已改基 main）**：按用户批准 80 题×3 轮，240/240 逻辑及实际请求、0 轮换/0 未执行；71/80 题三轮全中、逐格 219/240。9 题仍有安全分类/学校范围/终止输出协议及一次能力询问误判；14 次协议错、3 次安全错、3 次范围错、1 次语义/映射/最终计划同格错（标签重叠不相加）。279 gold/275 预测，245 条有分数可对齐项 244 对 1 错，0.9 高分错仍存在，`observe_only` 不设阈值。报告与分析见 `docs/evals/td506-v8-20261209.md`；结果独立核对 0B/0M/1Minor PASS。默认 v5/旧 FAIL 保持，不补跑，A12/M4 未验收，TD-480 专项暂停。
 

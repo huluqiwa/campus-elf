@@ -343,13 +343,15 @@ async def test_configuration_failure_is_redacted_and_batch_cannot_restart(
     assert reads == 1
 
 
-def test_actual_frozen_plan_uses_three_groups_without_loading_temp(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_historical_freeze_refuses_current_sources_before_loading_temp(monkeypatch: pytest.MonkeyPatch) -> None:
     def forbidden(*args: Any, **kwargs: Any) -> Any:
         pytest.fail("preflight must not import TEMP")
 
     monkeypatch.setattr(core, "import_temp_module", forbidden)
-    loaded = diag.load_plan(ROOT)
-    assert len(loaded["cases"]) == 80 and len(diag.cells(loaded)) == 240
-    assert loaded["profiles"] == {"full": ["campus.chat.use", "campus.nav"], "chat": ["campus.chat.use"], "empty": []}
-    assert loaded["identity"]["router_prompt_version"] == "v8"
-    assert len(loaded["identity"]["freeze_sha256"]) == 64
+    # The executed TD-506 identity stays frozen; adding v9 must not authorize replay.
+    with pytest.raises(core.DiagnosticError, match=r"^freeze_fields$"):
+        diag.load_plan(ROOT)
+    original = json.loads((ROOT / diag.MATRIX).read_text(encoding="utf-8"))
+    assert len(original["cases"]) == 80 and len(diag.cells(original)) == 240
+    freeze = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    assert freeze["router_prompt_version"] == "v8"

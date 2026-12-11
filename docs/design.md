@@ -856,6 +856,8 @@ GET  /api/v1/platform/tenants/{id}/review-records
 
 ### 6.2 状态与预算
 
+**TD-507已确认并实施（2026-12-09，独立审查 PASS，随 TD-506 PR #158）**：显式 route_v9 完整协议表达与合法输出示范规范化，JSON 接受/拒绝契约复用 v8；router 各版本能力门禁与渲染一致接入，不回落旧 intents 路径。安全与范围独立判定、联合状态决定是否有普通语义项；两次原文 scope 后一次 execution 组装、真实 `ToolSpec`/权限匹配及 `observe_only` 保持。v8 规则原已齐全，重组表达改善效果尚未证实；默认 v5、旧冻结 FAIL 与锁不变，不追加模型调用/重试。简报 TD-507/PC-A1～A6。
+
 **TD-504已确认并实施（2026-12-09，仅显式v8）**：版本化v8单次模型只判原文片段role/mode/desired_result与自报confidence，不输入本轮工具候选/可用性、不返回工具ID；可信`ToolSpec.supported_results`与`available(ctx)`在服务端生成执行计划。片段ID由服务端输入结构生成，mixed/终止按原安全范围优先；coverage只能检结构ID、不能证明语义拆分完整。分数只作为诊断观测，不设未经校准自动阈值；后续模型/提示词/schema身份绑定校准归TD-505。旧协议/默认v5保持，详细组合、取舍、验证与确认边界见TD-504简报。
 
 **TD-494已确认的增量设计（2026-12-08）**：以下图保留历史管线演进；当前默认route_v5，新增route_v6只允许显式装配。v6复用一次路由同时判安全、租户范围和每项请求性质；新增request_kind/capability_ref，与name/query/confidence组成闭合协议，组合表以TD-494简报§4.1为准。能力候选只从同一ToolRegistry.available(ctx)的ToolSpec.public_description派生，规则/候选放system，原文放user。查询文本被范围净化替换后原分类失效为uncertain。快路径与ReAct共用固定响应策略，knowledge不再消费旧objects预检；模型生成不接收排除的操作/能力原题或相关历史。ReAct执行表按计划与当前权限收窄，知识仅search/read_chunk，合法导航仅navigate；旧执行器继续校验权限、schema、证据白名单和只读。未知/操作确定性片段逐项合并，检索故障另说明，引用定稿不放宽。无新增模型调用/工具/权限/表/迁移。默认启用前另需TD-497真实语义证据；TD-495安全续答和TD-496真实导航不在本点整改范围。
