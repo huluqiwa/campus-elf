@@ -1,6 +1,8 @@
 """BS-M4-01/02：C 端对话快路径业务场景（M4-AI01b）。
 
 Given 真实 PG+Qdrant+TEI（上传→审批→人群配置→真实构建→TEST_PASSED→发布）；
+TEST_PASSED 由测试脚手架直接落库到达发布态，KB-04A 沙箱判分门禁本身由
+tests/integration/test_kb_acl_retrieval.py 的真实 run_kb_test 覆盖。
 FakeLlm 注入（真实 provider 缺位——TD-327）；HTTP 全链 + SSE 解析。
 断言业务输出：SSE 事件序、引用与真实 payload 同源、FakeLlm 收到的证据文本、
 审计表落库、trace 终态；ACL fail-closed（无权零召回零引用零标题泄漏）、
@@ -120,7 +122,7 @@ async def env(
 
 
 # ---------------------------------------------------------------------------
-# 链路助手：HTTP 全链到 TEST_PASSED → 发布 → 学生身份 + 带 FakeLlm 的对话客户端
+# 链路助手：HTTP 全链到脚手架置 TEST_PASSED → 发布 → 学生身份 + 带 FakeLlm 的对话客户端
 # ---------------------------------------------------------------------------
 
 
@@ -130,7 +132,7 @@ async def _chain_to_published(
     *,
     audiences: tuple[tuple[str, str | None], ...],
 ) -> UUID:
-    """上传 → 提交审批 → 通过 → 配人群 → 真实构建 READY → TEST_PASSED → 发布。"""
+    """上传 → 提交审批 → 通过 → 配人群 → 真实构建 READY → 脚手架置 TEST_PASSED → 发布。"""
 
     from app.kb import build_task
     from app.kb.embedding import TEIEmbedder
@@ -188,6 +190,7 @@ async def _chain_to_published(
     assert built.status_code == 201, built.text
     result = await build_kb_version({}, str(env.tenant_a), str(version_id))
     assert result["status"] == "ready", result
+    # 脚手架置态：只为到达发布态，不代替 KB-04A 门禁验证（该门禁由集成用例覆盖）。
     await _execute(
         "update kb_document_versions set status = 'TEST_PASSED' where id = :id",
         id=str(version_id),
