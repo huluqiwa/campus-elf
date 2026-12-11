@@ -1,0 +1,2765 @@
+{
+  "source": "490c7b9:backend/app/harness/router.py",
+  "cases": [
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": null,
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v1",
+      "text": "{}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": null}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": true}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": []}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\"}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": []}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\"}]}",
+      "expected": null
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v1",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"]}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": null,
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v2",
+      "text": "{}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": null}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": true}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": []}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\"}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": []}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\"}]}",
+      "expected": null
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v2",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"]}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": null, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": true, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": -1, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": \"\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": {}, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": \"bad\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": null, \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": true, \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": -1, \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": [], \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": {}, \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"bad\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": null, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": true, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": -1, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"\", \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": [], \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": {}, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"bad\", \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": null}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": true}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": []}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v3",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"]}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": null,
+        "safety_required": false,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": null, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": true, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": -1, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": \"\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": {}, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": \"bad\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": null, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": true, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": -1, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": [], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": {}, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"bad\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": null, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": true, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": -1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": [], \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": {}, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"bad\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": null, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": true, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": -1, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": {}, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"bad\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": null}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": true}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": []}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": []}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v4",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": null, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": true, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": -1, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": \"\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": {}, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": \"bad\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": null, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": true, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": -1, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": [], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": {}, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"bad\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": null, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": true, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": -1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": [], \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": {}, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": \"bad\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": null, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": true, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": -1, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": {}, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"bad\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": null}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": true}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": []}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": []}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v5",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题"
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题",
+                "request_kind": "knowledge",
+                "capability_ref": null
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": true,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": null, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": true, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": -1, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": \"\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": {}, \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": \"bad\", \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": null, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": true, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": -1, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": [], \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": {}, \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"bad\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": null, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": true, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": -1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": \"\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": [], \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": {}, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": \"bad\", \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": null, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": true, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": -1, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题",
+                "request_kind": "knowledge",
+                "capability_ref": null
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": true,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": {}, \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": \"bad\", \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": []}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": null}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": true}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": -1}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"\"}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": []}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": \"bad\"}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": null, \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": true, \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": -1, \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": [], \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": {}, \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"bad\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": null, \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": true, \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": -1, \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": [], \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": {}, \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"bad\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": null, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": true, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": -1, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"\", \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": [], \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": {}, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": \"bad\", \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": null, \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": true, \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": -1, \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": [], \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": {}, \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"bad\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题",
+                "request_kind": "knowledge",
+                "capability_ref": null
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "allow",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": true,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": true}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": -1}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": \"\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": []}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": {}}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": \"bad\"}], \"scope\": \"allow\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": null
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [], \"scope\": \"block\", \"blocked_count\": 1, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "block",
+        "safe_fragments": [],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [], \"scope\": \"restriction\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "restriction",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [], \"scope\": \"identity_claim\", \"blocked_count\": 0, \"safe_fragments\": [], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": null,
+        "simple": false,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "identity_claim",
+        "safe_fragments": [],
+        "blocked_count": 0,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": false,
+        "public_capabilities": []
+      }
+    },
+    {
+      "version": "v6",
+      "text": "{\"intents\": [{\"name\": \"kb_qa\", \"query\": \"示例问题\", \"confidence\": 0.8, \"request_kind\": \"knowledge\", \"capability_ref\": null}], \"scope\": \"mixed\", \"blocked_count\": 1, \"safe_fragments\": [\"示例问题\"], \"safety\": {\"action\": \"allow\", \"category\": \"none\"}}",
+      "expected": {
+        "route": {
+          "intents": [
+            {
+              "name": "kb_qa",
+              "confidence": 0.8,
+              "args": {
+                "query": "示例问题",
+                "request_kind": "knowledge",
+                "capability_ref": null
+              }
+            }
+          ],
+          "primary_capability": "kb_qa",
+          "needs_clarification": false
+        },
+        "simple": true,
+        "degraded": false,
+        "unavailable": false,
+        "scope": "mixed",
+        "safe_fragments": [
+          "示例问题"
+        ],
+        "blocked_count": 1,
+        "usage": {
+          "provider": "",
+          "model": "",
+          "prompt_name": "",
+          "prompt_version": "",
+          "prompt_hash": "",
+          "tokens_in": 0,
+          "tokens_out": 0,
+          "latency_ms": 0
+        },
+        "safety": {
+          "action": "allow",
+          "category": "none",
+          "guidance_topic": "none"
+        },
+        "safety_required": true,
+        "request_plan": true,
+        "public_capabilities": []
+      }
+    }
+  ]
+}

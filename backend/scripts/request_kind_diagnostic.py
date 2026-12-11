@@ -269,7 +269,7 @@ async def run_with_settings(
         raise DiagnosticError("invalid_key_pool")
     budget = BudgetTransport(limit=min(129, 120 + len(settings.api_keys) - 1),
         deadline=started + 14400, inner=transport or httpx.AsyncHTTPTransport(retries=0))
-    report: dict[str, Any] = {"version": "td497-report-v1", "diagnostic_only": True,
+    report: dict[str, Any] = {"version": "request-kind-report-v2", "diagnostic_only": True,
         "identity": plan["identity"], "status": "INCOMPLETE", "stop_code": None,
         "logical_calls": 0, "provider_attempts": 0, "rotations": 0, "cases_passed": 0,
         "completed": [], "unexecuted": cells(plan)}
@@ -295,6 +295,7 @@ async def run_with_settings(
                         break
                     case = by_id[cell["case_id"]]
                     row: dict[str, Any] = {**cell, "actual": None, "failures": [],
+                        "protocol_failure_code": None,
                         "tokens_in": None, "tokens_out": None, "latency_ms": 0}
                     cell_started = now()
                     try:
@@ -302,6 +303,7 @@ async def run_with_settings(
                             outcome = await router.route(case["message"],
                                 capabilities=capabilities(plan["profiles"][case["profile"]]))
                         row["actual"] = signature(outcome)
+                        row["protocol_failure_code"] = outcome.protocol_failure_code
                         row["failures"] = compare(case["expected"], row["actual"])
                         if observed.response is not None:
                             row["tokens_in"] = observed.response.tokens_in
@@ -319,7 +321,7 @@ async def run_with_settings(
                         report["stop_code"] = "request_timeout"
                         row["failures"] = ["execution_error"]
                     except Exception:
-                        report["stop_code"] = budget.stop_code or "execution_error"
+                        report["stop_code"] = budget.stop_code or "internal_error"
                         row["failures"] = ["execution_error"]
                     row["latency_ms"] = int((now() - cell_started) * 1000)
                     report["completed"].append(row)
@@ -361,7 +363,7 @@ async def execute(root: Path, development_root: Path, output: Path, run_id: str)
     try:
         settings = module.load_temp_model_settings(development_root / ".env", file_only=True)
     except Exception:
-        report = {"version": "td497-report-v1", "diagnostic_only": True,
+        report = {"version": "request-kind-report-v2", "diagnostic_only": True,
             "identity": plan["identity"], "status": "INCOMPLETE", "stop_code": "configuration_error",
             "logical_calls": 0, "provider_attempts": 0, "rotations": 0,
             "cases_passed": 0, "completed": [], "unexecuted": cells(plan)}
