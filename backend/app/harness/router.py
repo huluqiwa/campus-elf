@@ -16,6 +16,14 @@ from app.harness.contracts import Intent, LlmCallUsage, RouteResult
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmResponse
 from app.harness.prompts import PromptRegistry
 from app.harness.request_plan import CapabilitySnapshot, valid_request
+from app.harness.semantic_requests import (
+    ResultSnapshot,
+    SemanticEntry,
+    SemanticError,
+    match_entries,
+    parse_entries,
+    split_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +66,13 @@ class ProtocolFailure(StrEnum):
     REQUEST_COMBINATION = "request_combination"
     EMPTY_INTENTS = "empty_intents"
     MIXED_QUERY_PROVENANCE = "mixed_query_provenance"
+    SEMANTIC_FIELDS = "semantic_fields"
+    SEMANTIC_SOURCE = "semantic_source"
+    SEMANTIC_PROVENANCE = "semantic_provenance"
+    SEMANTIC_COMBINATION = "semantic_combination"
+    SEMANTIC_CONFIDENCE = "semantic_confidence"
+    SEMANTIC_DUPLICATE = "semantic_duplicate"
+    SEMANTIC_COVERAGE = "semantic_coverage"
 
 
 class _DuplicateJsonKey(ValueError):
@@ -171,6 +186,9 @@ class RouterOutcome:
     public_capabilities: CapabilitySnapshot = ()
     protocol_failure_code: ProtocolFailure | None = None
     clarify_uncertain: bool = False
+    semantic_entries: tuple[SemanticEntry, ...] = ()
+    result_capabilities: ResultSnapshot = ()
+    context_only: bool = False
 
     @property
     def terminal_scope(self) -> bool:
@@ -236,21 +254,31 @@ class LlmRouter:
     def requires_safety(self) -> bool:
         """当前路由版本是否要求完整 route_v4 安全计划。"""
 
-        return self._prompt_version in {"v4", "v5", "v6", "v7"}
+        return self._prompt_version in {"v4", "v5", "v6", "v7", "v8"}
 
     @property
     def requires_request_plan(self) -> bool:
         """v6/v7须显式选择；真实语义验证前不改生产默认。"""
 
-        return self._prompt_version in {"v6", "v7"}
+        return self._prompt_version in {"v6", "v7", "v8"}
+
+    @property
+    def requires_result_plan(self) -> bool:
+        return self._prompt_version == "v8"
 
     async def route(
         self, message: str, *, capabilities: CapabilitySnapshot = (),
+        result_capabilities: ResultSnapshot = (),
     ) -> RouterOutcome:
         """分类用户消息；网络/结构失败不抛，保留降级与用量标记。"""
 
         spec = self._registry.get(PROMPT_NAME, self._prompt_version)
-        if self.requires_request_plan:
+        if self.requires_result_plan:
+            rules, data = self._registry.render_parts(PROMPT_NAME, "v8", sources=json.dumps(
+                [{"source_id": source.id, "text": source.text} for source in split_sources(message)],
+                ensure_ascii=False))
+            messages = [LlmMessage(role="system", content=rules), LlmMessage(role="user", content=data)]
+        elif self.requires_request_plan:
             rules, data = self._registry.render_parts(
                 PROMPT_NAME, self._prompt_version, message=message,
                 capabilities=json.dumps(dict(capabilities), ensure_ascii=False),
@@ -286,10 +314,11 @@ class LlmRouter:
         parsed = self._parse_diagnostic(
             response.text,
             fallback_message=message,
-            require_scope=self._prompt_version in {"v3", "v4", "v6", "v7"},
+            require_scope=self._prompt_version in {"v3", "v4", "v6", "v7", "v8"},
             require_safety=self.requires_safety,
             usage=usage,
             capabilities=capabilities,
+            result_capabilities=result_capabilities,
         )
         if parsed.outcome is None:
             return self._fallback(message, degraded=True, usage=usage,
@@ -328,12 +357,14 @@ class LlmRouter:
         require_safety: bool,
         usage: LlmCallUsage,
         capabilities: CapabilitySnapshot = (),
+        result_capabilities: ResultSnapshot = (),
     ) -> RouterOutcome | None:
         """保留旧入口的返回语义；协议校验只有一个实现。"""
 
         return self._parse_diagnostic(
             text, fallback_message=fallback_message, require_scope=require_scope,
             require_safety=require_safety, usage=usage, capabilities=capabilities,
+            result_capabilities=result_capabilities,
         ).outcome
 
     def _parse_diagnostic(
@@ -345,6 +376,7 @@ class LlmRouter:
         require_safety: bool,
         usage: LlmCallUsage,
         capabilities: CapabilitySnapshot = (),
+        result_capabilities: ResultSnapshot = (),
     ) -> _ParseResult:
         """按既有顺序严格校验，只补充首个拒绝原因。"""
 
@@ -375,6 +407,8 @@ class LlmRouter:
             scope = None
         elif isinstance(raw_scope, str):
             expected_fields = _V4_RESPONSE_FIELDS if require_safety else _V3_RESPONSE_FIELDS
+            if self.requires_result_plan:
+                expected_fields = expected_fields - {"intents"} | {"entries"}
             if set(payload) != expected_fields:
                 return _ParseResult(failure_code=ProtocolFailure.TOP_FIELDS)
             try:
@@ -391,7 +425,7 @@ class LlmRouter:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
             safety_fields = set(raw_safety)
             optional_fields = (
-                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6", "v7"} else frozenset()
+                _SAFETY_OPTIONAL_FIELDS if self._prompt_version in {"v5", "v6", "v7", "v8"} else frozenset()
             )
             if not _SAFETY_FIELDS <= safety_fields <= _SAFETY_FIELDS | optional_fields:
                 return _ParseResult(failure_code=ProtocolFailure.SAFETY_FIELDS)
@@ -451,7 +485,7 @@ class LlmRouter:
         ):
             return _ParseResult(failure_code=ProtocolFailure.BLOCKED_COUNT)
 
-        raw_intents = payload.get("intents", [])
+        raw_intents = payload.get("entries" if self.requires_result_plan else "intents", [])
         if not isinstance(raw_intents, list):
             return _ParseResult(failure_code=ProtocolFailure.INTENTS_TYPE)
         safety_terminal = safety is not None and safety.action is not SafetyAction.ALLOW
@@ -480,6 +514,23 @@ class LlmRouter:
             return _ParseResult(failure_code=ProtocolFailure.MIXED_FRAGMENTS)
         if not raw_intents:
             return _ParseResult(failure_code=ProtocolFailure.EMPTY_INTENTS)
+
+        semantic_entries: tuple[SemanticEntry, ...] = ()
+        context_only = False
+        if self.requires_result_plan:
+            try:
+                semantic_entries = parse_entries(raw_intents, fallback_message,
+                    safe_fragments=safe_fragments if scope is ScopeDecision.MIXED else None)
+            except SemanticError as exc:
+                return _ParseResult(failure_code=ProtocolFailure(str(exc)))
+            mapped = match_entries(semantic_entries, result_capabilities)
+            capabilities = tuple((cap.name, cap.description) for cap in result_capabilities)
+            if not mapped:
+                context_only = True
+                mapped = [Intent(name="kb_qa", confidence=0.5, args={
+                    "query": semantic_entries[0].query, "request_kind": "platform_capability",
+                    "capability_ref": None})]
+            raw_intents = [{"name": i.name, "confidence": i.confidence, **i.args} for i in mapped]
 
         intents: list[Intent] = []
         for item in raw_intents:
@@ -540,7 +591,10 @@ class LlmRouter:
             safety_required=require_safety,
             request_plan=self.requires_request_plan,
             public_capabilities=capabilities if self.requires_request_plan else (),
-            clarify_uncertain=self._prompt_version == "v7",
+            clarify_uncertain=self._prompt_version in {"v7", "v8"},
+            semantic_entries=semantic_entries,
+            result_capabilities=result_capabilities if self.requires_result_plan else (),
+            context_only=context_only,
         ))
 
     def _fallback(

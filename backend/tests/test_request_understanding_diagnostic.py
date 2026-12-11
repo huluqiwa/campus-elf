@@ -26,6 +26,34 @@ def load_script() -> Any:
 diag = load_script()
 
 
+def current_test_freeze() -> dict[str, Any]:
+    """In-memory mock identity only; historical batch authorization/file is immutable."""
+    freeze: dict[str, Any] = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    freeze["canonical_text_hashes"] = {p: diag.core.digest(ROOT / p, canonical=True)
+        for p in diag.required_sources(ROOT)}
+    return freeze
+
+
+@pytest.fixture(autouse=True)
+def offline_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = diag.validate_freeze
+
+    def validate(freeze: dict[str, Any], root: Path) -> None:
+        # Only load_plan mock tests substitute the historical input identity;
+        # direct preflight mutation tests supply a current explicit test fixture.
+        if freeze == json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8")):
+            freeze = current_test_freeze()
+        original(freeze, root)
+
+    monkeypatch.setattr(diag, "validate_freeze", validate)
+
+
+def test_actual_historical_cli_source_drift_is_rejected() -> None:
+    actual = load_script()
+    with pytest.raises(actual.core.DiagnosticError, match=r"freeze_fields|source_drift"):
+        actual.load_plan(ROOT)
+
+
 def test_authorized_plan_keeps_old_inputs_and_two_groups() -> None:
     plan = diag.load_plan(ROOT)
     assert len(plan["cases"]) == 60 and len(diag.core.cells(plan)) == 180
@@ -40,7 +68,7 @@ def test_authorized_plan_keeps_old_inputs_and_two_groups() -> None:
     ("groups", "invalid_groups"), ("runner", "runner_not_frozen"),
 ])
 def test_preflight_rejects_before_temp_or_network(mutation: str, expected: str) -> None:
-    freeze = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    freeze = current_test_freeze()
     if mutation == "unapproved":
         freeze["authorization"]["approved"] = False
     elif mutation == "budget":
@@ -194,7 +222,7 @@ async def test_execute_rejects_before_configuration_on_bad_identity(
 
 
 def test_import_from_other_checkout_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
-    freeze = json.loads((ROOT / diag.FREEZE).read_text(encoding="utf-8"))
+    freeze = current_test_freeze()
     monkeypatch.setattr(diag.inspect, "getfile", lambda obj: str(ROOT / "different.py"))
     with pytest.raises(diag.core.DiagnosticError, match="wrong_checkout_import"):
         diag.validate_freeze(freeze, ROOT)

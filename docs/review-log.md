@@ -1,5 +1,35 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-504 方案与 confidence 现场核对（2026-12-08，仅设计）
+
+- 用户询问最终改法与置信度；只读追踪确认 `Intent.confidence` 及 router 仅做 0～1 合法性校验，orchestrator 复制分数，没有阈值分派；旧诊断签名未保存分数，不能给 4 题补分或推断高/低自信。
+- 新简报比较“加例子+拍阈值 / 单次语义→程序匹配 / 多模型 / 词表”四方案，推荐 B。新增 v8 role/mode/结果协议、真实 `ToolSpec` 结果声明、结构片段 ID 覆盖、confidence 诊断 `observe_only`；Spec/design 均标拟议未生效，等待一次高风险方案确认后才编码。
+- 未改 app/测试/提示词、未调用模型/读 `.env`、未重跑已完成验证，旧 TD-503 真实 FAIL 保留。差距处置：结构覆盖非语义全覆盖→TD-504 真实对照；自评分未校准/历史无分数→TD-505 启用前验证，未校准不设阈值。
+
+TD-504 首轮方案复核 0B/2M/1m，REQUEST CHANGES。Major-1 明确但不支持的诉求缺合法结果类型→补 `other_clear_result`，fulfill/ask_capability 均固定无匹配、不能当工具通配；Major-2 分数/gold 对应不闭合→补服务端唯一预测 ID/冻结 gold ID、独立于预测类别的唯一原文锚点及 missing/extra/span_unmatched/alignment_ambiguous/scope_invalidated/protocol_unavailable 状态，correct 可空/缺分不伪造且全量覆盖分母保留。Minor 授权措辞矛盾已修。
+
+TD-504 聚焦设计复核 0B/0M/0m PASS，首轮问题全部修正；明确其他任务的无匹配出口、禁止兜底类型工具通配；分数/gold 唯一锚点独立于分类标签，漏项/歧义/失效不伪造分数或正确性、全量覆盖分母保留。只读，不等同实施或真实效果通过。
+
+### TD-504 实施（2026-12-09）
+
+- 用户阅读完整链路后明确授权 v8 协议/真实 ToolSpec 结果声明/程序匹配/结构覆盖/置信度诊断 `observe_only`，不重复确认；无新真实模型预算/默认上线/合并授权。
+- 生产实现：`semantic_requests.py` 严格来源/条目/闭合组合、确定性结果匹配；router v8 只输入原文 ID 片段，顶层安全范围校验复用，不接模型工具 ID。orchestrator 及 fast loop 传可信快照/净化失效分数与纯约束固定收尾；ReAct 沿同一已生成兼容计划，真实执行权限/只读/引用不放宽。
+- `confidence_observation.py` 按独立于分类标签的唯一锚点对齐，只存固定 ID/状态/闭集语义/分数/可空 correct，无原文/自由理由；漏项/拆合/歧义/失效与分母保留，策略 `observe_only`。旧历史无分数不补写。
+- 受影响 465 passed/1 skipped，最终增量 88 passed（重叠不加）；真实双租户 PG/Qdrant/TEI 业务 1 passed/100.97s，Ruff 全范围、mypy 363、Bandit 及 alembic check 通过。真实模型调用 0。TD-503 真实 CLI 保持漂移拒绝，测试仅内存身份验证 mock，旧冻结文件未改。
+- 差距：模型仍可能错分或把事项标背景、同段漏项→结构覆盖不保证语义正确，TD-504 下一真实诊断验证；未校准分数→不能据 0.8 等拍阈值反复追问，TD-505 启用前验证；同结果多工具暂保守不匹配→扩工具前复查。历史指代/导航目标/安全续答/CI 掩码沿 TD-499/496/495/500。
+
+TD-504 首轮独立实施审查 0B/1M/0m，REQUEST CHANGES。Major 为 context/constraint 已被理解但执行链丢掉，检索/生成可能答错对象或忽略版本限制。已修：范围复核后仅将合法本轮背景/限制与获支持请求组合为内部 `execution_query`，两 loop 同源消费；不携已排除操作/能力/不明确/危险/外租内容，原语义/score 锚点保持，不能安全保留背景时澄清并失效所有相关分数。
+
+修后受影响 114 passed/13.12s，增强本点真实业务 1 passed/77.31s：实际 search query 与答案模型两条路径保留当前背景/限制，引用/审计/持久化/双租户/ACL/故障断言仍通过，mixed 排除内容不重入。mypy 363、完整 Ruff 通过。
+
+TD-504 第二轮 Major 修正复测：所有 `_scope_route` 保持原始 query/entry，分派前 `_execution_route` 才一次组装，后置/交错背景不再误判来源或失效错分数。完整 orchestrator 快路径/ReAct 前置/后置/交错多项、完整 mixed 净化去除不支持/外租内容、两次 scope 后真正失效 score 均覆盖；最终 118 passed/11.87s，增强真实业务背景后置两路径 1 passed/67.17s，mypy 363/Ruff 全范围/受影响 Bandit 通过。mixed 测试原安全片段缺本校独立归属被既有 guard 正确拒绝，已改测试片段明确本校、不改安全门禁。旧测试数字重叠不相加，真实模型 0。
+
+TD-504 最终聚焦复审 0 Blocker / 0 Major / 0 Minor PASS。此前背景丢失、组合 query 被再次当原文核验两个 Major 均关闭：原始 query/entry 与执行 query 分开，所有安全范围校验后只组合一次；后置/交错背景、完整 mixed 与失效 score 覆盖。118 项/增强真实业务 1 项及静态日志已核对；此 PASS 不代表真实模型效果通过。
+
+- **交付状态（2026-12-11）**：TD-503 #156 已合并 `4c491a2`。PR #157 已改基 `main@4c491a2` 并合并 main（代码取分支超集；文档以 main 为基底回填 TD-504；冻结文件取 main 的 v1.1，执行快照保留）。本地 `ruff`、`mypy app tests` 363 文件、`mypy scripts --explicit-package-bases` 通过；受影响用例复跑通过。
+- **gitleaks 回归与修复**：TD-503 的 `.gitleaksignore` 按 `commit:file:rule:line` 登记公开源码 SHA-256 误报，squash 合并生成 `4c491a2` 后 commit id 变化，main push security `48843956829` 重新误报 15 条。本 PR 为 `4c491a2` 重新登记精确指纹（freeze / freeze.executed / 真实报告），仍不做目录或规则豁免；本地用 gitleaks 8.24.3 容器全历史与 `4c491a2` 单点扫描均 `no leaks found`。教训：指纹式豁免对 squash 不稳定，后续新证据文件优先按“固定文件 + secret 形态”评估，仍不得整目录放行。
+- 待远端 CI 与合并；本结论不代表已可合并。
+
 ### TD-503 v7 真实验证（2026-12-08 执行，PR #156）
 
 - 只读查询确认 TD-501 backend `48043069961`/`c245b20` SUCCESS；TD-502 backend `48045407682`/`9f0cde3` SUCCESS，security `48045418018` 及最终文档 `48045649356`/`c0f0baa` SUCCESS。TD-501/502 已于 2026-12-11 合并（#154 → `80e2256`、#155 → `8e525db`），既有本地 403 项/业务 1 项证据不重跑，默认 v5 保留。

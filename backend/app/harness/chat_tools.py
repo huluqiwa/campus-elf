@@ -40,6 +40,7 @@ def _kb_search_spec() -> ToolSpec:
 
     return ToolSpec(
         name=KB_SEARCH,
+        supported_results=("document_content",),
         version="1",
         description="混合检索学校知识库（按人群 token 过滤；只读）",
         public_description="我可以检索你有权访问的已发布学校资料，并根据资料回答问题。",
@@ -69,6 +70,7 @@ def _kb_read_chunk_spec() -> ToolSpec:
 
     return ToolSpec(
         name=KB_READ_CHUNK,
+        supported_results=("authorized_evidence",),
         version="1",
         description="读取本轮证据集内的分块文本（只读；越集拒绝）",
         public_description="我可以读取当前问题已经取得的授权证据片段，不能任意读取其他资料。",
@@ -102,6 +104,7 @@ def _navigate_spec() -> ToolSpec:
 
     return ToolSpec(
         name=CAMPUS_NAVIGATE,
+        supported_results=("page_entry",),
         version="1",
         description="返回业务入口的前端路由（只读）",
         public_description="我可以查询已登记的业务入口；具体目标能否使用以实际查询结果为准。",

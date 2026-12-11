@@ -12,6 +12,7 @@ import asyncio
 import logging
 import unicodedata
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -68,6 +69,7 @@ from app.harness.router import (
     SafetyPlan,
     ScopeDecision,
 )
+from app.harness.semantic_requests import ResultSnapshot, execution_query, invalidate_entries
 
 logger = logging.getLogger(__name__)
 
@@ -496,11 +498,14 @@ class ChatOrchestrator:
         *,
         school_names: frozenset[str],
         capabilities: CapabilitySnapshot = (),
+        result_capabilities: ResultSnapshot = (),
     ) -> RouterOutcome:
         """调用 scope-aware router；协议或调用失败退化为无 scope 的单意图。"""
 
         try:
-            if getattr(self._router, "requires_request_plan", False):
+            if getattr(self._router, "requires_result_plan", False):
+                outcome = await self._router.route(safe_text, result_capabilities=result_capabilities)
+            elif getattr(self._router, "requires_request_plan", False):
                 outcome = await self._router.route(safe_text, capabilities=capabilities)
             else:
                 outcome = await self._router.route(safe_text)
@@ -536,6 +541,7 @@ class ChatOrchestrator:
             return outcome
         kept: list[Intent] = []
         degraded = outcome.degraded
+        changed_queries: set[str] = set()
         for intent in outcome.route.intents:
             raw_query = intent.args.get("query") if isinstance(intent.args, dict) else None
             query = str(raw_query) if raw_query else safe_text
@@ -553,6 +559,7 @@ class ChatOrchestrator:
             if outcome.request_plan:
                 args = {**intent.args, "query": candidate}
                 if candidate != query:
+                    changed_queries.add(query)
                     name = "kb_qa"
                     args.update(request_kind="uncertain", capability_ref=None)
             kept.append(
@@ -572,6 +579,32 @@ class ChatOrchestrator:
                 )
             ]
             degraded = True
+        if outcome.semantic_entries and not outcome.context_only:
+            invalid_context = False
+            for entry in outcome.semantic_entries:
+                if entry.role == "request":
+                    continue
+                evidence = inspect_tenant_scope_evidence(entry.query, school_names=school_names)
+                allowed = (
+                    not entry.invalidated and _query_traceable(entry.query, safe_text)
+                    and not detect_input(entry.query)
+                    and not (evidence.external_access_candidate and not allows_public_comparison(entry.query))
+                    and (outcome.scope is not ScopeDecision.MIXED
+                         or any(entry.query in fragment for fragment in outcome.safe_fragments))
+                )
+                if not allowed:
+                    invalid_context = True
+                    changed_queries.add(entry.query)
+            revised = []
+            for item in kept:
+                if invalid_context:
+                    changed_queries.add(str(item.args["query"]))
+                    revised.append(Intent(name="kb_qa", confidence=item.confidence, args={
+                        "query": item.args["query"], "request_kind": "uncertain", "capability_ref": None}))
+                    degraded = True
+                else:
+                    revised.append(item)
+            kept = revised
         simple = len(kept) == 1 and kept[0].name == "kb_qa"
         return RouterOutcome(
             route=RouteResult(
@@ -591,7 +624,23 @@ class ChatOrchestrator:
             request_plan=outcome.request_plan,
             public_capabilities=outcome.public_capabilities,
             clarify_uncertain=outcome.clarify_uncertain,
+            semantic_entries=invalidate_entries(outcome.semantic_entries, changed_queries),
+            result_capabilities=outcome.result_capabilities,
+            context_only=outcome.context_only and not changed_queries,
         )
+
+    @staticmethod
+    def _execution_route(outcome: RouterOutcome) -> RouterOutcome:
+        """Assemble only after all original-source scope checks have completed."""
+        if not outcome.semantic_entries or outcome.route is None or outcome.context_only:
+            return outcome
+        context = tuple(entry.query for entry in outcome.semantic_entries
+                        if entry.role != "request" and not entry.invalidated)
+        intents = [item.model_copy(update={"args": {**item.args,
+            "query": execution_query(str(item.args["query"]), context)}})
+            if item.args["request_kind"] == "knowledge" or item.name == "navigate" else item
+            for item in outcome.route.intents]
+        return replace(outcome, route=outcome.route.model_copy(update={"intents": intents}))
 
     async def _save_completed_messages(
         self,
@@ -1516,6 +1565,9 @@ class ChatOrchestrator:
                 capabilities=(self._fast_loop.routing_capabilities(TenantContext(
                     tenant_id=tenant_id, user_id=user_id, permissions=permissions,
                 )) if getattr(self._router, "requires_request_plan", False) else ()),
+                result_capabilities=(self._fast_loop.routing_results(TenantContext(
+                    tenant_id=tenant_id, user_id=user_id, permissions=permissions,
+                )) if getattr(self._router, "requires_result_plan", False) else ()),
             )
         except (asyncio.CancelledError, GeneratorExit):
             # 首个可见事件之前路由被取消：无法证明消息不含外校数据请求，
@@ -1895,6 +1947,7 @@ class ChatOrchestrator:
         error_data: dict[str, Any] | None = None
         if outcome.route is None:
             outcome = self._safe_route_fallback(scoped_message)
+        outcome = self._execution_route(outcome)
         route_result = outcome.route
         if route_result is None:
             route_result = self._fallback_route_result(scoped_message)
@@ -1927,6 +1980,7 @@ class ChatOrchestrator:
                 capability=capability,
                 request_intent=route_result.intents[0] if outcome.request_plan else None,
                 clarify_uncertain=outcome.clarify_uncertain,
+                context_only=outcome.context_only,
             )
         else:
             event_stream = self._react_loop.run(

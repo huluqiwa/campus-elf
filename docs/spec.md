@@ -354,6 +354,9 @@
 - Given 同一请求包含“请假流程+学校规定”，When 提问，Then 一个回答覆盖两个意图，不整题拒答。
 - Given 第 4 次工具调用/第 6 次决策，When 继续，Then 停止并兜底，记录 stop_reason。
 
+
+**TD-504已确认并实施（2026-12-09，仅显式v8）**：显式v8以每项用户期望结果替代模型直接选择工具，服务端按真实ToolSpec结果类型与available(ctx)映射；结构片段ID覆盖不等同语义零漏项，缺信息时澄清/明确无资料暂无信息/安全范围与故障区别保持。诊断新增每项自报confidence与实际分类对错观测，当前策略observe_only，未经校准不设自动阈值或追问开关；默认v5及v6/v7不变。用户阅读完整链路后明确授权，详见TD-504简报。
+
 #### AI-02 流式
 - SSE 事件 `meta/step/tool_call/tool_result/reasoning_summary/delta/citation/done/error`。
 - 支持停止生成、断线重连、部分回答标记；流中失败不把半截答案当完整答案。
