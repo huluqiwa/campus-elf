@@ -1,5 +1,5 @@
 {
-  "version": "td506-v8-freeze-v1",
+  "version": "td506-v8-freeze-v1.1",
   "binding": "executable_frozen",
   "source_head": "350018be29afe1f902bbb5480ecd7fa9a36477ff",
   "router_prompt_version": "v8",
@@ -283,7 +283,7 @@
     },
     {
       "path": "backend/app/harness/audit_db.py",
-      "canonical_sha256": "6577eaecc920dbd83f4b702e076ebf1abc8a2cf386d30f6ee44af4c48d63076b"
+      "canonical_sha256": "e3183011da9e0e59becf839d2edd43cb43b99452465a2bd6fbb28b4512d8062a"
     },
     {
       "path": "backend/app/harness/budget.py",
@@ -319,7 +319,7 @@
     },
     {
       "path": "backend/app/harness/guard_events_db.py",
-      "canonical_sha256": "7d6d169deebaa009f024da3372882386d34c2483d9a794e364776c792cba6745"
+      "canonical_sha256": "636bad625a52ca841bf79699411f6aad5ebfa734ae975375a6f0b33ab1ac023e"
     },
     {
       "path": "backend/app/harness/guards/__init__.py",
@@ -351,7 +351,7 @@
     },
     {
       "path": "backend/app/harness/llm.py",
-      "canonical_sha256": "aa9d9f0a1baf9e6063d3e3861ad9390395b4346bb892262c2f398354d68305b5"
+      "canonical_sha256": "cf30650a6a24ed9449613a962b330a19d977ed6544424a1dd1d6de3fb9e5d040"
     },
     {
       "path": "backend/app/harness/loop.py",
@@ -503,7 +503,7 @@
     },
     {
       "path": "backend/app/harness/trace_db.py",
-      "canonical_sha256": "f7830c3e9fcde30245e30ce745c9673596d8219f4dc50b265bc0c2ce38e0eead"
+      "canonical_sha256": "b10bfc965642bcc60612d468af34e7b99c697e09c29f9fb570bf3b63ba25ea63"
     },
     {
       "path": "backend/app/integrations/__init__.py",
@@ -531,7 +531,7 @@
     },
     {
       "path": "backend/app/kb/chat_retrieval.py",
-      "canonical_sha256": "6f4225c46f4c77af5da5513e06e9ad4bd431514be1a5838902bcc7b897a98d37"
+      "canonical_sha256": "c488f73f85ec213a6147429486428d26291ce414867454e4a38a3a168cf57bb8"
     },
     {
       "path": "backend/app/kb/chunk_edit.py",
@@ -817,5 +817,6 @@
   },
   "batch_lock": ".zcode/tmp/td506/authorized-v1.lock",
   "report_version": "request-semantics-report-v1",
-  "note": "Candidate remains preparation snapshot; this approved executable identity is separate. Real execution follows independent implementation/readiness review."
+  "note": "Candidate remains preparation snapshot; this approved executable identity is separate. Real execution follows independent implementation/readiness review.",
+  "identity_update": "2026-12-11: merge main 2eae60e (via 91a4c13) removed 7 invalid noqa directives (comment-only) in 5 frozen sources and applied TD-504 v8 patches; the 5 source hashes updated. Executed batch identity snapshot: docs/evals/td506-v8-v1.freeze.executed.json (from ecb7fab). Behavior unchanged; not re-run."
 }

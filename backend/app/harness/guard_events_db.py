@@ -60,7 +60,7 @@ class GuardEventsDbSink:
                     )
                     await session.commit()
                 written += 1
-            except Exception as exc:  # noqa: BLE001——尽力落库：失败不中断回合
+            except Exception as exc:  # 尽力落库：失败不中断回合
                 logger.warning(
                     "护栏事件落库失败 rule=%s：%s.%s",
                     result.rule,

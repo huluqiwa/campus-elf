@@ -267,7 +267,7 @@ class ChatRetriever:
             source = RepositoryAudienceSource(session, tenant_id)
             try:
                 return await resolve_audience_tokens(source, user_id)
-            except Exception as exc:  # noqa: BLE001——解析异常=空集，细节只进日志
+            except Exception as exc:  # 解析异常=空集，细节只进日志
                 logger.warning(
                     "chat 人群解析失败（fail-closed 空集）：%s.%s",
                     type(exc).__module__,
