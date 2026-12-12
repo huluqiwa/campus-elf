@@ -6,6 +6,8 @@
 
 - **合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s、security pass；main push backend `48829919310` pass 47m43s、security pass）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s、security pass）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-506+507 #158 → `2555d90`；TD-495 #164 → `b2974d1`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并；TD-495 已由后续 #164 合并（`b2974d1`），合并栈清空，下一批为 TD-489 #150 / TD-448 #148 改基收口。
 
+- **模型配置（2026-12-12，TD-511，PR #167）**：本机 `.env` 里那一套 `TEMP_*`（key/base_url/model）现在同时供后端运行时、评估与请求诊断使用；development/test 启动时自动回填 `llm_*`，显式 `LLM_*`（部署/e2e 注入）优先，`TEMP_*` 缺项或出现在 staging/production 时启动即失败。10 槽位 key 池方案（TD-480）按用户指令放弃；变量名与语义不符的遗留登记 TD-512。
+
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：从 `d654077` 提取五主题安全续答契约与 Orchestrator 发布前引用完整性校验，四个 backend 文件与原提交逐字节一致，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s、Ruff/mypy、Bandit 1.9.4（Python 3.13）、alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s（首次 4 过 1 败已保留为稳定性缺口）。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5 与 `observe_only` 保持，A12/M4 未验收。
 
 **TD-507 协议表达整改（2026-12-09 实施、独立审查 PASS；2026-12-11 随 #158 → squash `2555d90`）**：显式 `route_v9` 重组安全/范围/终止结构与语义项说明，补齐合法输出示范；严格 schema/parser/工具匹配复用 v8，默认 v5 与 `observe_only` 不变，零真实模型调用。新增业务链与单元共 45 项增量（218 passed/62.20s 为含既有项口径，重叠不相加），新真实双租户业务 1 passed/51.68s，独立实施审查 0B/0M/0m PASS；表达改善的真实效果仍未验证，简报见 `docs/design-briefs/TD-507-route-protocol-consistency.md`。

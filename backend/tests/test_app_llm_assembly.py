@@ -70,6 +70,23 @@ def test_build_llm_port_configured_applies_a8_params() -> None:
     assert port._breaker._open_seconds == 30.0
 
 
+def test_build_llm_port_reads_single_temp_model_config() -> None:
+    """本机只维护一套 TEMP_*（TD-511）：回填后装配链直接可用，不要求重复写 LLM_*。"""
+
+    port = build_llm_port(
+        Settings(
+            _env_file=None,
+            app_env="development",
+            temp_api_key_1=FAKE_LLM_API_KEY,
+            temp_base_url="https://llm.test/v1",
+            temp_model="single-config-model",
+        )
+    )
+
+    assert isinstance(port, OpenAICompatLlm)
+    assert port._model == "single-config-model"
+
+
 def test_unconfigured_settings_build_none_port(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -78,6 +95,10 @@ def test_unconfigured_settings_build_none_port(
     monkeypatch.setenv("LLM_API_KEY", "")
     monkeypatch.setenv("LLM_BASE_URL", "")
     monkeypatch.setenv("LLM_MODEL", "")
+    # 本机 .env 只维护一套 TEMP_*（TD-511）；要模拟“什么都没配”，这些也必须置空。
+    monkeypatch.setenv("TEMP_API_KEY_1", "")
+    monkeypatch.setenv("TEMP_BASE_URL", "")
+    monkeypatch.setenv("TEMP_MODEL", "")
 
     app = create_app()
 

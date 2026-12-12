@@ -494,3 +494,118 @@ def test_chat_fusion_weights_must_sum_to_one() -> None:
             kb_chat_dense_weight=0.7,
             kb_chat_sparse_weight=0.7,
         )
+
+
+# ---------- 单套模型配置（TD-511：本机 .env 只有 TEMP_* 一套） ----------
+
+
+def _dev_single_model_settings(**overrides: object) -> Settings:
+    """构造只配 TEMP_* 一套的开发环境配置（不读真实 .env）。"""
+
+    base: dict[str, object] = {
+        "_env_file": None,
+        "app_env": "development",
+        "redis_url": "redis://127.0.0.1:6379/0",
+        "temp_api_key_1": "dev-single-key",
+        "temp_base_url": "https://llm.dev.invalid/v1",
+        "temp_model": "dev-single-model",
+    }
+    base.update(overrides)
+    return Settings(**base)  # type: ignore[arg-type]
+
+
+def test_dev_reads_single_temp_model_config() -> None:
+    """开发机只维护一套 TEMP_*：后端运行时直接回填 llm_*，无需再抄一份 LLM_*。"""
+
+    settings = _dev_single_model_settings()
+
+    assert settings.llm_api_key is not None
+    assert settings.llm_api_key.get_secret_value() == "dev-single-key"
+    assert settings.llm_base_url == "https://llm.dev.invalid/v1"
+    assert settings.llm_model == "dev-single-model"
+
+
+def test_temp_model_config_must_be_complete() -> None:
+    """TEMP_* 缺任意一项即 fail-fast，不允许半套配置。"""
+
+    redis = "redis://127.0.0.1:6379/0"
+    # 缺 key
+    with pytest.raises(ValidationError, match="TEMP_"):
+        Settings(
+            _env_file=None,
+            app_env="development",
+            redis_url=redis,
+            temp_base_url="https://llm.dev.invalid/v1",
+            temp_model="dev-single-model",
+        )
+    # 缺 base_url
+    with pytest.raises(ValidationError, match="TEMP_"):
+        Settings(
+            _env_file=None,
+            app_env="development",
+            redis_url=redis,
+            temp_api_key_1="dev-single-key",
+            temp_model="dev-single-model",
+        )
+    # 缺 model
+    with pytest.raises(ValidationError, match="TEMP_"):
+        Settings(
+            _env_file=None,
+            app_env="development",
+            redis_url=redis,
+            temp_api_key_1="dev-single-key",
+            temp_base_url="https://llm.dev.invalid/v1",
+        )
+
+
+def test_llm_config_wins_over_temp_when_both_present() -> None:
+    """两套并存时显式 LLM_* 优先（env/部署注入），TEMP_* 不覆盖它。"""
+
+    settings = Settings(
+        _env_file=None,
+        app_env="development",
+        redis_url="redis://127.0.0.1:6379/0",
+        llm_api_key="dev-llm-key",
+        llm_base_url="https://llm.dev.invalid/v1",
+        llm_model="dev-llm-model",
+        temp_api_key_1="dev-single-key",
+        temp_base_url="https://other.dev.invalid/v1",
+        temp_model="dev-single-model",
+    )
+
+    assert settings.llm_model == "dev-llm-model"
+    assert settings.llm_base_url == "https://llm.dev.invalid/v1"
+
+
+def test_non_dev_rejects_temp_model_config() -> None:
+    """staging/production 出现 TEMP_* ＝ 把开发端点带上线，启动即拦。"""
+
+    with pytest.raises(ValidationError, match="TEMP_"):
+        _staging_settings(
+            temp_api_key_1="dev-single-key",
+            temp_base_url="https://llm.dev.invalid/v1",
+            temp_model="dev-single-model",
+        )
+
+    with pytest.raises(ValidationError, match="TEMP_"):
+        _production_settings(
+            temp_api_key_1="dev-single-key",
+            temp_base_url="https://llm.dev.invalid/v1",
+            temp_model="dev-single-model",
+        )
+
+
+def test_temp_base_url_still_runs_url_hygiene() -> None:
+    """回填后仍走 LLM_BASE_URL 卫生校验：URL 带凭证直接拒绝。"""
+
+    with pytest.raises(ValidationError, match="LLM_BASE_URL"):
+        _dev_single_model_settings(temp_base_url="https://user:pass@llm.dev.invalid/v1")
+
+
+def test_no_model_config_stays_unconfigured() -> None:
+    """什么都没配（CI 常态）→ 仍是未配置，不报错、不联网。"""
+
+    settings = Settings(_env_file=None, redis_url="redis://127.0.0.1:6379/0")
+
+    assert settings.temp_api_key_1 is None
+    assert settings.llm_api_key is None
