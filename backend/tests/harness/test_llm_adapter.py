@@ -591,3 +591,151 @@ async def test_failures_do_not_log_key_or_provider_text(caplog: pytest.LogCaptur
     assert provider_text not in caplog.text
     assert "LLM_RATE_LIMITED" in caplog.text
     assert "429" in caplog.text
+
+
+# ---------- 模型候选链：主模型额度耗尽 → 降级模型 ----------
+
+BACKUP_MODEL = "backup-model"
+
+
+def quota_response(status: int = 402) -> httpx.Response:
+    """额度耗尽响应（402，或 429 + 明确的配额错误码）。"""
+
+    return httpx.Response(
+        status,
+        json={"error": {"message": "quota exhausted", "code": "insufficient_quota"}},
+    )
+
+
+def requested_models(scripted: _Scripted) -> list[str]:
+    """按调用顺序取出每次请求 payload 里的 model。"""
+
+    bodies = [json.loads(call.content) for call in scripted.calls]
+    return [str(body.get("model")) for body in bodies]
+
+
+async def test_complete_switches_model_on_quota_exhausted() -> None:
+    """402 额度耗尽：不浪费重试次数，直接换降级模型重发并成功。"""
+
+    async with scripted_adapter(
+        [quota_response(), httpx.Response(200, json=completion_json())],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        response = await adapter.complete(chat_request())
+
+    assert response.text == "回答文本"
+    assert requested_models(scripted) == [MODEL, BACKUP_MODEL]
+    assert adapter.model_name == BACKUP_MODEL
+
+
+async def test_complete_switches_model_on_rate_limited_quota_code() -> None:
+    """429 但错误码为 insufficient_quota：同样按额度耗尽处理（换模型，不退避重试）。"""
+
+    async with scripted_adapter(
+        [quota_response(429), httpx.Response(200, json=completion_json())],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        response = await adapter.complete(chat_request())
+
+    assert response.text == "回答文本"
+    assert requested_models(scripted) == [MODEL, BACKUP_MODEL]
+
+
+async def test_plain_rate_limit_retries_without_switching() -> None:
+    """429 无配额错误码＝瞬时限流：退避重试原模型，不切候选。"""
+
+    sleep = _SleepRecorder()
+    async with scripted_adapter(
+        [
+            httpx.Response(429, json={"error": {"message": "slow down"}}),
+            httpx.Response(429, json={"error": {"message": "slow down"}}),
+            httpx.Response(200, json=completion_json()),
+        ],
+        fallback_models=(BACKUP_MODEL,),
+        sleep=sleep,
+    ) as (adapter, scripted):
+        response = await adapter.complete(chat_request())
+
+    assert response.text == "回答文本"
+    assert requested_models(scripted) == [MODEL, MODEL, MODEL]
+    assert adapter.model_name == MODEL
+    assert sleep.durations == [0.5, 1.0]  # 0.5 * 2^0 / 0.5 * 2^1
+
+
+async def test_all_models_exhausted_raises_once_per_model() -> None:
+    """候选链全部额度耗尽：每个模型各试一次后失败，不无限循环。"""
+
+    async with scripted_adapter(
+        [quota_response(), quota_response()],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        with pytest.raises(LlmError) as excinfo:
+            await adapter.complete(chat_request())
+
+    assert excinfo.value.code is LlmErrorCode.PROVIDER_ERROR
+    assert excinfo.value.retryable is False
+    assert requested_models(scripted) == [MODEL, BACKUP_MODEL]
+
+
+async def test_stream_switches_model_before_first_delta() -> None:
+    """流式：首 delta 前额度耗尽可换模型；换后正常产出。"""
+
+    async with scripted_adapter(
+        [
+            quota_response(),
+            sse_response(
+                [
+                    sse_chunk(content="降级", finish_reason=None),
+                    sse_chunk(content="模型", finish_reason="stop"),
+                    SSE_DONE,
+                ]
+            ),
+        ],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        events = [event async for event in adapter.stream(chat_request())]
+
+    text = "".join(event.text_delta or "" for event in events if event.kind == "delta")
+    assert text == "降级模型"
+    assert requested_models(scripted) == [MODEL, BACKUP_MODEL]
+
+
+async def test_stream_after_delta_never_switches() -> None:
+    """已产出 delta 后中断：不换模型、不重试（避免重复内容）。"""
+
+    async with scripted_adapter(
+        [
+            sse_streaming_response(
+                [
+                    sse_chunk(content="部分", finish_reason=None),
+                    httpx.ReadError("断了"),
+                ]
+            )
+        ],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        chunks: list[LlmStreamEvent] = []
+        with pytest.raises(LlmError):
+            async for event in adapter.stream(chat_request()):
+                chunks.append(event)
+
+    assert requested_models(scripted) == [MODEL]
+    assert adapter.model_name == MODEL
+
+
+async def test_explicit_request_model_never_switches() -> None:
+    """请求显式指定 model 时不走候选链（调用方意图优先）。"""
+
+    request = LlmRequest(
+        messages=[{"role": "user", "content": "你好"}],
+        model="pinned-model",
+    )
+    async with scripted_adapter(
+        [quota_response()],
+        fallback_models=(BACKUP_MODEL,),
+    ) as (adapter, scripted):
+        with pytest.raises(LlmError):
+            await adapter.complete(request)
+
+    assert requested_models(scripted) == ["pinned-model"]
+    assert adapter.model_name == MODEL

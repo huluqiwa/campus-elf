@@ -523,6 +523,29 @@ def test_dev_reads_single_temp_model_config() -> None:
     assert settings.llm_api_key.get_secret_value() == "dev-single-key"
     assert settings.llm_base_url == "https://llm.dev.invalid/v1"
     assert settings.llm_model == "dev-single-model"
+    assert settings.llm_fallback_models == ""
+
+
+def test_dev_two_models_build_ordered_fallback_chain() -> None:
+    """TEMP_MODEL_1 为主、TEMP_MODEL_2 为额度耗尽后的降级候选（同一 key/url）。"""
+
+    settings = _dev_single_model_settings(
+        temp_model_1="primary-model",
+        temp_model_2="backup-model",
+        temp_model="primary-model",  # 历史单值＝1 号的重复，去重后不占候选位
+    )
+
+    assert settings.llm_model == "primary-model"
+    assert settings.llm_fallback_models == "backup-model"
+
+
+def test_temp_model_1_alone_is_enough_without_legacy_alias() -> None:
+    """只写编号变量（无历史 TEMP_MODEL）同样成立：主模型可用、无降级候选。"""
+
+    settings = _dev_single_model_settings(temp_model=None, temp_model_1="only-model")
+
+    assert settings.llm_model == "only-model"
+    assert settings.llm_fallback_models == ""
 
 
 def test_temp_model_config_must_be_complete() -> None:

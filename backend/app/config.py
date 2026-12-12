@@ -228,6 +228,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_base_url: str | None = None
     llm_model: str | None = None
+    # 模型候选链（逗号分隔，主模型之后的降级候选）：主模型额度耗尽（402 / 429
+    # 且错误码明确为配额类）时依次顶上，共用同一 key/base_url（见 harness/llm.py）。
+    llm_fallback_models: str = ""
     llm_temperature: float | None = Field(default=None, ge=0, le=2)
     llm_max_tokens: int | None = Field(default=None, ge=1)
     # A8 映射：连接 5s / 首 token 15s；回合级 30s 总预算由 Loop 层承担（简报 D4）。
@@ -246,11 +249,15 @@ class Settings(BaseSettings):
     llm_retry_backoff_seconds: float = Field(default=0.5, gt=0, le=30)
 
     # ---------- 本机单套模型配置（TD-511：.env 只有这一套，全部组件共用） ----------
-    # 这三个字段只用于 development/test：开发机在 `.env` 里只维护一份模型配置
-    # （历史变量名 TEMP_*，与评估/诊断共用），后端启动时回填上面的 LLM_*。
+    # 只用于 development/test：开发机在 `.env` 里只维护一份模型配置（历史变量名
+    # TEMP_*，与评估/诊断共用），后端启动时回填上面的 LLM_*。
+    # `TEMP_MODEL_1` 是主模型，`TEMP_MODEL_2` 是主模型**额度用完后**的降级候选；
+    # 旧的单值 `TEMP_MODEL` 仅作兼容（等价于主模型，历史值重复）。
     # staging/production 出现任何 TEMP_* 都在启动时被拒绝，防止开发端点带上线。
     temp_api_key_1: SecretStr | None = None
     temp_base_url: str | None = None
+    temp_model_1: str | None = None
+    temp_model_2: str | None = None
     temp_model: str | None = None
 
     def kb_parser_tiers(self) -> list[str]:
@@ -298,8 +305,12 @@ class Settings(BaseSettings):
         """development/test 用 `.env` 里那一套 TEMP_* 回填 LLM_*（TD-511）。
 
         本机只维护一份模型配置，后端、评估与诊断共用同一套值；部署环境必须显式
-        使用 LLM_*。这里对三件事 fail-fast：半套 TEMP_*、非开发环境出现 TEMP_*、
-        回填后仍不成组；显式 LLM_* 已存在时优先，TEMP_* 不覆盖它。全部缺省时保持
+        使用 LLM_*。模型按 ``TEMP_MODEL_1`` → ``TEMP_MODEL_2`` → 兼容单值
+        ``TEMP_MODEL`` 的顺序组成候选链：第一个是主模型，其余在主模型额度耗尽时
+        顶上（同一把 key / base_url），落在 ``LLM_*`` 的 model / fallback 上。
+
+        这里对四件事 fail-fast：半套 TEMP_*、非开发环境出现 TEMP_*、回填后仍不成组、
+        候选链为空；显式 LLM_* 已存在时优先，TEMP_* 不覆盖它。全部缺省时保持
         「模型未配置」，由对话链路调用期 fail-closed。
         """
 
@@ -307,8 +318,13 @@ class Settings(BaseSettings):
         has_key = key is not None and bool(key.get_secret_value().strip())
         # strip 判空与 LLM_* 成组校验同口径：空白串不算已配置。
         has_base_url = bool((self.temp_base_url or "").strip())
-        has_model = bool((self.temp_model or "").strip())
-        parts = (has_key, has_base_url, has_model)
+        # 有序去重：主模型 → 降级候选 → 兼容单值；空白与重复项丢弃。
+        models: list[str] = []
+        for name in (self.temp_model_1, self.temp_model_2, self.temp_model):
+            clean = (name or "").strip()
+            if clean and clean not in models:
+                models.append(clean)
+        parts = (has_key, has_base_url, bool(models))
         if not any(parts):
             return self
         if self.app_env not in {"development", "test"}:
@@ -318,13 +334,14 @@ class Settings(BaseSettings):
             )
         if not all(parts):
             raise ValueError(
-                "TEMP_* 模型配置必须成组出现：TEMP_API_KEY_1 / TEMP_BASE_URL / TEMP_MODEL "
-                "要么全部缺省（模型未配置），要么全部提供"
+                "TEMP_* 模型配置必须成组出现：TEMP_API_KEY_1 / TEMP_BASE_URL / "
+                "TEMP_MODEL_1（可再加 TEMP_MODEL_2 作降级候选）"
+                "要么全部缺省（模型未配置），要么 key、url 与至少一个模型都提供"
             )
         llm_key = self.llm_api_key
         llm_has_key = llm_key is not None and bool(llm_key.get_secret_value().strip())
         llm_has_other = bool((self.llm_base_url or "").strip()) or bool(
-            (self.llm_model or "").strip()
+            (self.llm_model or "").strip() or (self.llm_fallback_models or "").strip()
         )
         if llm_has_key or llm_has_other:
             # LLM_* 优先于 TEMP_*：保留给部署环境与 e2e 的显式注入（env 覆盖 .env），
@@ -332,7 +349,8 @@ class Settings(BaseSettings):
             return self
         self.llm_api_key = self.temp_api_key_1
         self.llm_base_url = (self.temp_base_url or "").strip()
-        self.llm_model = (self.temp_model or "").strip()
+        self.llm_model = models[0]
+        self.llm_fallback_models = ",".join(models[1:])
         return self
 
     def _validate_llm_config(self) -> None:
