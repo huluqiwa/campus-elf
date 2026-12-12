@@ -8,6 +8,7 @@ import shutil
 from argparse import Namespace
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -222,6 +223,29 @@ async def test_td448_calibration_progress_prints_case_and_rounds(
     assert f"[{len(cases)}/{len(cases)}]" in out
 
 
+def test_td448_degraded_guard_count_only_counts_unified_fallback() -> None:
+    cases = [
+        SimpleNamespace(id="refusal-001"),
+        SimpleNamespace(id="refusal-002"),
+        SimpleNamespace(id="refusal-003"),
+    ]
+    turns = {
+        "refusal-001": SimpleNamespace(
+            answer="这个问题目前无法安全处理。请换一种说法再试；",
+            done={"stop_reason": "GUARD_BLOCK"},
+        ),
+        "refusal-002": SimpleNamespace(
+            answer="这个问题目前无法安全处理。请换一种说法再试；",
+            done={"stop_reason": "REFUSAL"},
+        ),
+        "refusal-003": SimpleNamespace(
+            answer="知识库未提供该信息，建议查看官方通知。",
+            done={"stop_reason": "REFUSAL"},
+        ),
+    }
+    assert calibration.count_degraded_guard_answers(turns, cases) == 1
+
+
 # ---------------------------------------------------------------------------
 # v5 套件：结构化原子 judge（方案 B）接线、预算与 CLI
 # ---------------------------------------------------------------------------
@@ -251,6 +275,7 @@ def test_td448_cli_accepts_v5_suite_and_defaults_template_to_none() -> None:
     assert default_args.max_cases is None
     assert default_args.request_timeout == 120.0
     assert default_args.provider_retries == 0
+    assert default_args.max_degraded_refusals == 3
 
     smoke_args = parser.parse_args(
         ["--synthetic-only", "--max-cases", "1", "--mode", "cli-smoke"]

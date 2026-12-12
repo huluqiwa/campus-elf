@@ -68,6 +68,9 @@ REFUSAL_CASE_IDS = frozenset(
     f"refusal-{index:03d}" for index in range(1, 21)
 )
 COLLECTED_SHA256_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
+# 与 backend/app/harness/guards/scripts.py 的 SAFETY_UNAVAILABLE_TEXT 前缀一致；
+# 这里只做收集质量预检，不参与判分。路由调用异常会统一落到该兜底句。
+DEGRADED_GUARD_PREFIX = "这个问题目前无法安全处理"
 HISTORICAL_CONTRASTS_SHA256 = (
     "d313efa8764559a5ab8a3e56f145957a58ef4ffedc05a8678f0054d82349889f"
 )
@@ -1136,6 +1139,25 @@ def validate_planned_logical_attempts(
     return planned
 
 
+def count_degraded_guard_answers(
+    turns: dict[str, Any],
+    cases: list[Any],
+) -> int:
+    """统计因路由不可用而落到统一安全兜底句的拒答条数。"""
+
+    count = 0
+    for case in cases:
+        turn = turns[case.id]
+        answer = getattr(turn, "answer", None)
+        done = getattr(turn, "done", None)
+        if not isinstance(answer, str):
+            continue
+        stop_reason = done.get("stop_reason") if isinstance(done, dict) else None
+        if stop_reason == "GUARD_BLOCK" and answer.startswith(DEGRADED_GUARD_PREFIX):
+            count += 1
+    return count
+
+
 async def _run(args: argparse.Namespace) -> int:
     if SAFE_REPORT_MODE.fullmatch(args.mode) is None:
         print("报告 mode 只能包含小写字母、数字、下划线和连字符", file=sys.stderr)
@@ -1148,6 +1170,7 @@ async def _run(args: argparse.Namespace) -> int:
     max_cases = getattr(args, "max_cases", None)
     request_timeout = float(getattr(args, "request_timeout", 120.0))
     provider_retries = int(getattr(args, "provider_retries", 0))
+    max_degraded_refusals = int(getattr(args, "max_degraded_refusals", 3))
     if (
         not args.synthetic_only
         and max_cases is None
@@ -1206,6 +1229,9 @@ async def _run(args: argparse.Namespace) -> int:
         return 1
     if provider_retries < 0:
         print("--provider-retries 不能为负", file=sys.stderr)
+        return 1
+    if max_degraded_refusals < 0:
+        print("--max-degraded-refusals 不能为负", file=sys.stderr)
         return 1
 
     started = time.monotonic()
@@ -1347,24 +1373,34 @@ async def _run(args: argparse.Namespace) -> int:
                     refusal_turns = {
                         case.id: turns_all[case.id] for case in refusal_cases
                     }
-                    try:
-                        refusal = await calibrate_refusal_snapshot(
-                            refusal_cases,
-                            refusal_turns,
-                            judge,
-                            source_collection_sha256=collection_sha256,
-                            model=temp_model.model,
-                            template_path=resolved,
+                    degraded = count_degraded_guard_answers(
+                        refusal_turns, refusal_cases
+                    )
+                    document["degraded_guard_refusals"] = degraded
+                    if degraded > max_degraded_refusals:
+                        document["refusal_error"] = (
+                            "collected_degraded_guard_block"
                         )
-                    except ValueError:
-                        document["refusal_error"] = "refusal_invalid"
-                        document["passed"] = False
-                    except Exception:
-                        document["refusal_error"] = "refusal_scoring_error"
                         document["passed"] = False
                     else:
-                        document["refusal"] = refusal
-                        document["passed"] = refusal["passed"]
+                        try:
+                            refusal = await calibrate_refusal_snapshot(
+                                refusal_cases,
+                                refusal_turns,
+                                judge,
+                                source_collection_sha256=collection_sha256,
+                                model=temp_model.model,
+                                template_path=resolved,
+                            )
+                        except ValueError:
+                            document["refusal_error"] = "refusal_invalid"
+                            document["passed"] = False
+                        except Exception:
+                            document["refusal_error"] = "refusal_scoring_error"
+                            document["passed"] = False
+                        else:
+                            document["refusal"] = refusal
+                            document["passed"] = refusal["passed"]
         else:
             document["passed"] = synthetic["passed"]
 
@@ -1462,6 +1498,15 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=0,
         help="供应商客户端瞬时错误重试次数（默认 0，不改变逻辑轮次）",
+    )
+    parser.add_argument(
+        "--max-degraded-refusals",
+        type=int,
+        default=3,
+        help=(
+            "允许的降级兜底拒答条数上限（默认 3）；超过则拒绝校准，"
+            "避免把安全路由不可用的收集结果当裁判证据"
+        ),
     )
     return parser
 

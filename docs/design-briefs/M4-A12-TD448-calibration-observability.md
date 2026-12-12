@@ -11,6 +11,7 @@
 5. 报告新增 `case_limit` 字段；有冒烟限制时明确标记，不能把子集当完整校准。
 6. 新增 `--request-timeout`（默认 120 秒）与 `--provider-retries`（默认 0）：2026-12-12 完整重跑在持续请求下多次 120 秒超时（transport），需要可调超时与瞬时重试；重试只作用于供应商 HTTP 层，不增加逻辑轮次。
 7. 报告记录 `request_timeout_s` 与 `provider_max_retries`，复现时参数可追溯。
+8. 收集质量预检：统计 `stop_reason=GUARD_BLOCK` 且回答以“这个问题目前无法安全处理”开头的拒答条数；超过 `--max-degraded-refusals`（默认 3）即以 `collected_degraded_guard_block` 拒绝校准，不消耗 100 次评分。2026-12-05 快照实测 17/20 属此类，根源是安全路由调用异常触发的统一兜底，不是裁判口径。
 
 ## 2. 候选方案
 
