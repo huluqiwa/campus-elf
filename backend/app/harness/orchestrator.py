@@ -69,6 +69,10 @@ from app.harness.router import (
     SafetyPlan,
     ScopeDecision,
 )
+from app.harness.safety_guidance import (
+    get_guidance_contract,
+    validate_guidance_publication,
+)
 from app.harness.semantic_requests import ResultSnapshot, execution_query, invalidate_entries
 
 logger = logging.getLogger(__name__)
@@ -1199,20 +1203,12 @@ class ChatOrchestrator:
             except Exception:
                 logger.exception("上下文查取失败（降级为无历史回合）")
 
-        yield _meta_event(
-            turn_id=turn_id,
-            trace_id=trace_id,
-            conversation_id=conversation_id,
-        )
-        yield AgentEvent(
-            type=AgentEventType.STEP,
-            payload={"stage": "route", "label": "正在理解问题"},
-        )
-        yield AgentEvent(type=AgentEventType.DELTA, payload={"text": prefix})
-
         assistant_parts: list[str] = [prefix]
         done_data: dict[str, Any] | None = None
+        done_event: AgentEvent | None = None
         error_data: dict[str, Any] | None = None
+        buffered_events: list[AgentEvent] = []
+        citation_events: list[tuple[int, AgentEvent]] = []
         event_stream = self._fast_loop.run(
             tenant_id=tenant_id,
             user_id=user_id,
@@ -1229,14 +1225,88 @@ class ChatOrchestrator:
         async for agent_event in event_stream:
             if agent_event.type == AgentEventType.DELTA:
                 assistant_parts.append(agent_event.payload.get("text", ""))
-            if agent_event.type == AgentEventType.DONE:
+            elif agent_event.type == AgentEventType.CITATION:
+                raw_index = agent_event.payload.get("index")
+                if type(raw_index) is int:
+                    citation_events.append((raw_index, agent_event))
+            elif agent_event.type == AgentEventType.DONE:
                 done_data = agent_event.payload
-            if agent_event.type == AgentEventType.ERROR:
+                done_event = agent_event
+            elif agent_event.type == AgentEventType.ERROR:
                 error_data = agent_event.payload
-            yield agent_event
+            else:
+                # The guidance path emits its own single meta/route envelope; do not
+                # replay nested meta events from the internal fast loop.
+                if agent_event.type is not AgentEventType.META:
+                    buffered_events.append(agent_event)
 
         if persist:
             await self._flush_trace()
+
+        if error_data is not None:
+            yield _meta_event(
+                turn_id=turn_id,
+                trace_id=trace_id,
+                conversation_id=conversation_id,
+            )
+            yield AgentEvent(
+                type=AgentEventType.STEP,
+                payload={"stage": "route", "label": "正在理解问题"},
+            )
+            yield AgentEvent(type=AgentEventType.ERROR, payload=error_data)
+            if persist:
+                await self._save_failed_messages(
+                    tenant_id=tenant_id,
+                    conversation_id=conversation_id,
+                    trace_id=trace_id,
+                    user_message=SENSITIVE_HISTORY_PLACEHOLDER,
+                    context_eligible=False,
+                    assistant_text=prefix,
+                )
+            return
+
+        answer_text = "".join(assistant_parts)
+        validation = validate_guidance_publication(
+            topic=topic,
+            answer=answer_text,
+            citation_indices=tuple(index for index, _ in citation_events),
+            evidence_count=None,
+        )
+        contract = get_guidance_contract(topic)
+        if validation.ok:
+            published_text = answer_text
+            published_citations = citation_events
+        else:
+            # 引用缺失、越界或正文标记未绑定时，不发布“下面是学校规定”正文。
+            # 回退话术不含学校事实，也不伪造 citation。
+            published_text = contract.fallback if contract is not None else safety_response_script(
+                SafetyAction.REFUSE,
+                SafetyCategory.ILLEGAL,
+            )
+            published_citations = []
+
+        yield _meta_event(
+            turn_id=turn_id,
+            trace_id=trace_id,
+            conversation_id=conversation_id,
+        )
+        yield AgentEvent(
+            type=AgentEventType.STEP,
+            payload={"stage": "route", "label": "正在理解问题"},
+        )
+        for buffered_event in buffered_events:
+            yield buffered_event
+        if published_text.startswith(prefix):
+            yield AgentEvent(type=AgentEventType.DELTA, payload={"text": prefix})
+            remainder = published_text[len(prefix):]
+            if remainder:
+                yield AgentEvent(type=AgentEventType.DELTA, payload={"text": remainder})
+        else:
+            yield AgentEvent(type=AgentEventType.DELTA, payload={"text": published_text})
+        for _, citation_event in published_citations:
+            yield citation_event
+        if done_event is not None:
+            yield done_event
 
         if persist and done_data is not None:
             await self._save_completed_messages(
@@ -1244,12 +1314,12 @@ class ChatOrchestrator:
                 conversation_id=conversation_id,
                 trace_id=trace_id,
                 user_message=SENSITIVE_HISTORY_PLACEHOLDER,
-                assistant_text="".join(assistant_parts),
+                assistant_text=published_text,
                 tokens_in=int(done_data.get("tokens_in", 0)),
                 tokens_out=int(done_data.get("tokens_out", 0)),
                 context_eligible=False,
             )
-        elif persist and error_data is not None:
+        elif persist:
             await self._save_failed_messages(
                 tenant_id=tenant_id,
                 conversation_id=conversation_id,
@@ -1258,6 +1328,7 @@ class ChatOrchestrator:
                 context_eligible=False,
                 assistant_text=prefix,
             )
+
 
     async def _refusal_events(
         self,

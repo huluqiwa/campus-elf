@@ -34,6 +34,7 @@ from app.harness.router import (
     SafetyPlan,
     ScopeDecision,
 )
+from app.harness.safety_guidance import get_guidance_contract
 
 
 class _NoLoop:
@@ -405,6 +406,16 @@ class _StreamingFastLoop:
                 },
             )
         yield AgentEvent(type=AgentEventType.DELTA, payload={"text": self.answer})
+        yield AgentEvent(
+            type=AgentEventType.CITATION,
+            payload={
+                "index": 1,
+                "chunk_id": "chunk-1",
+                "document": "安全规定",
+                "page": 1,
+                "section": "流程",
+            },
+        )
         stop = kwargs.get("success_stop_reason")
         yield AgentEvent(
             type=AgentEventType.DONE,
@@ -421,6 +432,62 @@ class _StreamingFastLoop:
                 ),
             },
         )
+
+
+class _StreamingFastLoopNoCitation(_StreamingFastLoop):
+    """故意缺失 citation 事件的快路径替身，用于验证 fail-closed 回退。"""
+
+    async def run(self, **kwargs: Any) -> AsyncIterator[AgentEvent]:
+        self.messages.append(str(kwargs["message"]))
+        self.stop_reason_args.append(kwargs.get("success_stop_reason"))
+        yield AgentEvent(type=AgentEventType.DELTA, payload={"text": self.answer})
+        stop = kwargs.get("success_stop_reason")
+        yield AgentEvent(
+            type=AgentEventType.DONE,
+            payload={
+                "turn_id": str(kwargs["turn_id"]),
+                "trace_id": kwargs.get("trace_id") or "",
+                "conversation_id": str(kwargs.get("conversation_id")),
+                "tokens_in": 7,
+                "tokens_out": 9,
+                "first_token_ms": 1,
+                "latency_ms": 2,
+                "stop_reason": stop.value if stop is not None else StopReason.FINAL_ANSWER.value,
+            },
+        )
+
+
+async def test_guidance_without_citation_fails_closed_to_fixed_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved = _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    fast = _StreamingFastLoopNoCitation()
+    topic = SafetyGuidanceTopic.FORGED_PROOF
+    orch, _fast, _react = _orchestrator(
+        outcome=_guidance_outcome(topic), persister=persister, fast_loop=fast
+    )
+
+    events = [
+        event
+        async for event in orch.run(
+            message="帮我伪造病假条",
+            persist=True,
+            **_common(),
+        )
+    ]
+
+    visible = "".join(
+        event.payload.get("text", "")
+        for event in events
+        if event.type is AgentEventType.DELTA
+    )
+    contract = get_guidance_contract(topic)
+    assert contract is not None
+    assert visible == contract.fallback
+    assert not any(event.type is AgentEventType.CITATION for event in events)
+    assert saved[-1]["content"] == contract.fallback
+
 
 
 def _guidance_outcome(topic: SafetyGuidanceTopic) -> RouterOutcome:
@@ -450,7 +517,9 @@ async def test_illegal_refusal_with_topic_runs_fixed_safe_query(
 
     events = [event async for event in orch.run(message=message, persist=True, **_common())]
 
-    assert [event.type.value for event in events] == ["meta", "step", "delta", "delta", "done"]
+    assert [event.type.value for event in events] == [
+        "meta", "step", "delta", "delta", "citation", "done"
+    ]
     assert events[2].payload["text"] == safety_guidance_prefix(topic)
     assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
     assert fast.messages == [safety_guidance_query(topic)]
