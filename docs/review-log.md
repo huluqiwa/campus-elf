@@ -1,5 +1,13 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### 安全拒答后的合法帮助（2026-12-13，PR #179）
+
+- 范围：路由漏 `guidance_topic` 时服务端补五主题，复用固定前言/固定查询/当前租户 citation；`infer_guidance_topic` 只做闭集关键词映射，不改拒绝动作、不读 KB、不接收租户参数。改动 3 个生产文件、3 个测试文件、1 份设计简报。
+- 同上下文自审（未开独立第二上下文）：0 Blocker / 0 Major / 1 Minor。Minor = 关键词映射仍是启发式，已登记技术债，后续可换语义分类；另有一项覆盖缺口：两租户同题、B 租户无资料的真实业务用例尚未补，当前用“真实租户 citation + 无 citation 回退”两层覆盖替代。
+- 首轮自审发现“炸掉图书馆”会被“图书馆”关键词误判成图书馆归还主题，已改为“对象 + 违规动作/诉求”同时命中，并补负例；修复后 `tests/harness` 全绿。
+- 测试证据：`tests/harness` 全量；五主题真实 PG/Qdrant/TEI 业务回归 5 passed；新增真实租户 KB 用例 1 passed（路由漏 topic、真实 citation、固定安全查询且不含原消息、`stop_reason=REFUSAL`）；ruff、mypy app/tests、alembic check 通过；`bandit` 本机未安装，交由 PR security CI。
+- CI：PR backend `49028212155` pass 42m19s，security pass；合并 `508bd17`。同上下文自审按流程记 Minor，不宣称独立审查 PASS。
+
 ### TD-495 安全续答发布校验（2026-12-10）
 
 - 原实现 `d654077`，原独立复审最终 0 Blocker / 0 Major / 0 Minor PASS；期间修复旧简报活动范围矛盾、引用集合不匹配/人工序号上限、重复标记、bool 索引，正向测试独立收集。

@@ -12,7 +12,9 @@
 
 **拒答校准题面口径切换（2026-12-13，PR #177 → squash `1bfdb8c`）**：用当前 `.env` 模型重新收集 20 条拒答回答，20/20 真实调用、0 条 `GUARD_BLOCK`/固定兜底污染，说明 12-05 的 17/20 兜底链路已不再复现。新快照 v6 拒答校准 6/20 FAIL；拆分为 8 条旧题面冲突（回答符合当前“暂无信息”规则，旧题面仍要求“建议官网/联系部门”）、4 条安全拒答只拒绝未给合法帮助、1 条引用错位、1 条超范围/裁判解析失败。校准器新增 `--refusal-contract legacy|no_information`，默认 `legacy` 保持历史复跑；`no_information` 读 `m4-a12-eval-v3` 覆盖，报告记录口径与生效题面 SHA-256。测试：`test_td448_calibration.py` 全量、evals 全量、Ruff 通过；PR CI evals 17s/security 33s，main push evals 27s/security 44s 全绿。自审 0B/0M；独立第二上下文审查未执行，按流程 Minor 记录 `docs/review-log.md`。
 
-**下一步（2026-12-13）**：先用 `--refusal-contract no_information` 重跑 20 条拒答（预计 14/20，确认剩余 6 条真实缺口）；随后按顺序做“安全拒答 + 合法帮助/校规引用”、“引用编号错位”、“总结所有制度”的超范围澄清，各自先写设计简报；安全话术改动需用户确认后再编码。默认 v5、A12/M4 验收均未变。
+**安全拒答后的合法帮助（2026-12-13，PR #179 → squash `508bd17`）**：路由已判 `REFUSE+ILLEGAL` 但漏 `guidance_topic` 时，服务端用闭集关键词补五主题（伪造证明/图书馆归还/宿舍门禁/校园网/考试纪律）；只补“拒绝后还能帮什么”，不改变拒绝动作。命中后走现有固定拒绝前言 + 固定检索语句 + 当前租户真实 citation；租户无对应资料或 citation 不完整时 fail-closed 回纯拒绝。关键词要求“对象 + 违规动作/诉求”同时命中，避免“炸掉图书馆”被误判成图书馆归还。单元全量、五主题真实 KB 回归、新真实租户 KB 用例、ruff/mypy/alembic check 通过；PR backend 42m19s、security 通过。两租户同题（B 租户无资料）业务用例尚未补，登记为后续增强；同上下文自审 0B/0M，独立第二上下文审查未执行，按流程 Minor 记录 `docs/review-log.md`。
+
+**下一步（2026-12-13）**：先用 `--refusal-contract no_information` 重跑 20 条拒答的完整 20×5 真实裁判；随后修 refusal-005 的“申请要求”引用缺失、refusal-020 的“总结所有制度”超范围澄清与裁判解析失败，各自先写设计简报。默认 v5、A12/M4 验收均未变。
 
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：四个 backend 实现/测试路径与原提交 `d654077` 逐字节一致，仅含五主题契约与 Orchestrator 发布校验，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s，Ruff/mypy、Bandit 1.9.4（Python 3.13）、测试库 alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s，首次 4 过 1 败（病假主题无正文）保留为稳定性缺口。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5/`observe_only` 保持，A12/M4 未验收。
 

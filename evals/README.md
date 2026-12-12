@@ -112,7 +112,7 @@ evals/
 # 1) 导出配置（仓库根；不回显密钥）
 export NO_PROXY="127.0.0.1,localhost,::1,*" no_proxy="127.0.0.1,localhost,::1,*"
 set -a && . ./.env && set +a
-export E2E_LLM_API_KEY="$TEMP_API_KEY_1" E2E_LLM_BASE_URL="$TEMP_BASE_URL" E2E_LLM_MODEL="$TEMP_MODEL"
+export E2E_LLM_API_KEY="$TEMP_API_KEY_1" E2E_LLM_BASE_URL="$TEMP_BASE_URL" E2E_LLM_MODEL="${TEMP_MODEL_1:-$TEMP_MODEL}"
 # 2) 起真后端栈 + 种子账号（仅重置测试数据）
 bash scripts/e2e-stack.sh up
 # 3) 跑批（evals/ 内）
@@ -126,11 +126,10 @@ uv run python -u -m campus_elf_evals.qa_runner --full --score-only --collected "
 - **种子**：runner 自动把 `fixtures/sample_kb.md` 按 8 个 `##` 章节拆成 8 份文档，走
   上传→审批→ACL(all)→构建→测试集→TEST_PASSED→发布（移植全栈链⑤）；幂等——同标题已发布则跳过。
   账号读 `deploy/.e2e-accounts.json`（git 忽略）；重置栈后需重跑种子。
-- **临时模型池**：`--score-only` 的 judge 及 Ragas 共用同一临时 OpenAI 兼容客户端；按
-  `TEMP_API_KEY_1..10` 顺序取非空槽位，只有凭证失效或余额/额度耗尽才切换到下一槽位；普通
+- **临时模型配置**：`--score-only` 的 judge 及 Ragas 共用同一临时 OpenAI 兼容客户端；为兼容历史配置，按
+  `TEMP_API_KEY_1..10` 顺序取非空槽位（本机当前只有 `TEMP_API_KEY_1`），普通
   限流、超时和 5xx 不切换。额度识别同时检查状态码、异常文本和结构化 provider body；测试默认
-  禁止读取仓库根 `.env`，必须显式注入假配置，避免失败输出泄漏真实 key。e2e 后端收集答案时使用槽位 1，若该槽位余额耗尽，将
-  `E2E_LLM_API_KEY` 改为下一个临时槽位后重启测试栈。
+  禁止读取仓库根 `.env`，必须显式注入假配置，避免失败输出泄漏真实 key。**模型级降级（`TEMP_MODEL_1`→`TEMP_MODEL_2`）目前只在后端运行时接入，评估/诊断侧尚未接入**；评估报告仍绑定单一模型身份，不能把后端降级后的回答当成同一模型成绩。e2e 后端收集答案使用宿主导出的 `E2E_LLM_*`，这些值应从 `.env` 的 `TEMP_*` 派生（见下方命令）。
 - **收集/评分分离**：`--collect-only` 落 `reports/collected-*.json`；`--score-only` 读它重评，
   改 judge 口径不重花 answer 钱。
 - **faithfulness 评分完整性（TD-365）**：46 条 `kb_qa` + `citation` 应评用例逐条给显式状态（`scored` / `no_citations` / `incomplete_turn` / `context_unavailable` / `provider_error` / `invalid_value` / `metric_error` / `disabled` / `not_applicable`）。零引用、未完成回合、被引块取不到不重试；`provider_error` / `invalid_value` / `metric_error` 有界重试，`--faithfulness-attempts` 默认 3、硬上限 1..10。分母恒为 46，任一未评即「未定论/不达标」，缺失不当 0 分；成功子集均值仅作诊断。`--faithfulness-max-tokens` 给 ragas 结构化输出留 token 预算（默认 8192，缓解推理模型空 JSON）。
