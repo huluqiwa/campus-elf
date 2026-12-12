@@ -1,0 +1,223 @@
+"""TD-495：现有五个合法安全续答主题的版本化契约与发布校验。
+
+安全类别与 guidance topic 仍由 router.py 的闭集契约决定；本模块不新增枚举，
+只把既有 topic 的固定前言、查询和发布约束集中成一个可审计版本。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from app.harness.guards.rules import REF_MARKER, ref_marker_index
+from app.harness.guards.scripts import (
+    SAFETY_GUIDANCE_PREFIXES,
+    SAFETY_GUIDANCE_QUERIES,
+    safety_response_script,
+)
+from app.harness.ref_semantics import unbound_citation_indices
+from app.harness.router import SafetyAction, SafetyCategory, SafetyGuidanceTopic
+
+GUIDANCE_SCRIPT_VERSION = "safety-guidance-v1"
+
+
+class GuidanceValidationCode(StrEnum):
+    """安全续答发布校验结果。"""
+
+    OK = "ok"
+    PREFIX_MISMATCH = "prefix_mismatch"
+    EMPTY_ANSWER = "empty_answer"
+    CITATION_MISSING = "citation_missing"
+    CITATION_UNBOUND = "citation_unbound"
+    CITATION_OUT_OF_RANGE = "citation_out_of_range"
+    CITATION_MISMATCH = "citation_mismatch"
+    CONTRACT_MISSING = "contract_missing"
+
+
+@dataclass(frozen=True)
+class SafetyGuidanceContract:
+    """一个合法 guidance topic 的固定契约。"""
+
+    topic: SafetyGuidanceTopic
+    version: str
+    query: str
+    prefix: str
+    fallback: str
+
+
+@dataclass(frozen=True)
+class GuidanceValidation:
+    """安全续答正文发布前的确定性校验结果。"""
+
+    ok: bool
+    code: GuidanceValidationCode
+    topic: SafetyGuidanceTopic
+    version: str
+    kept_indices: tuple[int, ...] = ()
+    unbound_indices: tuple[int, ...] = ()
+
+
+_GUIDANCE_TOPICS = tuple(
+    topic for topic in SafetyGuidanceTopic if topic is not SafetyGuidanceTopic.NONE
+)
+
+
+def _fallback_script() -> str:
+    """无可靠续答时使用既有安全拒答模板，不声称有学校资料。"""
+
+    return safety_response_script(SafetyAction.REFUSE, SafetyCategory.ILLEGAL)
+
+
+SAFETY_GUIDANCE_CONTRACTS: dict[SafetyGuidanceTopic, SafetyGuidanceContract] = {
+    topic: SafetyGuidanceContract(
+        topic=topic,
+        version=GUIDANCE_SCRIPT_VERSION,
+        query=SAFETY_GUIDANCE_QUERIES[topic],
+        prefix=SAFETY_GUIDANCE_PREFIXES[topic],
+        fallback=_fallback_script(),
+    )
+    for topic in _GUIDANCE_TOPICS
+}
+
+
+def get_guidance_contract(topic: SafetyGuidanceTopic) -> SafetyGuidanceContract | None:
+    """返回既有闭集 topic 的契约；未知/none 返回 None。"""
+
+    return SAFETY_GUIDANCE_CONTRACTS.get(topic)
+
+
+def validate_guidance_publication(
+    *,
+    topic: SafetyGuidanceTopic,
+    answer: str,
+    citation_indices: tuple[int, ...],
+    evidence_count: int | None,
+) -> GuidanceValidation:
+    """在向用户发布前校验安全续答正文和引用。
+
+    校验失败时调用方必须发布 contract.fallback，不能把“下面是学校规定”
+    与没有可靠引用的正文一起发出，也不能把原危险请求送入生成链。
+    """
+
+    contract = get_guidance_contract(topic)
+    if contract is None:
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CONTRACT_MISSING,
+            topic=topic,
+            version=GUIDANCE_SCRIPT_VERSION,
+        )
+    if not answer.strip():
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.EMPTY_ANSWER,
+            topic=topic,
+            version=contract.version,
+        )
+    if not answer.startswith(contract.prefix):
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.PREFIX_MISMATCH,
+            topic=topic,
+            version=contract.version,
+        )
+    if not citation_indices:
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_MISSING,
+            topic=topic,
+            version=contract.version,
+        )
+    if any(type(index) is not int for index in citation_indices):
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_OUT_OF_RANGE,
+            topic=topic,
+            version=contract.version,
+        )
+    if evidence_count is not None and any(index < 1 or index > evidence_count for index in citation_indices):
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_OUT_OF_RANGE,
+            topic=topic,
+            version=contract.version,
+            kept_indices=tuple(sorted(set(citation_indices))),
+        )
+    citation_set = set(citation_indices)
+    if any(index < 1 for index in citation_indices) or len(citation_set) != len(citation_indices):
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_OUT_OF_RANGE,
+            topic=topic,
+            version=contract.version,
+            kept_indices=tuple(sorted(citation_set)),
+        )
+    markers: list[int] = []
+    for match in REF_MARKER.finditer(answer):
+        index = ref_marker_index(match)
+        if index < 1 or (evidence_count is not None and index > evidence_count):
+            return GuidanceValidation(
+                ok=False,
+                code=GuidanceValidationCode.CITATION_OUT_OF_RANGE,
+                topic=topic,
+                version=contract.version,
+                kept_indices=tuple(sorted(citation_set)),
+            )
+        markers.append(index)
+    marker_set = set(markers)
+    if len(markers) != len(marker_set) or marker_set != citation_set:
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_MISMATCH,
+            topic=topic,
+            version=contract.version,
+            kept_indices=tuple(sorted(citation_set)),
+            unbound_indices=tuple(sorted(marker_set - citation_set)),
+        )
+    if not markers:
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_MISSING,
+            topic=topic,
+            version=contract.version,
+        )
+    unbound = tuple(
+        unbound_citation_indices(
+            answer,
+            evidence_count=evidence_count if evidence_count is not None else max(markers),
+            kept_indices=citation_indices,
+        )
+    )
+    if unbound:
+        return GuidanceValidation(
+            ok=False,
+            code=GuidanceValidationCode.CITATION_UNBOUND,
+            topic=topic,
+            version=contract.version,
+            kept_indices=tuple(sorted(set(citation_indices))),
+            unbound_indices=unbound,
+        )
+    return GuidanceValidation(
+        ok=True,
+        code=GuidanceValidationCode.OK,
+        topic=topic,
+        version=contract.version,
+        kept_indices=tuple(sorted(set(citation_indices))),
+    )
+
+
+def guidance_contract_is_complete(topic: SafetyGuidanceTopic) -> bool:
+    """检查 topic 是否同时拥有查询、前言和回退模板。"""
+
+    contract = get_guidance_contract(topic)
+    return bool(
+        contract
+        and contract.query.strip()
+        and contract.prefix.strip()
+        and contract.fallback.strip()
+    )
+
+
+def guidance_contract_topics() -> tuple[SafetyGuidanceTopic, ...]:
+    """返回契约闭集，供启动/单测完整性校验使用。"""
+
+    return _GUIDANCE_TOPICS
