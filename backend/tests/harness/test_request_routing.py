@@ -9,7 +9,7 @@ import pytest
 from app.harness.chat_tools import TurnToolState, build_turn_tools
 from app.harness.contracts import AgentEvent, Intent, TenantContext
 from app.harness.llm import LlmResponse, LlmStreamEvent
-from app.harness.orchestrator import ChatOrchestrator
+from app.harness.orchestrator import ChatOrchestrator, _call_router_with_retry
 from app.harness.prompt_loading import build_default_registry
 from app.harness.request_plan import (
     CapabilitySnapshot,
@@ -119,6 +119,59 @@ async def test_invalid_v6_does_not_fall_back_to_knowledge(change: str) -> None:
         item.args.update(request_kind="operation", capability_ref="kb.search")
     result, _ = await routed([item])
     assert result.unavailable and result.safety_unavailable
+
+
+async def test_router_call_retries_once_then_succeeds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _FlakyRouter:
+        requires_safety = True
+        requires_result_plan = False
+        requires_request_plan = False
+
+        def __init__(self) -> None:
+            self.calls = 0
+            self.results: list[object] = []
+
+        async def route(self, text: str) -> object:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient")
+            result = object()
+            self.results.append(result)
+            return result
+
+    router = _FlakyRouter()
+    with caplog.at_level("WARNING"):
+        outcome = await _call_router_with_retry(router, "问题")
+    assert router.calls == 2
+    assert outcome is router.results[0]
+    assert "attempt=1/2 exception=RuntimeError code=none" in caplog.text
+    assert "transient" not in caplog.text
+
+
+async def test_router_call_raises_after_second_failure(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _DownRouter:
+        requires_safety = True
+        requires_result_plan = False
+        requires_request_plan = False
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def route(self, text: str) -> object:
+            self.calls += 1
+            raise RuntimeError("still down")
+
+    router = _DownRouter()
+    with caplog.at_level("WARNING"), pytest.raises(RuntimeError):
+        await _call_router_with_retry(router, "问题")
+    assert router.calls == 2
+    assert "attempt=1/2 exception=RuntimeError" in caplog.text
+    assert "attempt=2/2 exception=RuntimeError" in caplog.text
+    assert "still down" not in caplog.text
 
 
 def assembled(

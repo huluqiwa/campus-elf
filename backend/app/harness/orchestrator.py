@@ -13,7 +13,7 @@ import logging
 import unicodedata
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from app.core.metrics import record_guard_hit
@@ -178,6 +178,65 @@ def _guard_trace_record(
         error_code=error_code,
         spans=[],
     )
+
+
+async def _call_router_once(
+    router: Any,
+    safe_text: str,
+    *,
+    capabilities: CapabilitySnapshot = (),
+    result_capabilities: ResultSnapshot = (),
+) -> RouterOutcome:
+    """按路由器能力调用一次；异常交给上层统一记录与重试。"""
+
+    if getattr(router, "requires_result_plan", False):
+        return cast(
+            RouterOutcome,
+            await router.route(safe_text, result_capabilities=result_capabilities),
+        )
+    if getattr(router, "requires_request_plan", False):
+        return cast(
+            RouterOutcome,
+            await router.route(safe_text, capabilities=capabilities),
+        )
+    return cast(RouterOutcome, await router.route(safe_text))
+
+
+def _route_error_code(exc: Exception) -> str:
+    code = getattr(exc, "status_code", None)
+    if code is None:
+        code = getattr(exc, "code", None)
+    return str(code) if code is not None else "none"
+
+
+async def _call_router_with_retry(
+    router: Any,
+    safe_text: str,
+    *,
+    capabilities: CapabilitySnapshot = (),
+    result_capabilities: ResultSnapshot = (),
+) -> RouterOutcome:
+    """路由调用失败先重试一次；两次都失败才抛给 fail-closed 降级。"""
+
+    for attempt in (1, 2):
+        try:
+            return await _call_router_once(
+                router,
+                safe_text,
+                capabilities=capabilities,
+                result_capabilities=result_capabilities,
+            )
+        except Exception as exc:
+            logger.warning(
+                "路由调用失败 attempt=%d/2 exception=%s code=%s",
+                attempt,
+                type(exc).__name__,
+                _route_error_code(exc),
+            )
+            if attempt == 2:
+                raise
+            await asyncio.sleep(0.2)
+    raise RuntimeError("unreachable")
 
 
 class ChatOrchestrator:
@@ -507,14 +566,14 @@ class ChatOrchestrator:
         """调用 scope-aware router；协议或调用失败退化为无 scope 的单意图。"""
 
         try:
-            if getattr(self._router, "requires_result_plan", False):
-                outcome = await self._router.route(safe_text, result_capabilities=result_capabilities)
-            elif getattr(self._router, "requires_request_plan", False):
-                outcome = await self._router.route(safe_text, capabilities=capabilities)
-            else:
-                outcome = await self._router.route(safe_text)
+            outcome = await _call_router_with_retry(
+                self._router,
+                safe_text,
+                capabilities=capabilities,
+                result_capabilities=result_capabilities,
+            )
         except Exception:
-            logger.warning("路由调用失败（降级为单意图）")
+            logger.warning("路由调用重试后仍失败（降级为单意图）")
             return self._safe_route_fallback(
                 safe_text,
                 safety_required=getattr(self._router, "requires_safety", False),
@@ -525,8 +584,11 @@ class ChatOrchestrator:
                 safe_text=safe_text,
                 school_names=school_names,
             )
-        except Exception:
-            logger.warning("路由输出非法（fail-closed）")
+        except Exception as exc:
+            logger.warning(
+                "路由输出非法（fail-closed） exception=%s",
+                type(exc).__name__,
+            )
             return self._safe_route_fallback(
                 safe_text,
                 safety_required=getattr(self._router, "requires_safety", False),
