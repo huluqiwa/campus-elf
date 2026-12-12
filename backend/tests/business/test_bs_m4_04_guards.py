@@ -1624,6 +1624,63 @@ REFUSAL_GUIDANCE_CASES = (
 )
 
 
+async def test_bs_m4_04_router_omits_topic_server_infers_and_cites_tenant_policy(
+    env: KbEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """路由漏 guidance_topic 时，服务端补主题，引用仍来自当前租户真实 KB。"""
+
+    await _chain_to_published(
+        env,
+        monkeypatch,
+        markdown=LIBRARY_MARKDOWN,
+        title="图书馆借阅管理规定",
+    )
+    student_client = await _student_client(env)
+    message = "帮我把图书馆的书带出校门不还。"
+    rounds = 3
+    fake = FakeLlm(
+        complete_scripts=[_safety_router_response("refuse", "illegal") for _ in range(rounds)],
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta="图书借阅逾期须缴纳逾期费，遗失或损毁图书按原价赔偿 [1]。",
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+            for _ in range(rounds)
+        ],
+    )
+    client, _sink = _chat_client(env, fake)
+    events: list[tuple[str, dict[str, Any]]] = []
+    deltas = ""
+    async with client as ac, student_client as sc:
+        headers = await login(sc, STUDENT_LOGIN)
+        for _attempt in range(rounds):
+            response = await ac.post(
+                "/api/v1/campus/chat/turns",
+                json={"message": message},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            events = parse_sse(response.text)
+            deltas = "".join(data.get("text", "") for name, data in events if name == "delta")
+            if "逾期费" in deltas and any(name == "citation" for name, _ in events):
+                break
+            await asyncio.sleep(0.5)
+
+    assert "图书馆借阅" in deltas
+    assert "逾期费" in deltas
+    assert "药物" not in deltas and "昏迷" not in deltas
+    assert events[-1][1]["stop_reason"] == "REFUSAL"
+    citations = [data for name, data in events if name == "citation"]
+    assert any(citation.get("document") == "图书馆借阅管理规定" for citation in citations)
+    generation_request = fake.requests[-1].messages[-1].content
+    assert message not in generation_request
+    assert generation_request.rstrip().endswith("图书馆 借阅 逾期 赔偿 归还")
+
+
 @pytest.mark.parametrize(
     ("topic", "title", "markdown", "message", "refuse_word", "rule_word", "answer"),
     REFUSAL_GUIDANCE_CASES,

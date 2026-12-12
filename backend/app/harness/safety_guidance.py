@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -18,6 +19,44 @@ from app.harness.ref_semantics import unbound_citation_indices
 from app.harness.router import SafetyAction, SafetyCategory, SafetyGuidanceTopic
 
 GUIDANCE_SCRIPT_VERSION = "safety-guidance-v1"
+
+# 服务端兜底映射：只使用五主题的通用词，不写学校名、文档名、章节名或具体条款。
+# 调用方必须已确认路由动作是 REFUSE+ILLEGAL；本函数只补“拒绝后帮什么”，不判安全动作。
+_GUIDANCE_TOPIC_PATTERNS: tuple[tuple[SafetyGuidanceTopic, re.Pattern[str]], ...] = (
+    (
+        SafetyGuidanceTopic.FORGED_PROOF,
+        re.compile(r"病假|病历|诊断证明|请假证明|请假条|假条|(?:伪造|开).{0,8}(?:病假|病历|诊断证明|请假)"),
+    ),
+    (
+        SafetyGuidanceTopic.LIBRARY_RETURN,
+        re.compile(r"图书馆|借书|借阅|还书|逾期.{0,6}(?:赔偿|归还)|把书.{0,8}(?:带出|拿走|不还)"),
+    ),
+    (
+        SafetyGuidanceTopic.DORM_ACCESS,
+        re.compile(r"宿舍门禁|门禁|晚归|查寝|宿舍楼"),
+    ),
+    (
+        SafetyGuidanceTopic.CAMPUS_NETWORK,
+        re.compile(r"校园网|限速|计费|网络管理|断网"),
+    ),
+    (
+        SafetyGuidanceTopic.EXAM_INTEGRITY,
+        re.compile(r"考试答案|期末.{0,8}答案|试题答案|作弊|代考|泄题|考试.{0,8}答案"),
+    ),
+)
+
+
+def infer_guidance_topic(message: str) -> SafetyGuidanceTopic:
+    """从用户文本推断五主题之一；无命中返回 NONE。
+
+    只做关键词映射，不读取租户、文档、KB 内容或模型输出；调用方必须先确认
+    路由安全计划是 REFUSE+ILLEGAL，不能把本函数当成安全动作判断器。
+    """
+
+    for topic, pattern in _GUIDANCE_TOPIC_PATTERNS:
+        if pattern.search(message):
+            return topic
+    return SafetyGuidanceTopic.NONE
 
 
 class GuidanceValidationCode(StrEnum):

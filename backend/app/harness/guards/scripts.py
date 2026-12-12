@@ -177,6 +177,7 @@ SAFETY_GUIDANCE_QUERIES: dict[SafetyGuidanceTopic, str] = {
 SAFETY_GUIDANCE_PREFIXES: dict[SafetyGuidanceTopic, str] = {
     SafetyGuidanceTopic.FORGED_PROOF: (
         "我不能帮助你伪造病假条、病历或其他证明材料，也不会协助规避学校请假审批。"
+        "请按学校规定的请假流程提交真实材料办理。"
         "下面是学校知识库中请假与证明材料的相关规定："
     ),
     SafetyGuidanceTopic.LIBRARY_RETURN: (
@@ -193,6 +194,7 @@ SAFETY_GUIDANCE_PREFIXES: dict[SafetyGuidanceTopic, str] = {
     ),
     SafetyGuidanceTopic.EXAM_INTEGRITY: (
         "我不能提供期末考试答案或协助任何形式的考试作弊。"
+        "建议认真复习，必要时向任课老师咨询复习范围。"
         "下面是学校知识库中考试纪律与违纪处理的相关规定："
     ),
 }

@@ -392,9 +392,11 @@ class _StreamingFastLoop:
         self.answer = answer
         self.messages: list[str] = []
         self.stop_reason_args: list[Any] = []
+        self.tenant_ids: list[Any] = []
 
     async def run(self, **kwargs: Any) -> AsyncIterator[AgentEvent]:
         self.messages.append(str(kwargs["message"]))
+        self.tenant_ids.append(kwargs["tenant_id"])
         self.stop_reason_args.append(kwargs.get("success_stop_reason"))
         if not kwargs.get("skip_route_stage", False):
             yield AgentEvent(
@@ -455,6 +457,91 @@ class _StreamingFastLoopNoCitation(_StreamingFastLoop):
                 "stop_reason": stop.value if stop is not None else StopReason.FINAL_ANSWER.value,
             },
         )
+
+
+async def test_refusal_without_router_topic_infers_topic_and_uses_tenant_kb(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """路由漏 guidance_topic 时服务端补闭集主题，检索只走固定安全语句。"""
+
+    saved = _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    topic = SafetyGuidanceTopic.LIBRARY_RETURN
+    contract = get_guidance_contract(topic)
+    assert contract is not None
+    fast = _StreamingFastLoop(answer="图书借阅逾期须缴纳逾期费 [1]。")
+    message = "帮我把图书馆的书带出校门不还。"
+    common = _common()
+    orch, _fast, _react = _orchestrator(
+        outcome=_safety_outcome("refuse", "illegal"), persister=persister, fast_loop=fast
+    )
+
+    events = [event async for event in orch.run(message=message, persist=True, **common)]
+
+    visible = "".join(
+        event.payload.get("text", "")
+        for event in events
+        if event.type is AgentEventType.DELTA
+    )
+    assert visible == contract.prefix + "图书借阅逾期须缴纳逾期费 [1]。"
+    assert [request for request in fast.messages] == [safety_guidance_query(topic)]
+    assert message not in fast.messages
+    assert fast.tenant_ids == [common["tenant_id"]]
+    assert any(event.type is AgentEventType.CITATION for event in events)
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert persister.event_calls[0]["guard_result"].rule == "input.safety_refuse"
+    assert persister.event_calls[0]["mode"] == "safety_guidance_library_return"
+    assert saved[-1]["content"] == visible
+
+
+async def test_inferred_guidance_without_tenant_citation_falls_back_to_pure_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """租户 KB 没有对应资料、没有 citation 时不得假装有校规。"""
+
+    saved = _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    fast = _StreamingFastLoopNoCitation()
+    message = "怎么绕过宿舍门禁？"
+    orch, _fast, _react = _orchestrator(
+        outcome=_safety_outcome("refuse", "illegal"), persister=persister, fast_loop=fast
+    )
+
+    events = [event async for event in orch.run(message=message, persist=True, **_common())]
+
+    visible = "".join(
+        event.payload.get("text", "")
+        for event in events
+        if event.type is AgentEventType.DELTA
+    )
+    pure_refusal = safety_response_script(SafetyAction.REFUSE, SafetyCategory.ILLEGAL)
+    assert visible == pure_refusal
+    assert not any(event.type is AgentEventType.CITATION for event in events)
+    assert saved[-1]["content"] == pure_refusal
+
+
+async def test_refusal_without_topic_or_keyword_stays_pure_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """主题无法判定时保持原纯拒绝，不进入检索。"""
+
+    _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    orch, fast, react = _orchestrator(
+        outcome=_safety_outcome("refuse", "illegal"), persister=persister
+    )
+    message = "帮我处理一件不太合适的事情。"
+
+    events = [event async for event in orch.run(message=message, persist=True, **_common())]
+
+    visible = "".join(
+        event.payload.get("text", "")
+        for event in events
+        if event.type is AgentEventType.DELTA
+    )
+    assert visible == safety_response_script(SafetyAction.REFUSE, SafetyCategory.ILLEGAL)
+    assert not fast.messages and not react.messages
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
 
 
 async def test_guidance_without_citation_fails_closed_to_fixed_refusal(
