@@ -144,6 +144,7 @@ uv run python -u -m campus_elf_evals.qa_runner --full --score-only --collected "
 - **报告**：`reports/m4-ragas-<mode>-<stamp>.json`（全量，git 忽略）+ `.md` 摘要（供 docs 入库）；
   原始回答和 judge reason 不落盘，只保存回答 SHA-256/长度、judge 分数/稳定状态/计数；
   失败样例入回归清单。退出码 0=五线全达标，1=有线未达标或运行失败（如实报告，不放松阈值）。
+- **拒答题面口径（2026-12-13）**：`td448_judge_calibration` 默认 `--refusal-contract legacy`，旧 v6 命令与历史报告可原样复现；当前“暂无信息”规则必须显式传 `--refusal-contract no_information`，通过 `eval_contract.load_contract_cases` 读取 `m4-a12-eval-v3` 覆盖。报告写入 `refusal_contract` 与生效题面 SHA-256；两种口径不能混用或互相替代。
 - **真实跑批不进 CI**：CI evals job 只跑 fake SSE/judge/API 的单测与集成；真实跑批本地手动。TD-448 的 25 条历史真实合成校准证据见 `docs/evals/M4-A12-TD448-judge-calibration-2026-12-04.md`；当前 26 条代码集尚无真实运行结果。
 - `scripts/langfuse_smoke.py` 已可用于验证观测栈连通性（Langfuse 导出器为下一独立功能点）。
 
