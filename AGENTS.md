@@ -101,6 +101,7 @@
 - 默认 Compose profile 不启 Langfuse/MinerU 重服务以外的东西按需；Langfuse 开发 optional。
 - 测试临时数据/文件/目录用后即清；测试/生产配置、数据库、密钥严格隔离。
 - 生产部署 Linux + Docker Compose + Nginx + HTTPS；无 K8s。
+- **工作树与分支卫生**：`git worktree` 只能建在本仓库目录内（临时任务统一放 `.git/wip/<任务名>`，用后删除），禁止建在 `~/.codex/worktrees` 等项目外路径，禁止一个工作树跨任务复用顶替；功能点 PR 合并后立即删除本地与远端分支；未合并的探索分支必须先 `git bundle` 打包到 `.git/wip/archive/` 再删除；`git stash` 快照必须登记在 `docs/handoff.md` §2.2（内容、取回命令、复查点），不得静默堆积。清理脏工作区一律用 stash/补丁归档，不得用 `reset --hard`/`clean -fd`。
 
 ## 9. 汇报格式
 
