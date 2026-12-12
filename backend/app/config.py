@@ -245,6 +245,14 @@ class Settings(BaseSettings):
     # 429/5xx 重试退避基数（指数：base * 2^attempt）。
     llm_retry_backoff_seconds: float = Field(default=0.5, gt=0, le=30)
 
+    # ---------- 本机单套模型配置（TD-511：.env 只有这一套，全部组件共用） ----------
+    # 这三个字段只用于 development/test：开发机在 `.env` 里只维护一份模型配置
+    # （历史变量名 TEMP_*，与评估/诊断共用），后端启动时回填上面的 LLM_*。
+    # staging/production 出现任何 TEMP_* 都在启动时被拒绝，防止开发端点带上线。
+    temp_api_key_1: SecretStr | None = None
+    temp_base_url: str | None = None
+    temp_model: str | None = None
+
     def kb_parser_tiers(self) -> list[str]:
         """解析档位列表（逗号分隔配置 → 有序列表；空串非法由 Field 约束外的校验兜底）。"""
 
@@ -284,6 +292,48 @@ class Settings(BaseSettings):
                     f"{self.app_env} 环境 ENCRYPTION_KEK 禁止使用占位值"
                     "（生成：openssl rand -base64 32）"
                 )
+
+    @model_validator(mode="after")
+    def _apply_single_model_config(self) -> "Settings":
+        """development/test 用 `.env` 里那一套 TEMP_* 回填 LLM_*（TD-511）。
+
+        本机只维护一份模型配置，后端、评估与诊断共用同一套值；部署环境必须显式
+        使用 LLM_*。这里对三件事 fail-fast：半套 TEMP_*、非开发环境出现 TEMP_*、
+        回填后仍不成组；显式 LLM_* 已存在时优先，TEMP_* 不覆盖它。全部缺省时保持
+        「模型未配置」，由对话链路调用期 fail-closed。
+        """
+
+        key = self.temp_api_key_1
+        has_key = key is not None and bool(key.get_secret_value().strip())
+        # strip 判空与 LLM_* 成组校验同口径：空白串不算已配置。
+        has_base_url = bool((self.temp_base_url or "").strip())
+        has_model = bool((self.temp_model or "").strip())
+        parts = (has_key, has_base_url, has_model)
+        if not any(parts):
+            return self
+        if self.app_env not in {"development", "test"}:
+            raise ValueError(
+                f"{self.app_env} 环境禁止使用 TEMP_* 模型配置：TEMP_* 只用于本机开发/评估，"
+                "部署环境必须改用 LLM_API_KEY / LLM_BASE_URL / LLM_MODEL"
+            )
+        if not all(parts):
+            raise ValueError(
+                "TEMP_* 模型配置必须成组出现：TEMP_API_KEY_1 / TEMP_BASE_URL / TEMP_MODEL "
+                "要么全部缺省（模型未配置），要么全部提供"
+            )
+        llm_key = self.llm_api_key
+        llm_has_key = llm_key is not None and bool(llm_key.get_secret_value().strip())
+        llm_has_other = bool((self.llm_base_url or "").strip()) or bool(
+            (self.llm_model or "").strip()
+        )
+        if llm_has_key or llm_has_other:
+            # LLM_* 优先于 TEMP_*：保留给部署环境与 e2e 的显式注入（env 覆盖 .env），
+            # 本机 .env 只写一套 TEMP_* 时走下面的回填分支。
+            return self
+        self.llm_api_key = self.temp_api_key_1
+        self.llm_base_url = (self.temp_base_url or "").strip()
+        self.llm_model = (self.temp_model or "").strip()
+        return self
 
     def _validate_llm_config(self) -> None:
         """LLM 配置校验（全环境）：成组出现 + URL 卫生；占位值仅非开发环境拒绝。"""
