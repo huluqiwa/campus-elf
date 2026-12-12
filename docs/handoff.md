@@ -6,9 +6,9 @@
 
 ---
 
-## 1. 当前状态（截至 2026-12-11）
+## 1. 当前状态（截至 2026-12-12）
 
-**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并，下一张 PR 为 TD-495 #160。
+**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并；TD-495 已由后续 #164 合并（`b2974d1`），合并栈清空，下一批为 TD-489 #150 / TD-448 #148 改基收口。
 
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：四个 backend 实现/测试路径与原提交 `d654077` 逐字节一致，仅含五主题契约与 Orchestrator 发布校验，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s，Ruff/mypy、Bandit 1.9.4（Python 3.13）、测试库 alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s，首次 4 过 1 败（病假主题无正文）保留为稳定性缺口。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5/`observe_only` 保持，A12/M4 未验收。
 
@@ -35,6 +35,8 @@
 **TD-488已合并交付（2026-12-07）**：2026-12-07用户单独授权后，PR #149以squash合并为a398f5260e06526c18e3fb75cb77b90e533f4b7a；远端feature/TD488-eval-contract已删除。合并后main push evals run47856736956与security run47856736741均success。 新契约v3/v7、34条预期覆盖及6条条件引用已交付；旧195输入、安全禁出与原锚点保留。新judge仍仅作诊断，真实语义校准归TD-489，A12/M4未验收。TD-480专项暂停、TD-487原工作与证据保留。
 
 **下一步（2026-12-12）**：TD-495 #164 已合并 `b2974d1`，合并栈清空；下一批为 TD-489 #150 / TD-448 #148 两张草稿改基与收口，之后按 TD-491/492 做校准诊断；每点先改基 main、CI 全绿后 squash 合并。TD-502 #155、TD-503 #156、TD-504 #157 已合并。TD-507 已随 #159 合入 #158 分支，随本 PR 一并收口。之后按 TD-491/492 做校准诊断；不改默认 v5、无新真实调用预算、TD-480 专项保持暂停。
+
+**工作区规范化（2026-12-12）**：主检出已从 `codex/td-480-temp-model-pool@6b97132` 切回 `main`（基线 `4d36035`，本次规范化 PR 合并后前进一提交）并保持干净；19 个已合并/已归档的本地分支与 5 个远端陈旧分支已删除，本地与远端都只剩 `main` + 两张 OPEN PR 分支（TD-489 `#150`、TD-448 `#148`），外加 TD-489 工作树 `.git/wip/td489`。项目外 5 个 Codex 工作树（`C:\Users\Hasee\.codex\worktrees`）已清空，改动导出为 `.git/wip/archive/*.patch`；6 个未合并探索分支与 TD-480 分支打包为 `.git/wip/archive/branches-unmerged-20261212.bundle`（`git bundle verify` 通过）。TD-480 快照仍在 `stash@{0}`，台账与取回命令见 §2.2。
 
 **代码/文档审计（2026-12-11，对 `main@80e2256` 只读）**：静态门禁、RLS 覆盖（46 张含 tenant_id 表，44 张 RLS + 2 张平台表按角色隔离）、SSE 脱敏、提示词版本与评估阈值（85/100/90/95/80）未发现造假或降门槛。确认的问题：①CI 测试栈只启 PG/Redis/Qdrant，M4 六条真实 TEI 业务链与 KB 构建用例整模块 skip（既有 TD-295，延后 M6；引用 CI 通过数时不得当作覆盖这些链路）；②诊断入口写死本机路径（登记 TD-510）；③诊断脚本常量未引用 `LIMITS`、7 处 `# noqa` 写法无效；④M4 业务用例 docstring 把 SQL 置 `TEST_PASSED` 写成真实状态迁移（KB-04A 门禁由 `test_kb_acl_retrieval.py` 的真实 `run_kb_test` 覆盖）。③④已随审计修复 PR 处理，①②留档。
 
@@ -204,6 +206,19 @@ env | grep -i proxy | sed 's/=.*/=<set>/'   # 是否有系统代理（会劫持 
 5. **是否具备"第二上下文/子 agent"能力**——这是独立审查门禁的前提；不满足时按 §6 的替代方案执行，并明确告知用户本轮的审查由谁做。
 
 注意：**环境相关的"状态"（栈有没有起、凭据有没有配）只有用户能确认**；"配置方法"已经在 §2 里，不需要再问用户。
+
+### 2.2 工作树 / 分支 / stash 卫生（2026-12-12 规范化，接手先核对）
+
+规则源头见 `AGENTS.md` §8 最后一条；这里只记当前台账，变动后必须同步本节。
+
+**当前台账（2026-12-12）**：
+- 主检出 `E:\Practice_Project\Project_LLM\LLM-05-CampusCompanionElf`：在 `main`（基线 `4d36035`，本节随本次规范化 PR 落库，合并后 main 前进一提交），工作区干净。
+- 工作树只有两项：主检出 + `.git/wip/td489`（分支 `feature/TD489-v7-real-calibration@3dae05c`，对应 OPEN PR #150，11 条改动未提交、待改基）。
+- 本地分支只剩 `main`、`feature/TD489-v7-real-calibration`、`docs/TD448-v6-full-run-record-20261206`（OPEN PR #148）；远端只剩 `main` 与这两条 PR 分支。
+- 归档（均在本仓库内，`.git` 下不入库）：`.git/wip/archive/branches-unmerged-20261212.bundle`（TD-477/496/499/505/508、TD-495 脚本扩展、TD-480 共 7 条分支，5.3MB，`git bundle verify` 通过；取回用 `git fetch .git/wip/archive/branches-unmerged-20261212.bundle refs/heads/<分支>:refs/heads/<新分支>`）；`.git/wip/archive/*.patch` 为项目外 Codex 工作树的改动导出。
+- stash：`stash@{0}`=「TD-480 脏改动快照 2026-12-12」，57 文件 +4937/−1220；取回 `git stash apply 'stash@{0}'`（PowerShell 必须整串加引号），简报原文在 `refs/stash^2:docs/design-briefs/TD-480-dev-temp-model-pool.md`；处置见 `docs/tech-debt.md` TD-480。
+
+**清理纪律**：PR 合并即删本地+远端分支；未合并探索分支先 `git bundle` 归档再删；脏工作区只能用 stash 或补丁归档，禁止 `reset --hard`/`clean -fd`（`AGENTS.md` §7）。
 
 ---
 
