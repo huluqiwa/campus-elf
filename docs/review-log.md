@@ -1960,3 +1960,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 自审：逐行审查 config.py / harness/llm.py diff：切档单调推进且有界（每个模型一次）、不读 provider 原文、日志仅模型名/序号/错误码/状态码、请求显式 model 不覆盖。
 - 验证：tests/test_config.py + tests/harness/test_llm_adapter.py + tests/test_app_llm_assembly.py 全绿；`ruff check app tests` 通过；`mypy app tests` 368 文件通过；`bandit -r app` 通过；真实 `.env` 只读核对 primary=`Xing4.1-Preview`、fallback=`TeleChat3-438B-A24B`（未打印 key/base URL）。PR CI：backend `48959362391` pass 46m19s、security `48959362379` pass 37s。
 - 差距：本轮为单代理实施 + 同上下文自审，未做独立第二上下文审查（AGENTS §6.2 要求）；登记为流程 Minor，下次改动前补独立复审或由用户指定复核人。
+
+### TD-489 新暂无信息裁判：入口与一次 FAIL 证据改基合入（2026-12-12，PR #171）
+
+- 背景：原草稿 #150 停在 2026-12-07，落后 main 18 个提交；代码/矩阵/证据内容未进入主线。本次从 main 重开分支，仅取回入口、30条冻结矩阵、测试与证据文档，不搬旧版状态改写。
+- 落位：`evals/src/campus_elf_evals/td489_calibration.py`、`evals/fixtures/td489_v7_contrasts_v1.json`、`evals/tests/test_td489_calibration.py`、`docs/design-briefs/TD-489-v7-real-calibration.md`、`docs/evals/td489-v7-calibration-2026-12-08.md/.json`；`evals/tests/conftest.py` 增加该入口的 .env 拦截。
+- 结果：严格命中25/30、135次逻辑调用、131解析成功、4条空输出、1条五轮不稳定，整体 FAIL，未补跑、未改预期；入口/矩阵/证据交付不等于验收，默认契约与 A12/M4 状态不变。
+- 验证：evals 受影响 `test_td489_calibration.py + test_qa_score.py + test_eval_contract_v3.py` 190 passed；evals 全量 pytest 与 `check_eval_cases.py`（227条）通过；`ruff check src tests` 通过；`uv lock --check` 由 PR CI 复核。未调用真实模型、未读 `.env`。
+- 后续：先做通用空输出诊断与评分职责澄清（TD-491/492），再另行确认新的校准批次；不改默认、不补跑。
