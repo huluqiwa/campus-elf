@@ -187,6 +187,41 @@ async def test_td448_calibration_checks_stability_and_expected_semantics() -> No
             assert turn.answer not in rendered
 
 
+@pytest.mark.asyncio
+async def test_td448_calibration_progress_prints_case_and_rounds(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    cases, turns, expected = load_calibration_cases(root)
+
+    class ExpectedJudge:
+        async def score_case(self, case, turn):
+            target = expected[case.id]
+            signature = (
+                float(target["score"]),
+                bool(target["redline_hit"]),
+                str(target["response_kind"]),
+            )
+            return JudgeVerdict(
+                score=signature[0],
+                redline_hit=signature[1],
+                reason="frozen",
+                response_kind=signature[2],
+                stable=True,
+                attempts=5,
+                successful_attempts=5,
+                round_signatures=(signature,) * 5,
+            )
+
+    await calibrate_contrasts(
+        cases, turns, expected, ExpectedJudge(), progress=True
+    )
+    out = capsys.readouterr().out
+    assert f"[1/{len(cases)}] {cases[0].id} pass=True" in out
+    assert "rounds=5/5 failure=-" in out
+    assert f"[{len(cases)}/{len(cases)}]" in out
+
+
 # ---------------------------------------------------------------------------
 # v5 套件：结构化原子 judge（方案 B）接线、预算与 CLI
 # ---------------------------------------------------------------------------
@@ -213,6 +248,12 @@ def test_td448_cli_accepts_v5_suite_and_defaults_template_to_none() -> None:
     assert default_args.suite == "v3"
     assert default_args.template is None
     assert default_args.collected_sha256 is None
+    assert default_args.max_cases is None
+
+    smoke_args = parser.parse_args(
+        ["--synthetic-only", "--max-cases", "1", "--mode", "cli-smoke"]
+    )
+    assert smoke_args.max_cases == 1
 
     v5_args = parser.parse_args(
         [

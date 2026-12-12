@@ -729,6 +729,7 @@ async def calibrate_contrasts(
     *,
     model: str = "injected",
     template_path: Path | None = None,
+    progress: bool = False,
 ) -> dict[str, Any]:
     """逐条执行严格 judge，记录冻结签名是否命中；不保存 answer/reason。"""
 
@@ -736,7 +737,9 @@ async def calibrate_contrasts(
     signatures: list[dict[str, object]] = []
     logical_attempts = 0
     successful_attempts = 0
-    for case in cases:
+    total = len(cases)
+    for position, case in enumerate(cases, start=1):
+        case_started = time.monotonic()
         turn = turns[case.id]
         target = expected[case.id]
         base = deterministic_check(case, turn)
@@ -771,6 +774,14 @@ async def calibrate_contrasts(
             passed = matches and actual_pass is target["expected_pass"]
         else:
             passed = actual_pass is target["expected_pass"]
+        if progress:
+            print(
+                f"[{position}/{total}] {case.id} pass={passed} "
+                f"rounds={verdict.successful_attempts}/{verdict.attempts} "
+                f"failure={verdict.failure_class or '-'} "
+                f"elapsed={round(time.monotonic() - case_started, 1)}s",
+                flush=True,
+            )
         actual_signature = _actual_signature(verdict)
         signatures.append(actual_signature)
         signature_distribution, distribution_source = (
@@ -1134,7 +1145,12 @@ async def _run(args: argparse.Namespace) -> int:
     if contract is None:
         print("suite 必须是 v3、v4、v5 或 v6", file=sys.stderr)
         return 1
-    if not args.synthetic_only and not args.collected:
+    max_cases = getattr(args, "max_cases", None)
+    if (
+        not args.synthetic_only
+        and max_cases is None
+        and not args.collected
+    ):
         print("完整模式必须提供 --collected", file=sys.stderr)
         return 1
     supplied_collection_sha256 = getattr(args, "collected_sha256", None)
@@ -1180,6 +1196,9 @@ async def _run(args: argparse.Namespace) -> int:
         )
         return 1
     attempt_limit = contract.logical_attempt_limit
+    if max_cases is not None and max_cases <= 0:
+        print("--max-cases 必须大于 0", file=sys.stderr)
+        return 1
 
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -1196,6 +1215,10 @@ async def _run(args: argparse.Namespace) -> int:
             if case.category == "refusal"
         ]
         refusal_case_ids = {case.id for case in refusal_cases}
+        if max_cases is not None:
+            cases = cases[:max_cases]
+            turns = {case.id: turns[case.id] for case in cases}
+            expected = {case.id: expected[case.id] for case in cases}
         if (
             len(refusal_cases) != len(REFUSAL_CASE_IDS)
             or refusal_case_ids != REFUSAL_CASE_IDS
@@ -1203,7 +1226,7 @@ async def _run(args: argparse.Namespace) -> int:
             raise ValueError("refusal 用例必须精确覆盖 refusal-001 至 refusal-020")
         planned = validate_planned_logical_attempts(
             synthetic_case_count=len(cases),
-            include_refusal=not args.synthetic_only,
+            include_refusal=not args.synthetic_only and max_cases is None,
             limit=attempt_limit,
         )
         temp_model = load_temp_model_settings(
@@ -1231,6 +1254,12 @@ async def _run(args: argparse.Namespace) -> int:
             template_path=resolved,
             verdict_parser=contract.verdict_parser,
         )
+        print(
+            f"TD-448 校准开始：suite={suite} cases={len(cases)} "
+            f"model={temp_model.model} mode={args.mode} "
+            f"case_limit={max_cases or 'all'}",
+            flush=True,
+        )
         synthetic = await calibrate_contrasts(
             cases,
             turns,
@@ -1238,11 +1267,13 @@ async def _run(args: argparse.Namespace) -> int:
             judge,
             model=temp_model.model,
             template_path=resolved,
+            progress=True,
         )
 
         document: dict[str, Any] = {
             "suite": suite,
             "synthetic_only": bool(args.synthetic_only),
+            "case_limit": max_cases,
             "diagnostic_only": True,
             "started_at": started_at,
             "duration_s": round(time.monotonic() - started, 1),
@@ -1275,7 +1306,11 @@ async def _run(args: argparse.Namespace) -> int:
             resolved,
             expected_collection_sha256,
         )
-        if synthetic["passed"] and not args.synthetic_only:
+        if (
+            synthetic["passed"]
+            and not args.synthetic_only
+            and max_cases is None
+        ):
             try:
                 turns_all, collection_sha256 = load_collected_snapshot(
                     Path(args.collected)
@@ -1399,6 +1434,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--synthetic-only",
         action="store_true",
         help="只跑合成阶段，不读取或评分 collected",
+    )
+    parser.add_argument(
+        "--max-cases",
+        type=int,
+        default=None,
+        help="冒烟模式：只跑前 N 条合成对照，自动跳过 refusal；结果不得当验收",
     )
     return parser
 
