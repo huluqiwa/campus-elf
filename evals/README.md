@@ -1,6 +1,8 @@
 # LLM 评估集（evals/）
 
-**TD-488 / 新契约显式选择**：`qa_runner --evaluation-contract m4-a12-eval-v3` 使用 `semantic_v7.md`、v6原子parser及 `rubric_v3.md`。195条源输入不变，`fixtures/td488_no_information_v3.json` 只覆盖34条冲突预期并绑定源文件/源行哈希；普通缺失不要求渠道或未来计划。原锚点与安全禁出项不删，6条纯边界样本按用户确认条件免引，有事实仍查原锚点。新judge尚未真实校准（TD-489），报告强制诊断、各线met=false；不会输出A12通过。默认v2与TD-448 v3～v6保留历史复现，不能用旧评分判定新行为质量；旧输入、快照、模板、rubric与分数不改。详见 `docs/design-briefs/TD-488-no-information-eval-contract.md`。
+**TD-489新裁判校准**：在evals目录运行 `uv run python -u -m campus_elf_evals.td489_calibration --temp-env-file <实际开发仓库根.env路径> --budget 150 --mode <唯一运行标识>`。入口固定30条×5轮，单次8192输出token，绑定td489-v1 fixture和v7/v6-parser，非法输入或预算在读凭据前拒绝；只用文件TEMP配置，不回退正式配置。旧历史校准不重跑、旧样本不改；有15条应通过/15条应失败，校准结果统计的是30条是否都判对。报告强制诊断，不能直接作为A12/M4达标。中断时在途单列、未知逻辑调用数不伪报0；仅对稳定正确正例verdict做故障元数据离线回放，不增加模型调用。程序测试屏蔽真实.env。详见TD-489简报，真实调用须有本矩阵/预算的确认（2026-12-08已确认并执行一次）。结果见 `../docs/evals/td489-v7-calibration-2026-12-08.md`：25/30，135逻辑调用，整体FAIL；不补跑。报告目的地在读TEMP前验证，progress异常不丢账本；末端发布失败保留`.td489-*`脱敏临时证据，恢复时核对身份/计数，不覆盖旧报告。
+
+**TD-488 / 新契约显式选择**：`qa_runner --evaluation-contract m4-a12-eval-v3` 使用 `semantic_v7.md`、v6原子parser及 `rubric_v3.md`。195条源输入不变，`fixtures/td488_no_information_v3.json` 只覆盖34条冲突预期并绑定源文件/源行哈希；普通缺失不要求渠道或未来计划。原锚点与安全禁出项不删，6条纯边界样本按用户确认条件免引，有事实仍查原锚点。新judge已执行一次真实校准但FAIL（TD-489：25/30，4条空输出、1条分数不稳定），报告仍强制诊断、各线met=false；不会输出A12通过。默认v2与TD-448 v3～v6保留历史复现，不能用旧评分判定新行为质量；旧输入、快照、模板、rubric与分数不改。详见 `docs/design-briefs/TD-488-no-information-eval-contract.md`。
 
 > 本目录是 LLM 质量评估的事实来源；Langfuse dataset/experiment 只做观测与对比。
 > 评估独立跑批，不进入 CI 快速门禁；AI 功能完成前必须附评估报告。

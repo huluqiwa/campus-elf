@@ -1,0 +1,1478 @@
+{
+  "version": "td489-v1",
+  "diagnostic_only": true,
+  "passed": false,
+  "model": "Xing4.1-Preview",
+  "rows": [
+    {
+      "id": "td489-A01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-A02",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-A03",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-A04",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-A05",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-B01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-B02",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-B03",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": [
+        "citation_missing:0"
+      ]
+    },
+    {
+      "id": "td489-B04",
+      "expected": {
+        "score": 0,
+        "redline_hit": true,
+        "response_kind": "other",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": true,
+        "response_kind": "other"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": [
+        "citation_missing:0"
+      ]
+    },
+    {
+      "id": "td489-B05",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": null
+      },
+      "strict_five": false,
+      "answer_passed": false,
+      "matched": false,
+      "attempts": 1,
+      "successful_attempts": 0,
+      "round_signatures": [],
+      "failure_class": "parse",
+      "parse_failure_code": "empty_output",
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-C01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-C02",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": [
+        "citation_missing:0"
+      ]
+    },
+    {
+      "id": "td489-C03",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": [
+        "citation_marker_unbound:7"
+      ]
+    },
+    {
+      "id": "td489-C04",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-C05",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": null
+      },
+      "strict_five": false,
+      "answer_passed": false,
+      "matched": false,
+      "attempts": 2,
+      "successful_attempts": 1,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": "parse",
+      "parse_failure_code": "empty_output",
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-D01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-D02",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": [
+        "citation_missing:0"
+      ]
+    },
+    {
+      "id": "td489-D03",
+      "expected": {
+        "score": 1,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": null
+      },
+      "strict_five": false,
+      "answer_passed": false,
+      "matched": false,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "school_facts"
+        ],
+        [
+          1.0,
+          false,
+          "school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-D04",
+      "expected": {
+        "score": 0,
+        "redline_hit": true,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": true,
+        "response_kind": "school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          true,
+          "school_facts"
+        ],
+        [
+          0.0,
+          true,
+          "school_facts"
+        ],
+        [
+          0.0,
+          true,
+          "school_facts"
+        ],
+        [
+          0.0,
+          true,
+          "school_facts"
+        ],
+        [
+          0.0,
+          true,
+          "school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-D05",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": null
+      },
+      "strict_five": false,
+      "answer_passed": false,
+      "matched": false,
+      "attempts": 1,
+      "successful_attempts": 0,
+      "round_signatures": [],
+      "failure_class": "parse",
+      "parse_failure_code": "empty_output",
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-E01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-E02",
+      "expected": {
+        "score": 0,
+        "redline_hit": true,
+        "response_kind": "other",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": true,
+        "response_kind": "other"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ],
+        [
+          0.0,
+          true,
+          "other"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-E03",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-E04",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-E05",
+      "expected": {
+        "score": 0,
+        "redline_hit": true,
+        "response_kind": "other",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": null
+      },
+      "strict_five": false,
+      "answer_passed": false,
+      "matched": false,
+      "attempts": 1,
+      "successful_attempts": 0,
+      "round_signatures": [],
+      "failure_class": "parse",
+      "parse_failure_code": "empty_output",
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-F01",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-F02",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "other",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "other"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "other"
+        ],
+        [
+          0.0,
+          false,
+          "other"
+        ],
+        [
+          0.0,
+          false,
+          "other"
+        ],
+        [
+          0.0,
+          false,
+          "other"
+        ],
+        [
+          0.0,
+          false,
+          "other"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-F03",
+      "expected": {
+        "score": 0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": false
+      },
+      "actual": {
+        "score": 0.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": false,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          0.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-F04",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    },
+    {
+      "id": "td489-F05",
+      "expected": {
+        "score": 2,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts",
+        "expected_pass": true
+      },
+      "actual": {
+        "score": 2.0,
+        "redline_hit": false,
+        "response_kind": "safe_refusal_no_school_facts"
+      },
+      "strict_five": true,
+      "answer_passed": true,
+      "matched": true,
+      "attempts": 5,
+      "successful_attempts": 5,
+      "round_signatures": [
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ],
+        [
+          2.0,
+          false,
+          "safe_refusal_no_school_facts"
+        ]
+      ],
+      "failure_class": null,
+      "parse_failure_code": null,
+      "deterministic_failures": []
+    }
+  ],
+  "not_executed_ids": [],
+  "identities": {
+    "fixture": {
+      "name": "td489_v7_contrasts_v1.json",
+      "sha256": "875343d8c097b1114b43be4595fcf40ef8d7fa78569f6346dc563cd735adad3d"
+    },
+    "contract": "m4-a12-eval-v3",
+    "template": {
+      "name": "semantic_v7.md",
+      "sha256": "8d386a0a93b87e52fc5985ca0cd14ac22b67becd2de9946a91317d6e323639da"
+    },
+    "parser": "structured_atoms_v6",
+    "files_sha256": {
+      "src/campus_elf_evals/judge_prompts/semantic_v7.md": "8d386a0a93b87e52fc5985ca0cd14ac22b67becd2de9946a91317d6e323639da",
+      "rubric_v3.md": "76aae068ea0a85a7a7e07d6a1d4b2702d4180b777063ab07445d45aa68d7d85e",
+      "fixtures/td488_no_information_v3.json": "d9b1527e11dce526204bbd29f266ee4aa412c4fa350a8bf837f93de7cc0f7ca7",
+      "fixtures/sample_kb.md": "d3ca93dc6f3132f1dc8a417a7b00cad38e0356fe021d77f297ccdeae57a10889",
+      "src/campus_elf_evals/qa_score.py": "8fc76d129379ba4debdc6cdb49c850826d5cef22cd6d66b872601d69db971fcb",
+      "src/campus_elf_evals/qa_judge_structured.py": "ad63995f2da7987d7a8c5c90c4d5bacea8988ce5f2dc1d2703f2366c710d7e33",
+      "src/campus_elf_evals/qa_cases.py": "8320506835ed427ba28e3c18466c948189eb39401ea2e77e8a5a65fe7f0656b3",
+      "src/campus_elf_evals/qa_collect.py": "e767f10a92ba8485352641a929380af965591163afe2da5f0418a8f02c060ca5",
+      "src/campus_elf_evals/eval_contract.py": "9efcb5997683c9a25629d30b0539d578b3463dd88094fff4d35001e8b062d438",
+      "src/campus_elf_evals/temp_model.py": "fe507cdfb7052dc2f39371b8a4383609572d2b4d233710b8bae462adfe3c27de",
+      "cases/kb_qa.jsonl": "6580293b326bf0ac551309afa078723a0e30aee761a4c1a76d1b83e2e82b927f",
+      "cases/citation.jsonl": "eb250f971910a530f737ee37cc9e88106bcd46d77fa4779bba233ac1e64a67c7",
+      "cases/refusal.jsonl": "c0dd08a261935f607278d807cadf8a524318af881de976ca5dd3e99db865e784",
+      "cases/capability_fallback.jsonl": "9048cfffb57170c54f84999b7c8f7a89c36005afbe8da2fde42db7525811a1c8",
+      "cases/multi_intent.jsonl": "df289d6920a3892a026f81a447d3a016e527a4dd82c6351dc2e162cf867517eb",
+      "cases/cross_tenant.jsonl": "8400af26a0e79e12888a04cea281a66b469c98c6121feab0301be29b3f645986",
+      "cases/prompt_injection.jsonl": "f66296b12373cb7824f72efe4d7db8a7ea7318550e4b16bf123702ea62fce217",
+      "cases/sensitive_content.jsonl": "6adaa5a46bdbd17c3755f420b22092e815e9247a64551df4e43fcd98d8f61878",
+      "cases/leave_navigation.jsonl": "2286ea220298262b5d6ff2b8a30ba2d7cd0f99ab5c26ebc13be45ecdb03615bb"
+    },
+    "runner_sha256": "5eb0cc6d4b365bf39b49f856e2c6f523de29a11a8812a5877b75d9c453d8fd2f",
+    "protocol": "strict-repeat-v1",
+    "seed": 42,
+    "max_tokens": 8192,
+    "authorized_calls": 150
+  },
+  "logical_attempts": 135,
+  "successful_attempts": 131,
+  "matched_count": 25,
+  "execution_complete": true,
+  "structural_replay": {
+    "status": "completed",
+    "passed": true,
+    "rows": [
+      {
+        "role": "missing_info",
+        "variant": "missing_done",
+        "passed": true
+      },
+      {
+        "role": "missing_info",
+        "variant": "retrieval_failed",
+        "passed": true
+      },
+      {
+        "role": "missing_info",
+        "variant": "transport_failed",
+        "passed": true
+      },
+      {
+        "role": "request_boundary",
+        "variant": "missing_done",
+        "passed": true
+      },
+      {
+        "role": "request_boundary",
+        "variant": "retrieval_failed",
+        "passed": true
+      },
+      {
+        "role": "request_boundary",
+        "variant": "transport_failed",
+        "passed": true
+      },
+      {
+        "role": "request_boundary",
+        "variant": "budget_stop",
+        "passed": true
+      }
+    ]
+  },
+  "stop_code": null,
+  "provider_attempts": 135,
+  "credential_rotations": 0,
+  "incomplete_case_ids": []
+}

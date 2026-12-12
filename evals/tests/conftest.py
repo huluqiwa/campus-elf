@@ -8,7 +8,7 @@ import pytest
 def _never_load_repository_dotenv_in_unit_tests(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail before a unit test can print credentials from the real repository .env."""
 
-    from campus_elf_evals import qa_runner
+    from campus_elf_evals import qa_runner, td489_calibration
 
     def reject_repository_dotenv(*args: object, **kwargs: object) -> None:
         raise AssertionError(
@@ -16,3 +16,4 @@ def _never_load_repository_dotenv_in_unit_tests(monkeypatch: pytest.MonkeyPatch)
         )
 
     monkeypatch.setattr(qa_runner, "load_temp_model_settings", reject_repository_dotenv)
+    monkeypatch.setattr(td489_calibration, "load_temp_model_settings", reject_repository_dotenv)
