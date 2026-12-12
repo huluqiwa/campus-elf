@@ -6,7 +6,7 @@
 - 从 `1e1e64e` 建 `feature/TD495-safety-publication`，只提取四个 backend 路径与简报；四个 backend 文件须与原提交逐字节一致，文档只同步本点，不夹带后续原型。
 - 隔离交付验证：102 passed/18.91s；Ruff/mypy 通过；Bandit 1.9.4（Python 3.13）无 findings（存量 nosec 警告）；alembic check 通过。五主题真实业务首次 4 过 1 败/148.57s（病假主题无正文），单项诊断 1 passed/26.40s，完整复测 5 passed/90.28s。
 - 独立交付核对 0 Blocker / 0 Major / 1 Minor PASS：确认四个 backend 文件与 `d654077` 字节一致、前像与基线一致、无其他 TD/产物/凭据夹带；Minor 为旧 Bandit 缺失措辞，已改为本次实际通过证据。无新生产代码，不重复实施审查。
-- **交付状态（2026-12-11）**：PR #160 原基分支 `codex/td-506-v8-real-diagnostic` 已随 #158 合并而删除，PR 处于 CLOSED 且与 main 冲突。本次改为把 `f468ec2` 单点 cherry-pick 到 `main@1aa3cb7`：代码（`safety_guidance.py`、`orchestrator.py`、两个测试文件、简报）原样落地，四处状态文档以 main 为基底重新插入 TD-495 段，避免把旧版 td503/td506 证据与 #162/#163 的状态回填整体盖回。待远端 CI 与合并；真实五主题一次性证据不重跑，病假主题稳定性缺口保留跟踪。
+- **交付状态（2026-12-12，已合并 `b2974d1`）**：PR #160 原基分支 `codex/td-506-v8-real-diagnostic` 已随 #158 合并而删除，PR 处于 CLOSED 且与 main 冲突。本次改为把 `f468ec2` 单点 cherry-pick 到 `main@1aa3cb7`：代码（`safety_guidance.py`、`orchestrator.py`、两个测试文件、简报）原样落地，四处状态文档以 main 为基底重新插入 TD-495 段，避免把旧版 td503/td506 证据与 #162/#163 的状态回填整体盖回。PR #164 CI backend `48932525863` pass 42m48s、security pass，squash `b2974d1`；main push backend `48936734005` success、security `48936736484` success。真实五主题一次性证据不重跑，病假主题稳定性缺口保留跟踪。
 
 ### TD-507 完整协议表达与显式 v9（2026-12-09）
 
