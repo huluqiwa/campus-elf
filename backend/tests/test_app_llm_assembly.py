@@ -98,6 +98,8 @@ def test_unconfigured_settings_build_none_port(
     # 本机 .env 只维护一套 TEMP_*（TD-511）；要模拟“什么都没配”，这些也必须置空。
     monkeypatch.setenv("TEMP_API_KEY_1", "")
     monkeypatch.setenv("TEMP_BASE_URL", "")
+    monkeypatch.setenv("TEMP_MODEL_1", "")
+    monkeypatch.setenv("TEMP_MODEL_2", "")
     monkeypatch.setenv("TEMP_MODEL", "")
 
     app = create_app()

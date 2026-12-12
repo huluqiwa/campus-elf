@@ -19,7 +19,7 @@ Harness 与具体 provider 之间的稳定边界：上层（Loop/护栏/引用�
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
@@ -279,6 +279,42 @@ def _provider_status(exc: Exception) -> int | None:
     return status if isinstance(status, int) else None
 
 
+_QUOTA_CODE_VALUES = frozenset(
+    {
+        "insufficient_quota",
+        "quota_exceeded",
+        "billing_hard_limit_reached",
+        "insufficient_user_quota",
+        "exceeded_current_quota_error",
+    }
+)
+
+
+def _is_quota_exhausted(exc: Exception) -> bool:
+    """判断失败是否为**配额耗尽**（区别于瞬时限流，用于模型切换）。
+
+    只比对状态码与结构化错误码白名单，不读出/不外传错误文本：
+
+    - HTTP 402（Payment Required）一律视为配额/额度耗尽；
+    - HTTP 429 只有在错误码明确为配额类（如 ``insufficient_quota``）时才算
+      配额耗尽，否则仍按瞬时限流走重试。
+    """
+
+    if _provider_status(exc) == 402:
+        return True
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code.strip().lower() in _QUOTA_CODE_VALUES:
+        return True
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        error = body.get("error")
+        inner = error if isinstance(error, dict) else body
+        candidate = inner.get("code") if isinstance(inner, dict) else None
+        if isinstance(candidate, str) and candidate.strip().lower() in _QUOTA_CODE_VALUES:
+            return True
+    return False
+
+
 def _raise_sanitized(err: LlmError) -> None:
     """抛出 LlmError 并确保异常链不滞留 provider 异常（审查 M2）。
 
@@ -315,6 +351,7 @@ class OpenAICompatLlm:
         api_key: SecretStr,
         base_url: str,
         model: str,
+        fallback_models: Sequence[str] = (),
         temperature: float | None = None,
         max_tokens: int | None = None,
         client: AsyncOpenAI | None = None,
@@ -329,7 +366,10 @@ class OpenAICompatLlm:
 
         self._api_key = api_key
         self._base_url = base_url
-        self._model = model
+        # 模型候选链：首个为主模型，其余在同额度耗尽时依次顶上（同一 key/base_url）。
+        self._models: tuple[str, ...] = (model, *[m for m in fallback_models if m and m != model])
+        self._model_index = 0
+        self._model = self._models[0]
         self._temperature = temperature
         self._max_tokens = max_tokens
         # SDK 内建重试必须关闭：重试语义（次数/退避/熔断记账）由本适配器统一承担。
@@ -353,9 +393,23 @@ class OpenAICompatLlm:
 
     @property
     def model_name(self) -> str:
-        """构造时配置的模型名（请求未显式指定 model 时即实际使用值）。"""
+        """当前生效的模型名（配额耗尽切档后即切换后的值，请求未显式指定时使用）。"""
 
         return self._model
+
+    def _switch_to_next_model(self) -> bool:
+        """额度耗尽时切到下一个候选模型；无候选则返回 False（调用方按失败处理）。"""
+
+        if self._model_index + 1 >= len(self._models):
+            return False
+        self._model_index += 1
+        self._model = self._models[self._model_index]
+        logger.warning(
+            "LLM 模型切换 model_index=%s model=%s reason=quota_exhausted",
+            self._model_index,
+            self._model,
+        )
+        return True
 
     def _timeout(self, request: LlmRequest) -> httpx.Timeout:
         """单次调用超时；``timeout_override_s`` 只允许收紧（简报 D4）。"""
@@ -426,8 +480,16 @@ class OpenAICompatLlm:
                 raise
             except Exception as exc:  # 统一映射为内部错误码
                 code, retryable = _classify_exception(exc)
+                quota = _is_quota_exhausted(exc)
                 self._breaker.record_failure()
                 self._log_failure(exc, code, attempt)
+                # 额度耗尽（非瞬时限流）：尝试下一个候选模型，不消耗重试次数；
+                # 请求显式指定 model 时不动候选链（调用方已有明确意图）。
+                if not request.model and quota and self._switch_to_next_model():
+                    continue
+                if quota:
+                    # 候选链已空：额度耗尽重试同一模型没有意义，直接失败。
+                    _raise_sanitized(LlmError(code, retryable=False))
                 if retryable and attempt + 1 < self._max_attempts:
                     await self._sleep(self._retry_backoff_seconds * (2**attempt))
                     attempt += 1
@@ -485,8 +547,20 @@ class OpenAICompatLlm:
                 raise
             except Exception as exc:  # 统一映射为内部错误码
                 code, retryable = _classify_exception(exc)
+                quota = _is_quota_exhausted(exc)
                 self._breaker.record_failure()
                 self._log_failure(exc, code, attempt)
+                # 额度耗尽且尚未产出 delta：切下一个候选模型重来（同 complete）。
+                if (
+                    not request.model
+                    and not yielded
+                    and quota
+                    and self._switch_to_next_model()
+                ):
+                    continue
+                if quota and not yielded:
+                    # 候选链已空：不再对同一模型做无意义的重试。
+                    _raise_sanitized(LlmError(code, retryable=False))
                 # 流中断（已产出 delta）不重试：上层可能已把 delta 发给客户端。
                 if not yielded and retryable and attempt + 1 < self._max_attempts:
                     await self._sleep(self._retry_backoff_seconds * (2**attempt))
@@ -548,6 +622,9 @@ def build_llm_port(settings: "Settings") -> OpenAICompatLlm | None:
         api_key=key,
         base_url=settings.llm_base_url or "",
         model=settings.llm_model or "",
+        fallback_models=tuple(
+            name.strip() for name in (settings.llm_fallback_models or "").split(",") if name.strip()
+        ),
         temperature=settings.llm_temperature,
         max_tokens=settings.llm_max_tokens,
         connect_timeout_s=settings.llm_connect_timeout_seconds,
