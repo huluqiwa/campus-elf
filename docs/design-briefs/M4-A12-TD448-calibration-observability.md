@@ -9,6 +9,8 @@
 3. 新增逐条进度输出：`[i/total] case_id pass=... rounds=成功/计划 failure=... elapsed=...s`，每条结束立即 flush。
 4. 开始时打印一行：套件、案例数、运行标识；结束时打印汇总。
 5. 报告新增 `case_limit` 字段；有冒烟限制时明确标记，不能把子集当完整校准。
+6. 新增 `--request-timeout`（默认 120 秒）与 `--provider-retries`（默认 0）：2026-12-12 完整重跑在持续请求下多次 120 秒超时（transport），需要可调超时与瞬时重试；重试只作用于供应商 HTTP 层，不增加逻辑轮次。
+7. 报告记录 `request_timeout_s` 与 `provider_max_retries`，复现时参数可追溯。
 
 ## 2. 候选方案
 

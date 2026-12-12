@@ -1146,6 +1146,8 @@ async def _run(args: argparse.Namespace) -> int:
         print("suite 必须是 v3、v4、v5 或 v6", file=sys.stderr)
         return 1
     max_cases = getattr(args, "max_cases", None)
+    request_timeout = float(getattr(args, "request_timeout", 120.0))
+    provider_retries = int(getattr(args, "provider_retries", 0))
     if (
         not args.synthetic_only
         and max_cases is None
@@ -1199,6 +1201,12 @@ async def _run(args: argparse.Namespace) -> int:
     if max_cases is not None and max_cases <= 0:
         print("--max-cases 必须大于 0", file=sys.stderr)
         return 1
+    if request_timeout <= 0:
+        print("--request-timeout 必须大于 0", file=sys.stderr)
+        return 1
+    if provider_retries < 0:
+        print("--provider-retries 不能为负", file=sys.stderr)
+        return 1
 
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
@@ -1238,13 +1246,13 @@ async def _run(args: argparse.Namespace) -> int:
         return 1
 
     async with httpx.AsyncClient(
-        trust_env=False, timeout=httpx.Timeout(120.0)
+        trust_env=False, timeout=httpx.Timeout(request_timeout)
     ) as judge_http:
         client = RotatingAsyncOpenAI(
             api_keys=temp_model.api_keys,
             base_url=temp_model.base_url,
             http_client=judge_http,
-            max_retries=0,
+            max_retries=provider_retries,
         )
         judge = OpenAIJudge(
             client=client,
@@ -1274,6 +1282,8 @@ async def _run(args: argparse.Namespace) -> int:
             "suite": suite,
             "synthetic_only": bool(args.synthetic_only),
             "case_limit": max_cases,
+            "request_timeout_s": request_timeout,
+            "provider_max_retries": provider_retries,
             "diagnostic_only": True,
             "started_at": started_at,
             "duration_s": round(time.monotonic() - started, 1),
@@ -1440,6 +1450,18 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="冒烟模式：只跑前 N 条合成对照，自动跳过 refusal；结果不得当验收",
+    )
+    parser.add_argument(
+        "--request-timeout",
+        type=float,
+        default=120.0,
+        help="单次供应商请求超时秒数（默认 120）",
+    )
+    parser.add_argument(
+        "--provider-retries",
+        type=int,
+        default=0,
+        help="供应商客户端瞬时错误重试次数（默认 0，不改变逻辑轮次）",
     )
     return parser
 

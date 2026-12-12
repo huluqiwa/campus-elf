@@ -249,6 +249,8 @@ def test_td448_cli_accepts_v5_suite_and_defaults_template_to_none() -> None:
     assert default_args.template is None
     assert default_args.collected_sha256 is None
     assert default_args.max_cases is None
+    assert default_args.request_timeout == 120.0
+    assert default_args.provider_retries == 0
 
     smoke_args = parser.parse_args(
         ["--synthetic-only", "--max-cases", "1", "--mode", "cli-smoke"]
