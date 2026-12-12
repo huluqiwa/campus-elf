@@ -81,5 +81,10 @@ regexes = [
   # （fetch-depth 0 + --log-opts=--no-merges）。与 RoleA/RoleB/MfaC 同口径精确放行，
   # 历史不重写；仅 127.0.0.1 测试栈使用，非真实凭证。
   "Campus-Elf-ChatD-2026x",
+  # TD-511：Settings 里把本机单套配置回填给 LLM_* 的赋值语句
+  # （`key = self.temp_api_key_1`、`self.llm_api_key = self.temp_api_key_1`）被
+  # generic-api-key 误判。只放行这一个属性表达式，不豁免字段名/文件/规则；
+  # 真实密钥值不会长成 `self.temp_api_key_1`，所以这条不会掩盖真泄漏。
+  "self\\.temp_api_key_1",
 ]
 
