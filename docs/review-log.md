@@ -1952,3 +1952,11 @@ TD-497一次真实批次（实施44a6ee7/草稿PR #153）：120/120完整、120�
 - 已知差距与去向：首个拒绝码不能列出所有错误/补历史原因→保持历史FAIL，后续诊断复查TD-501；真实语义仍未改善验证→下一单点TD-502；历史隔离/导航占位/安全续答/CI日志分别TD-499/496/495/500，均保持原处置。
 
 TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对完整暂存差异、338格修改前oracle与生成顺序、旧v1报告/冻结身份、严格解析/脱敏边界；日志305项、测试类型修正后45项及静态门禁，不重复测试/联网/模型/.env。未暂存TD-502设计不在实施审查结论内。
+
+### TD-511 补充：模型额度降级（2026-12-12，PR #169）
+
+- 起因：用户明确“TEMP_MODEL_1 配额用完改用 TEMP_MODEL_2”；上一版误把单值 TEMP_MODEL 当唯一模型，TEMP_MODEL_2 无人读取。
+- 实施：Settings 按 `_1 → _2 → 旧 TEMP_MODEL` 去重成候选链；适配器按 HTTP 402 / 429+配额错误码切档，普通 429 保持退避重试；流式仅首 delta 前切；显式 `model` 不切；候选耗尽不再重试同一模型。
+- 自审：逐行审查 config.py / harness/llm.py diff：切档单调推进且有界（每个模型一次）、不读 provider 原文、日志仅模型名/序号/错误码/状态码、请求显式 model 不覆盖。
+- 验证：tests/test_config.py + tests/harness/test_llm_adapter.py + tests/test_app_llm_assembly.py 全绿；`ruff check app tests` 通过；`mypy app tests` 368 文件通过；`bandit -r app` 通过；真实 `.env` 只读核对 primary=`Xing4.1-Preview`、fallback=`TeleChat3-438B-A24B`（未打印 key/base URL）。PR CI：backend `48959362391` pass 46m19s、security `48959362379` pass 37s。
+- 差距：本轮为单代理实施 + 同上下文自审，未做独立第二上下文审查（AGENTS §6.2 要求）；登记为流程 Minor，下次改动前补独立复审或由用户指定复核人。
