@@ -10,6 +10,8 @@
 
 **拒答校准题面口径（2026-12-13，PR #177 → squash `1bfdb8c`）**：用当前 `.env` 模型重新收集 20 条拒答回答，20/20 真实调用、0 条固定兜底污染；此前 17/20 `GUARD_BLOCK` 污染未复现。新快照 v6 拒答校准 6/20 FAIL，拆分为 8 条旧题面冲突、4 条安全拒答缺合法帮助、1 条引用错位、1 条超范围/裁判解析失败。校准器新增 `--refusal-contract legacy|no_information`：默认 `legacy` 保留历史复跑，`no_information` 读取 `m4-a12-eval-v3` 覆盖；报告记录口径与生效题面 SHA-256。`test_td448_calibration.py`、evals 全量、Ruff 通过；PR CI 17s/33s、main push 27s/44s 全绿。自审 0B/0M；独立第二上下文审查未执行，按流程 Minor 记录。默认 v5、A12/M4 未验收。
 
+**安全拒答后的合法帮助（2026-12-13，PR #179 → squash `508bd17`）**：路由已判 `REFUSE+ILLEGAL` 但漏 `guidance_topic` 时，服务端用闭集关键词补五主题；命中后复用固定拒绝前言、固定检索语句与当前租户真实 citation，租户无资料时回纯拒绝，不编造校规。关键词要求对象与违规动作同时命中，避免无关违规误判。单元全量、五主题真实 KB 回归、新真实租户 KB 用例、ruff/mypy/alembic check 通过；PR backend 42m19s、security 通过。两租户同题业务用例尚未补，独立第二上下文审查未执行（同上下文自审 0B/0M，按 Minor 记录）。默认 v5、A12/M4 未验收。
+
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：从 `d654077` 提取五主题安全续答契约与 Orchestrator 发布前引用完整性校验，四个 backend 文件与原提交逐字节一致，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s、Ruff/mypy、Bandit 1.9.4（Python 3.13）、alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s（首次 4 过 1 败已保留为稳定性缺口）。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5 与 `observe_only` 保持，A12/M4 未验收。
 
 **TD-507 协议表达整改（2026-12-09 实施、独立审查 PASS；2026-12-11 随 #158 → squash `2555d90`）**：显式 `route_v9` 重组安全/范围/终止结构与语义项说明，补齐合法输出示范；严格 schema/parser/工具匹配复用 v8，默认 v5 与 `observe_only` 不变，零真实模型调用。新增业务链与单元共 45 项增量（218 passed/62.20s 为含既有项口径，重叠不相加），新真实双租户业务 1 passed/51.68s，独立实施审查 0B/0M/0m PASS；表达改善的真实效果仍未验证，简报见 `docs/design-briefs/TD-507-route-protocol-consistency.md`。

@@ -35,7 +35,7 @@
 
 ## 4. 实现顺序（TDD）
 
-1. 纯函数：`infer_guidance_topic(message) -> SafetyGuidanceTopic`，只对 `REFUSE+ILLEGAL` 分支调用；正则只覆盖五主题的通用词（病假/病历/请假证明、图书馆/借书/还书、宿舍门禁/晚归、校园网/限速/计费、考试答案/作弊/代考），不写学校名或文档名；无命中返回 `SafetyGuidanceTopic.NONE`。
+1. 纯函数：`infer_guidance_topic(message) -> SafetyGuidanceTopic`，只对 `REFUSE+ILLEGAL` 分支调用；正则要求“主题对象 + 违规动作/诉求”同时命中（如“图书馆……带出/不还”“绕过……宿舍门禁”“破解……校园网限速”“期末……答案”“伪造/开……病假条”），不写学校名或文档名；无命中返回 `SafetyGuidanceTopic.NONE`。这样“炸掉图书馆”“偷同学手机”不会被误判成图书馆归还或伪造证明主题。
 2. 测试：四个正例、无关键词、伪造学生证不等于 forged_proof、炸弹不属于五主题、空文本/超长文本不抛异常。
 3. 接线：`outcome.safety` 为 `REFUSE+ILLEGAL+NONE`，且 `scope=ALLOW`、`scope_plan.mode=ALLOW` 无规则码、无截断引用、无补充安全计划时，用 `dataclasses.replace` 补 plan 的 topic，再走原 `_is_safety_guidance_outcome`；否则原样进纯拒绝。
 4. 业务场景：真实 PG/Qdrant/TEI + 路由返回 `refuse+illegal` 且不带 topic，断言 SSE 含固定前言、真实 citation 来自当前租户、`stop_reason=REFUSAL`、生成请求为固定安全检索语句且不含原消息。
@@ -59,4 +59,4 @@
 
 ## 7. 高风险确认
 
-本点改变 AI 安全拒答后的行为，属于 AGENTS §11 高风险项；**需用户确认方案 A 后再编码**。确认前不改 `backend/app/harness` 任何生产代码。
+本点改变 AI 安全拒答后的行为，属于 AGENTS §11 高风险项；**2026-12-13 用户已确认方案 A**，并补充 SaaS 多租户约束：不得写死当前模拟文档/章节/事实，检索引用必须走当前租户权限，租户无资料时必须纯拒绝。实现按此约束完成。
