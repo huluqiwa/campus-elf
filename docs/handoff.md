@@ -6,9 +6,9 @@
 
 ---
 
-## 1. 当前状态（截至 2026-12-11）
+## 1. 当前状态（截至 2026-12-12）
 
-**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并，下一张 PR 为 TD-495 #160。
+**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并；TD-495 已由后续 #164 合并（`b2974d1`），合并栈清空，下一批为 TD-489 #150 / TD-448 #148 改基收口。
 
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：四个 backend 实现/测试路径与原提交 `d654077` 逐字节一致，仅含五主题契约与 Orchestrator 发布校验，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s，Ruff/mypy、Bandit 1.9.4（Python 3.13）、测试库 alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s，首次 4 过 1 败（病假主题无正文）保留为稳定性缺口。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5/`observe_only` 保持，A12/M4 未验收。
 
