@@ -6,9 +6,13 @@
 
 ---
 
-## 1. 当前状态（截至 2026-12-12）
+## 1. 当前状态（截至 2026-12-13）
 
-**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并；TD-495 已由后续 #164 合并（`b2974d1`）。**2026-12-12 后续合入**：#166 工作区规范化 `ebf6a25`；#167 单套模型配置 `434e98d`；#168/#170 文档回填 `eaba5fd`/`d520181`；#169 模型额度降级 `cb4d20e`；#171 新暂无信息裁判入口与一次 FAIL 证据改基合入 `03dae66`。旧草稿 #150、#148 已关闭（#150 有用内容由 #171 承接），无 OPEN PR。
+**合并进度（2026-12-11）**：TD-487 #151 → `a93ed8c`；TD-509 #161 → `59028aa`；TD-494 #152 → `3b0a8ab`；TD-497 #153 → `5abe668`；TD-501 #154 → `80e2256`；审计整改 #162 → `91a4c13`；TD-502 #155 → `8e525db`（PR CI backend `48818280760` pass 52m25s；main push backend `48829919310` pass 47m43s）；TD-503 #156 → `4c491a2`（PR CI backend `48831715022` pass 48m32s）；TD-504 #157 → `2eae60e`（PR CI backend `48845882843` pass 38m31s、security pass）；TD-507 #159（backend `48130441297` pass、security 三次 SUCCESS）TD-506+507 #158 → `2555d90`（PR CI backend `48857028815` pass 38m34s、security pass；main push backend `48864241195` success、security `48864240574` success）。TD-502～TD-506 栈全部合并；TD-495 已由后续 #164 合并（`b2974d1`）。**2026-12-12 后续合入**：#166 工作区规范化 `ebf6a25`；#167 单套模型配置 `434e98d`；#168/#170 文档回填 `eaba5fd`/`d520181`；#169 模型额度降级 `cb4d20e`；#171 新暂无信息裁判入口与一次 FAIL 证据改基合入 `03dae66`。旧草稿 #150、#148 已关闭（#150 有用内容由 #171 承接），无 OPEN PR。#177 拒答校准题面口径 `1bfdb8c`（2026-12-13，详见下条）。
+
+**拒答校准题面口径切换（2026-12-13，PR #177 → squash `1bfdb8c`）**：用当前 `.env` 模型重新收集 20 条拒答回答，20/20 真实调用、0 条 `GUARD_BLOCK`/固定兜底污染，说明 12-05 的 17/20 兜底链路已不再复现。新快照 v6 拒答校准 6/20 FAIL；拆分为 8 条旧题面冲突（回答符合当前“暂无信息”规则，旧题面仍要求“建议官网/联系部门”）、4 条安全拒答只拒绝未给合法帮助、1 条引用错位、1 条超范围/裁判解析失败。校准器新增 `--refusal-contract legacy|no_information`，默认 `legacy` 保持历史复跑；`no_information` 读 `m4-a12-eval-v3` 覆盖，报告记录口径与生效题面 SHA-256。测试：`test_td448_calibration.py` 全量、evals 全量、Ruff 通过；PR CI evals 17s/security 33s，main push evals 27s/security 44s 全绿。自审 0B/0M；独立第二上下文审查未执行，按流程 Minor 记录 `docs/review-log.md`。
+
+**下一步（2026-12-13）**：先用 `--refusal-contract no_information` 重跑 20 条拒答（预计 14/20，确认剩余 6 条真实缺口）；随后按顺序做“安全拒答 + 合法帮助/校规引用”、“引用编号错位”、“总结所有制度”的超范围澄清，各自先写设计简报；安全话术改动需用户确认后再编码。默认 v5、A12/M4 验收均未变。
 
 **TD-495 安全续答发布校验（2026-12-10 实现与独立复审 PASS；2026-12-12 PR #164 → squash `b2974d1`）**：四个 backend 实现/测试路径与原提交 `d654077` 逐字节一致，仅含五主题契约与 Orchestrator 发布校验，不夹带 TD-508/505/477/499/496。隔离交付 102 passed/18.91s，Ruff/mypy、Bandit 1.9.4（Python 3.13）、测试库 alembic check 通过；五主题真实 PG/Qdrant/TEI 业务复测 5 passed/90.28s，首次 4 过 1 败（病假主题无正文）保留为稳定性缺口。现有 CI 不启 TEI，本地业务证据不代替远端门禁；默认 v5/`observe_only` 保持，A12/M4 未验收。
 
@@ -34,7 +38,7 @@
 
 **TD-488已合并交付（2026-12-07）**：2026-12-07用户单独授权后，PR #149以squash合并为a398f5260e06526c18e3fb75cb77b90e533f4b7a；远端feature/TD488-eval-contract已删除。合并后main push evals run47856736956与security run47856736741均success。 新契约v3/v7、34条预期覆盖及6条条件引用已交付；旧195输入、安全禁出与原锚点保留。新judge仍仅作诊断，真实语义校准归TD-489，A12/M4未验收。TD-480专项暂停、TD-487原工作与证据保留。
 
-**下一步（2026-12-12，晚）**：无 OPEN PR，两张旧草稿已关闭（TD-489 入口/证据由 #171 承接）。接下来在干净 `main` 重跑 TD-448 v6 完整 `33×5`（额度不设限，合成全过后才读 refusal 20 条），并按 TD-491/492 补空输出诊断与评分职责澄清；每点先改基 main、CI 全绿后 squash 合并。不改默认 v5，TD-480 专项保持暂停。
+**上一阶段计划（2026-12-12，晚，已执行）**：无 OPEN PR，两张旧草稿已关闭（TD-489 入口/证据由 #171 承接）。接下来在干净 `main` 重跑 TD-448 v6 完整 `33×5`（额度不设限，合成全过后才读 refusal 20 条），并按 TD-491/492 补空输出诊断与评分职责澄清；每点先改基 main、CI 全绿后 squash 合并。不改默认 v5，TD-480 专项保持暂停。
 
 **工作区规范化（2026-12-12）**：主检出已从 `codex/td-480-temp-model-pool@6b97132` 切回 `main`（基线 `4d36035`，其后 #166、#167 各前进一提交）并保持干净；19 个已合并/已归档的本地分支与 5 个远端陈旧分支已删除，本地与远端都只剩 `main` + 两张 OPEN PR 分支（TD-489 `#150`、TD-448 `#148`），外加 TD-489 工作树 `.git/wip/td489`。项目外 5 个 Codex 工作树（`C:\Users\Hasee\.codex\worktrees`）已清空，改动导出为 `.git/wip/archive/*.patch`；6 个未合并探索分支与 TD-480 分支打包为 `.git/wip/archive/branches-unmerged-20261212.bundle`（`git bundle verify` 通过）。TD-480 快照仍在 `stash@{0}`，台账与取回命令见 §2.2。
 
@@ -127,7 +131,7 @@
 
 - **建议的下一步顺序**：两张旧草稿已关闭（TD-489 入口与证据由 #171 承接）；接下来在干净 `main` 重跑 TD-448 v6 完整 `33×5`（额度已不设限，合成全过后再读 refusal 20 条），同时按 TD-491/492 补通用空输出诊断与评分职责澄清。每点独立审查 + CI 全绿后 squash 合并；不改默认 v5，TD-480 专项保持暂停。
 - **数据库迁移 head**：`c7e9f1a3b5d7`（M3 KB-10A：versions 派生两列 + kb_chunk_edits 三态提交表 + FORCE RLS + submitted 部分唯一；downgrade 数据前提：无——新表空降、新列可空）；上一 head 为 `b8d4e6f0a2c4`（M3 KB-09B：kb_test_runs 加 `as_audiences JSONB NULL`〔批量测试运行判分视角人群；null=发起人自身视角〕，`down_revision=a5c7e9f1b3d7`；**downgrade 数据前提**：无——仅删可空列）；上一 head 为 `a5c7e9f1b3d7`（M3 KB-09A：kb_document_audiences 表〔7 类人群并集 + FORCE RLS + `UNIQUE NULLS NOT DISTINCT (version_id, audience_type, audience_id)`〕+ kb_document_versions 确认态两列 `acl_confirmed_by/at`，`down_revision=c9e1f3a5d7b9`；**downgrade 数据前提**：无——新表空降、新列可空）；上一 head 为 `c9e1f3a5d7b9`（M3 KB-05：kb_publish_aliases 表 + 状态 CHECK 放宽 PUBLISHED/OFFLINE/DELETED，`down_revision=b7d3e9f1a5c3`；**downgrade 数据前提**：库里已有 PUBLISHED/OFFLINE/DELETED 行时需先迁移发布态数据，见迁移 docstring）；上一 head 为 `b7d3e9f1a5c3`（M3 KB-04A：kb_test_sets/cases/runs 三表 + RLS + 状态放宽，`down_revision=f2a8b4c6e0d7`）；上一 head 为 `f2a8b4c6e0d7`（M3 KB-03B：kb_build_events + RLS，`down_revision=e8c2a6d0f4b9`）；上一 head 为 `e8c2a6d0f4b9`（M3 KB-03A：kb_build_jobs 全字段 + kb_chunks/kb_index_versions + RLS，`down_revision=d5e9a3c7b1f4`）；上一 head 为 `d5e9a3c7b1f4`（M3 KB-02：`approval_types`/`approval_requests`/`approval_steps`/`approval_actions`/`kb_build_jobs` 五表 + RLS + 部分唯一索引，`down_revision=b3d7f9a1c5e2`；**downgrade 数据前提**：库里已有 APPROVED/REJECTED 行时需先迁移决定态数据，见迁移 docstring）；上一 head 为 `b3d7f9a1c5e2`（M3 KB-01A 三表）；`alembic check` 应无漂移。
-- **当前下一步（2026-12-12，晚）**：无 OPEN PR，工作区干净、只剩 `main`。下一动作是干净 `main` 上重跑 TD-448 v6 完整 `33×5`（额度不设限；合成门禁全过后才读 refusal 20 条），并补 TD-491/492 的空输出诊断与评分职责澄清。每点独立审查 + CI 全绿后 squash 合并；不改默认 v5，TD-480 专项保持暂停。
+- **当前下一步（2026-12-13）**：见 §1 同日“下一步”：先用 `--refusal-contract no_information` 重跑 20 条拒答，再按顺序修安全拒答合法帮助/引用错位/超范围澄清，各自先写简报；安全话术改动需用户确认。每点独立审查 + CI 全绿后 squash 合并；默认 v5、A12/M4 未验收。
 - 最近提交：`main` 已含 M1-D2 MFA、M1-E1 鉴权内核与 M1-E2 数据范围/职责分离交付（不写具体哈希，避免每次提交后自相矛盾）；工作树应保持干净。
 - 远端：`origin = git@github.com:huluqiwa/campus-elf.git`（SSH；本机 github.com 的 HTTPS 被重置，SSH 的 22/443 可用）。
 - 远端 CI：4 条工作流（backend / frontend / evals / security）。backend/frontend/evals 在面向 `main` 的 PR 与 `main` 推送时按目录路径过滤触发；`security` 在面向 `main` 的 PR、`main` 推送与每周一 03:00 定时运行；同一 PR 的新推送会取消旧运行。**PR 的 CI 未全绿不得合并**（工作流见 AGENTS.md §7）。
