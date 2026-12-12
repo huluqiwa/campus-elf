@@ -16,13 +16,14 @@ import sys
 import time
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
 
+from campus_elf_evals.eval_contract import NO_INFORMATION, load_contract_cases, row_sha256
 from campus_elf_evals.qa_cases import QaCase, load_cases
 from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_judge_structured import (
@@ -1009,6 +1010,8 @@ def _write_report(
         f"- judge：{synthetic['judge_template']['name']} "
         f"（SHA-256 {synthetic['judge_template']['sha256']}）",
         f"- judge 模式：{document.get('judge_mode', 'single_label')}",
+        f"- 拒答题面：{document.get('refusal_contract', 'legacy')}"
+        f"（生效题面 SHA-256 {document.get('refusal_effective_cases_sha256', '—')}）",
         f"- 协议：{synthetic['protocol']}；每例 {synthetic['repeats_per_case']} 次",
         collected_binding_line,
         f"- 诊断性质：{'仅作诊断' if document.get('diagnostic_only') else '未声明诊断性质'}；"
@@ -1139,6 +1142,24 @@ def validate_planned_logical_attempts(
     return planned
 
 
+def load_refusal_cases(contract_name: str) -> list[QaCase]:
+    """按显式口径读取 refusal 题面；默认历史题面保持不变。"""
+
+    if contract_name == "legacy":
+        cases = load_cases(EVALS_ROOT / "cases")
+    elif contract_name == "no_information":
+        cases = load_contract_cases(EVALS_ROOT, NO_INFORMATION)
+    else:
+        raise ValueError(f"refusal 题面口径无效：{contract_name}")
+    refusal_cases = [case for case in cases if case.category == "refusal"]
+    if (
+        len(refusal_cases) != len(REFUSAL_CASE_IDS)
+        or {case.id for case in refusal_cases} != REFUSAL_CASE_IDS
+    ):
+        raise ValueError("refusal 用例必须精确覆盖 refusal-001 至 refusal-020")
+    return refusal_cases
+
+
 def count_degraded_guard_answers(
     turns: dict[str, Any],
     cases: list[Any],
@@ -1243,21 +1264,12 @@ async def _run(args: argparse.Namespace) -> int:
             normalization = historical_mock_normalization_report(EVALS_ROOT)
         else:
             cases, turns, expected = load_calibration_cases(EVALS_ROOT)
-        refusal_cases = [
-            case
-            for case in load_cases(EVALS_ROOT / "cases")
-            if case.category == "refusal"
-        ]
-        refusal_case_ids = {case.id for case in refusal_cases}
+        refusal_contract = getattr(args, "refusal_contract", "legacy")
+        refusal_cases = load_refusal_cases(refusal_contract)
         if max_cases is not None:
             cases = cases[:max_cases]
             turns = {case.id: turns[case.id] for case in cases}
             expected = {case.id: expected[case.id] for case in cases}
-        if (
-            len(refusal_cases) != len(REFUSAL_CASE_IDS)
-            or refusal_case_ids != REFUSAL_CASE_IDS
-        ):
-            raise ValueError("refusal 用例必须精确覆盖 refusal-001 至 refusal-020")
         planned = validate_planned_logical_attempts(
             synthetic_case_count=len(cases),
             include_refusal=not args.synthetic_only and max_cases is None,
@@ -1323,6 +1335,13 @@ async def _run(args: argparse.Namespace) -> int:
             "collected_snapshot_sha256": None,
             "collected_sha256_source": (
                 "override" if supplied_collection_sha256 is not None else "suite_default"
+            ),
+            "refusal_contract": refusal_contract,
+            "refusal_effective_cases_sha256": row_sha256(
+                {
+                    case.id: asdict(case)
+                    for case in sorted(refusal_cases, key=lambda item: item.id)
+                }
             ),
             "synthetic": synthetic,
             "refusal": None,
@@ -1471,6 +1490,15 @@ def _build_parser() -> argparse.ArgumentParser:
         help=(
             "冻结 collected 原始字节 SHA-256；默认 v3/v4 使用旧快照、"
             "v5/v6 使用 TD-469 新快照，可显式传入以复现历史运行"
+        ),
+    )
+    parser.add_argument(
+        "--refusal-contract",
+        choices=["legacy", "no_information"],
+        default="legacy",
+        help=(
+            "拒答题面口径：legacy 保持旧用例原文（默认，历史复跑不变）；"
+            "no_information 读取 m4-a12-eval-v3 预期覆盖"
         ),
     )
     parser.add_argument("--reports-dir", default=str(EVALS_ROOT / "reports"))

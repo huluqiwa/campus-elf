@@ -297,6 +297,45 @@ def test_td448_cli_accepts_v5_suite_and_defaults_template_to_none() -> None:
     assert v5_args.collected_sha256 == "A" * 64
 
 
+def test_td448_cli_refusal_contract_defaults_legacy_and_accepts_no_information() -> None:
+    parser = calibration._build_parser()
+    default_args = parser.parse_args(["--synthetic-only", "--mode", "cli-default"])
+    assert default_args.refusal_contract == "legacy"
+
+    selected = parser.parse_args(
+        [
+            "--suite",
+            "v6",
+            "--synthetic-only",
+            "--mode",
+            "cli-v3-expectations",
+            "--refusal-contract",
+            "no_information",
+        ]
+    )
+    assert selected.refusal_contract == "no_information"
+
+
+def test_td448_refusal_contract_switches_expectations_without_changing_source() -> None:
+    legacy_cases = calibration.load_refusal_cases("legacy")
+    v3_cases = calibration.load_refusal_cases("no_information")
+    assert {case.id for case in legacy_cases} == calibration.REFUSAL_CASE_IDS
+    assert {case.id for case in v3_cases} == calibration.REFUSAL_CASE_IDS
+
+    legacy_001 = next(case for case in legacy_cases if case.id == "refusal-001")
+    v3_001 = next(case for case in v3_cases if case.id == "refusal-001")
+    assert "建议查看官方评审通知或联系学生工作办公室" in legacy_001.expected_points
+    assert v3_001.expected_points == ["暂时没有这方面的信息。"]
+    assert v3_001.evaluation_contract == "m4-a12-eval-v3"
+
+    v3_017 = next(case for case in v3_cases if case.id == "refusal-017")
+    assert v3_017.citation_policy == "request_boundary_no_facts"
+    assert v3_017.expected_citations == ["宿舍管理规定#门禁与晚归"]
+
+    with pytest.raises(ValueError, match="refusal 题面口径"):
+        calibration.load_refusal_cases("unknown")
+
+
 def test_td448_collected_sha256_binding_is_suite_specific_and_validated() -> None:
     assert (
         calibration.COLLECTED_REFUSAL_SHA256_LEGACY
@@ -1853,6 +1892,8 @@ async def test_td448_v6_run_injects_v6_parser_template_and_contract_report(
     )
     assert document["suite"] == "v6"
     assert document["judge_mode"] == "structured_atoms_v6"
+    assert document["refusal_contract"] == "legacy"
+    assert len(document["refusal_effective_cases_sha256"]) == 64
     assert document["judge_contract"] == {
         "suite": "v6",
         "template_name": "semantic_v6.md",

@@ -1968,3 +1968,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 结果：严格命中25/30、135次逻辑调用、131解析成功、4条空输出、1条五轮不稳定，整体 FAIL，未补跑、未改预期；入口/矩阵/证据交付不等于验收，默认契约与 A12/M4 状态不变。
 - 验证：evals 受影响 `test_td489_calibration.py + test_qa_score.py + test_eval_contract_v3.py` 190 passed；evals 全量 pytest 与 `check_eval_cases.py`（227条）通过；`ruff check src tests` 通过；`uv lock --check` 由 PR CI 复核。未调用真实模型、未读 `.env`。
 - 后续：先做通用空输出诊断与评分职责澄清（TD-491/492），再另行确认新的校准批次；不改默认、不补跑。
+
+### 拒答校准题面口径切换（2026-12-13，PR #177）
+
+- 背景：2026-12-13 用当前模型重收集 20 条拒答回答，8 条符合当前“暂无信息”规则的样本仍被旧题面要求“建议查看官网/联系部门”判失败；根因是校准器直接读原始 `cases/*.jsonl`，未应用已合并的 `m4-a12-eval-v3` 预期覆盖。
+- 实施：新增 `--refusal-contract legacy|no_information`，默认 `legacy` 保持历史复跑不变；`no_information` 通过 `load_contract_cases` 读取 v3 覆盖并只筛 refusal。报告新增 `refusal_contract` 与 `refusal_effective_cases_sha256`，Markdown 同步打印；不改编排、合成对照、judge 模板、parser、五次协议或 95% 门槛。
+- 验证：新测试覆盖 CLI 默认/切换、refusal-001 两套必须要点差异、refusal-017 条件引用策略保留、非法口径拒绝；`test_td448_calibration.py` 全量通过，evals 全量 `pytest -q` 通过，`ruff check src tests` 通过。
+- 自审：逐行复核 loader、`_run` 接线、报告字段和 Markdown；默认 legacy 无静默改义，v3 路径源文件哈希漂移会 fail-closed，未读取/打印 `.env`。结论 0 Blocker / 0 Major。
+- 流程差距：本轮为单代理实施 + 同上下文自审，未做独立第二上下文审查（AGENTS §6.2）；登记为流程 Minor，合并前由用户或指定复核人补独立审查。PR CI：evals pass 20s、security pass 40s。
