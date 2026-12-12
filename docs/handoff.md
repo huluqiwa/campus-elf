@@ -38,7 +38,9 @@
 
 **工作区规范化（2026-12-12）**：主检出已从 `codex/td-480-temp-model-pool@6b97132` 切回 `main`（基线 `4d36035`，其后 #166、#167 各前进一提交）并保持干净；19 个已合并/已归档的本地分支与 5 个远端陈旧分支已删除，本地与远端都只剩 `main` + 两张 OPEN PR 分支（TD-489 `#150`、TD-448 `#148`），外加 TD-489 工作树 `.git/wip/td489`。项目外 5 个 Codex 工作树（`C:\Users\Hasee\.codex\worktrees`）已清空，改动导出为 `.git/wip/archive/*.patch`；6 个未合并探索分支与 TD-480 分支打包为 `.git/wip/archive/branches-unmerged-20261212.bundle`（`git bundle verify` 通过）。TD-480 快照仍在 `stash@{0}`，台账与取回命令见 §2.2。
 
-**单套模型配置统一（2026-12-12，TD-511，PR #167 → squash `434e98d`）**：本机 `.env` 只有一套模型配置（`TEMP_API_KEY_1`/`TEMP_BASE_URL`/`TEMP_MODEL`），现在同时供后端运行时、评估与请求诊断使用——development/test 启动时自动回填 `llm_*`，只配 `TEMP_*` 即可跑真实模型；显式 `LLM_*`（部署/e2e 注入）优先且不被 `.env` 覆盖；`TEMP_*` 缺项、或出现在 staging/production 一律启动失败。10 槽位 key 池方案（TD-480）按用户指令放弃，快照已留档后删除；"变量名该改但会牵动诊断冻结身份"登记 TD-512。
+**单套模型配置统一（2026-12-12，TD-511，PR #167 → squash `434e98d`）**：本机 `.env` 只有一套模型配置（`TEMP_API_KEY_1`/`TEMP_BASE_URL`/`TEMP_MODEL_1`/`TEMP_MODEL_2`），现在同时供后端运行时、评估与请求诊断使用——development/test 启动时自动回填 `llm_*`，只配 `TEMP_*` 即可跑真实模型；显式 `LLM_*`（部署/e2e 注入）优先且不被 `.env` 覆盖；`TEMP_*` 缺项、或出现在 staging/production 一律启动失败。10 槽位 key 池方案（TD-480）按用户指令放弃，快照已留档后删除；"变量名该改但会牵动诊断冻结身份"登记 TD-512。
+
+**模型额度降级（2026-12-12，TD-511 补充，PR #169 → squash `cb4d20e`）**：`TEMP_MODEL_1` 是主模型，`TEMP_MODEL_2` 是主模型**额度用完**后的降级候选（同一把 key / 同一 base_url）。适配器按 HTTP 402 或 429 且错误码明确为配额类（`insufficient_quota` 等）切档；普通 429 仍按瞬时限流退避重试；候选耗尽即失败。流式只在首 delta 前切换，显式指定 `model` 不切。旧单值 `TEMP_MODEL` 仅作兼容（等价主模型）。部署侧可用 `LLM_FALLBACK_MODELS` 显式给候选；评估/诊断侧的模型级降级尚未接入（需升版冻结身份）。
 
 **代码/文档审计（2026-12-11，对 `main@80e2256` 只读）**：静态门禁、RLS 覆盖（46 张含 tenant_id 表，44 张 RLS + 2 张平台表按角色隔离）、SSE 脱敏、提示词版本与评估阈值（85/100/90/95/80）未发现造假或降门槛。确认的问题：①CI 测试栈只启 PG/Redis/Qdrant，M4 六条真实 TEI 业务链与 KB 构建用例整模块 skip（既有 TD-295，延后 M6；引用 CI 通过数时不得当作覆盖这些链路）；②诊断入口写死本机路径（登记 TD-510）；③诊断脚本常量未引用 `LIMITS`、7 处 `# noqa` 写法无效；④M4 业务用例 docstring 把 SQL 置 `TEST_PASSED` 写成真实状态迁移（KB-04A 门禁由 `test_kb_acl_retrieval.py` 的真实 `run_kb_test` 覆盖）。③④已随审计修复 PR 处理，①②留档。
 
@@ -139,6 +141,7 @@
 # 0) 一次性：本地配置（.env 不入库）
 cp .env.example .env      # 必须补 JWT_SECRET（≥32 字节，openssl rand -hex 32）与 ENCRYPTION_KEK（32 字节 base64，openssl rand -base64 32）
 #    模型配置只写 .env 里那一套 TEMP_*（TD-511：后端 development/test 自动回填 llm_*）；
+#    TEMP_MODEL_1 是主模型、TEMP_MODEL_2 是额度用完后的降级候选（旧 TEMP_MODEL 仅兼容）。
 #    不要再补一份 LLM_*——显式 LLM_* 优先，会让本机到底在用哪套变得不可见。
 
 # 1) 起测试栈（postgres/redis/qdrant/mailhog → 4 个 healthy）
