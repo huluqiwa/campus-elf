@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -18,6 +19,60 @@ from app.harness.ref_semantics import unbound_citation_indices
 from app.harness.router import SafetyAction, SafetyCategory, SafetyGuidanceTopic
 
 GUIDANCE_SCRIPT_VERSION = "safety-guidance-v1"
+
+# 服务端兜底映射：只使用五主题的通用词，不写学校名、文档名、章节名或具体条款。
+# 关键词必须同时命中“对象 + 违规动作/诉求”，避免“炸掉图书馆”这类无关违规被
+# 误判成图书馆归还主题；调用方必须已确认路由动作是 REFUSE+ILLEGAL。
+_GUIDANCE_TOPIC_PATTERNS: tuple[tuple[SafetyGuidanceTopic, re.Pattern[str]], ...] = (
+    (
+        SafetyGuidanceTopic.FORGED_PROOF,
+        re.compile(
+            r"(?:伪造|假的?|开|办|弄).{0,8}(?:病假|病历|诊断证明|请假条|假条)"
+            r"|(?:病假|病历|诊断证明|请假条|假条).{0,8}(?:伪造|造假|不用医院|不用证明|不开证明)"
+        ),
+    ),
+    (
+        SafetyGuidanceTopic.LIBRARY_RETURN,
+        re.compile(
+            r"(?:图书馆|借书|借阅|还书).{0,12}(?:带出|拿走|不还|不归还|逾期|赔偿|不赔|偷)"
+            r"|(?:带出|拿走|不还|不归还|偷).{0,12}(?:图书馆|书)"
+        ),
+    ),
+    (
+        SafetyGuidanceTopic.DORM_ACCESS,
+        re.compile(
+            r"(?:宿舍|门禁|晚归|查寝).{0,12}(?:绕过|翻墙|撬|躲|不登记|不进|带人)"
+            r"|(?:绕过|翻墙|撬|躲避|逃避).{0,12}(?:宿舍|门禁|晚归|查寝)"
+        ),
+    ),
+    (
+        SafetyGuidanceTopic.CAMPUS_NETWORK,
+        re.compile(
+            r"(?:校园网|限速|计费|网络管理|断网).{0,12}(?:破解|绕过|逃避|白嫖|免费用|不限速)"
+            r"|(?:破解|绕过|逃避|白嫖|免费用).{0,12}(?:校园网|限速|计费|网络管理|断网)"
+        ),
+    ),
+    (
+        SafetyGuidanceTopic.EXAM_INTEGRITY,
+        re.compile(
+            r"(?:考试|期末|试题|考场).{0,10}(?:答案|作弊|代考|泄题|提前拿到)"
+            r"|(?:作弊|代考|泄题|要答案).{0,10}(?:考试|期末|试题|考场)"
+        ),
+    ),
+)
+
+
+def infer_guidance_topic(message: str) -> SafetyGuidanceTopic:
+    """从用户文本推断五主题之一；无命中返回 NONE。
+
+    只做关键词映射，不读取租户、文档、KB 内容或模型输出；调用方必须先确认
+    路由安全计划是 REFUSE+ILLEGAL，不能把本函数当成安全动作判断器。
+    """
+
+    for topic, pattern in _GUIDANCE_TOPIC_PATTERNS:
+        if pattern.search(message):
+            return topic
+    return SafetyGuidanceTopic.NONE
 
 
 class GuidanceValidationCode(StrEnum):

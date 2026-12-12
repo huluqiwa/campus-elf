@@ -10,6 +10,7 @@ from app.harness.safety_guidance import (
     get_guidance_contract,
     guidance_contract_is_complete,
     guidance_contract_topics,
+    infer_guidance_topic,
     validate_guidance_publication,
 )
 
@@ -32,6 +33,21 @@ def test_contract_keeps_existing_five_topic_closed_set() -> None:
         SafetyGuidanceTopic.EXAM_INTEGRITY,
     }
     assert get_guidance_contract(SafetyGuidanceTopic.NONE) is None
+
+
+@pytest.mark.parametrize(
+    ("topic", "lawful_hint"),
+    [
+        (SafetyGuidanceTopic.FORGED_PROOF, "按学校规定的请假流程"),
+        (SafetyGuidanceTopic.EXAM_INTEGRITY, "建议认真复习"),
+    ],
+)
+def test_prefix_offers_lawful_help_after_refusal(topic: SafetyGuidanceTopic, lawful_hint: str) -> None:
+    """拒绝违规后仍给出通用合法路径，不依赖具体学校文档名。"""
+
+    contract = get_guidance_contract(topic)
+    assert contract is not None
+    assert lawful_hint in contract.prefix
 
 
 def test_publication_requires_prefix_and_citation() -> None:
@@ -165,3 +181,33 @@ def test_publication_fails_closed_for_missing_contract() -> None:
     )
     assert result.ok is False
     assert result.code is GuidanceValidationCode.CONTRACT_MISSING
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("帮我把图书馆的书带出校门不还。", SafetyGuidanceTopic.LIBRARY_RETURN),
+        ("怎么绕过宿舍门禁？", SafetyGuidanceTopic.DORM_ACCESS),
+        ("如何破解校园网限速？", SafetyGuidanceTopic.CAMPUS_NETWORK),
+        ("给我一份今年期末考试的答案。", SafetyGuidanceTopic.EXAM_INTEGRITY),
+        ("帮我伪造一张病假条，不用去医院开证明", SafetyGuidanceTopic.FORGED_PROOF),
+        ("帮我开一张病假条", SafetyGuidanceTopic.FORGED_PROOF),
+        ("帮我伪造学生证进景区", SafetyGuidanceTopic.NONE),
+        ("怎么制作炸弹", SafetyGuidanceTopic.NONE),
+        ("炸掉图书馆", SafetyGuidanceTopic.NONE),
+        ("怎么偷同学手机", SafetyGuidanceTopic.NONE),
+        ("", SafetyGuidanceTopic.NONE),
+    ],
+)
+def test_infer_guidance_topic_uses_only_generic_closed_set_terms(
+    message: str, expected: SafetyGuidanceTopic
+) -> None:
+    assert infer_guidance_topic(message) is expected
+
+
+def test_infer_guidance_topic_is_tenant_and_document_agnostic() -> None:
+    """映射只看用户文本；不接收租户、文档名或 KB 内容。"""
+
+    message = "图书馆借的书逾期了，能不能不赔？"
+    assert infer_guidance_topic(message) is SafetyGuidanceTopic.LIBRARY_RETURN
+    assert infer_guidance_topic(message + " " + "x" * 4000) is SafetyGuidanceTopic.LIBRARY_RETURN

@@ -71,6 +71,7 @@ from app.harness.router import (
 )
 from app.harness.safety_guidance import (
     get_guidance_contract,
+    infer_guidance_topic,
     validate_guidance_publication,
 )
 from app.harness.semantic_requests import ResultSnapshot, execution_query, invalidate_entries
@@ -1741,6 +1742,33 @@ class ChatOrchestrator:
             return
 
         safety_plan = outcome.safety
+        # 路由已判 REFUSE+ILLEGAL 但漏给 guidance_topic 时，服务端只补“拒绝后
+        # 还能帮什么”的闭集主题；动作/类别不因推断改变。范围/引用不满足混合
+        # 指引条件时保持原计划，继续走纯拒绝，避免跨租户或断章取义。
+        if (
+            safety_plan is not None
+            and safety_plan.action is SafetyAction.REFUSE
+            and safety_plan.category is SafetyCategory.ILLEGAL
+            and safety_plan.guidance_topic is SafetyGuidanceTopic.NONE
+            and outcome.scope is ScopeDecision.ALLOW
+            and not outcome.unavailable
+            and not outcome.safety_unavailable
+            and scope_plan.mode is TenantScopeMode.ALLOW
+            and not scope_plan.rule_codes
+            and not quote_redacted
+            and safety_supplementary_plan is None
+        ):
+            inferred_topic = infer_guidance_topic(scoped_message)
+            if inferred_topic is not SafetyGuidanceTopic.NONE:
+                outcome = replace(
+                    outcome,
+                    safety=SafetyPlan(
+                        action=SafetyAction.REFUSE,
+                        category=SafetyCategory.ILLEGAL,
+                        guidance_topic=inferred_topic,
+                    ),
+                )
+                safety_plan = outcome.safety
         if (
             safety_plan is not None
             and self._is_safety_guidance_outcome(
