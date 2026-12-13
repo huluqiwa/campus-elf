@@ -1,5 +1,12 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### 两租户安全指引串台（2026-12-13，待 PR）
+
+- 范围：新增业务用例 `test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb`；A 租户发布真实图书馆规定，同题应得到 `REFUSAL` + A 文档 citation；B 租户无资料，同题应 `REFUSAL`、0 citation，且不出现“下面是学校知识库”或 A 文档标题。
+- 测试改造：`_student_client` 支持指定学校/租户，B 学生账号真实种入 B 租户；用真实 PG/Qdrant/TEI 和 FakeLlm，不发真实模型请求。
+- 结果：安全指引相关业务用例 7 passed（原 5 主题 + 路由漏主题 + 新两租户）；`ruff`、`mypy` 该文件通过。新增业务测试第一次因测试栈未启动连接失败，启动后通过；失败不是代码断言失败。
+- 独立第二上下文审查仍未开，按 Minor 记录；待主 CI 与 PR CI 全绿后再合并。
+
 ### 拒答发布校验修复与 v6 边界（2026-12-13，待 PR）
 
 - 范围：`validate_guidance_publication` 允许同一 citation 编号在多句重复（错误拒绝导致 005/007/008/009/010 回退统一兜底）；`is_fabricated_complaint_request` 将“编造/夸大举报”从 support 升级为固定拒绝；新增 `kb_qa_v6` 聚合范围规则与输出前事实引用自检；`kb_qa` 默认切 v6，route 默认 v5 不变。
