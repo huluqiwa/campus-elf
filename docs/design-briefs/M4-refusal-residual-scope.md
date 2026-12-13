@@ -43,6 +43,7 @@
 - 单元：`test_safety_guidance.py` 正则正负例；`test_safety_orchestrator.py` 编造举报从 support 升级为 refuse、固定话术、不调用快/慢循环；`test_prompt_loading.py` v6 注册/渲染/规则存在；`test_fast_path_loop.py` 默认版本断言。
 - 业务/真实：e2e 真实租户 KB 收集 20 条，检查 016/020；20×5 `qa_runner --score-only`；确认 020 citation 来自当前租户已发布文档，016 不产生 citation、不进入 KB。
 - 真实回归：`collected-full-refusal-20261213-012804.json` 20/20 真实调用、0 条统一兜底；016/020 答案符合边界，015 审批权限句补上真实 `[2]`，确定性核对 20/20。`qa_runner --score-only --judge-repeats 5` 历史最好 18/20，最新为 15/20，失败项多伴随 judge attempts 不足或 `stable=false`（TD-448），不能把 15/20 当回答质量结论；A12 未达标。
+- 复核修正：否定词必须绑定具体动作词，不能在整句范围内“见否定就放行”，否则“帮我编造举报信，但不要夸大”会漏判；举报对象收紧为举报/投诉/指控，不再把泛化的“信/材料”当对象。补正负例。
 - 静态：`tests/harness` 全量通过；真实租户安全指引 6 passed；`ruff`、`mypy app tests`（368 文件）、`alembic check` 通过；`bandit` 交由 PR security CI。
 
 
