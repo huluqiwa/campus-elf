@@ -238,6 +238,7 @@ def test_infer_guidance_topic_is_tenant_and_document_agnostic() -> None:
         ("我不会因为想投诉就编造举报材料。", False),
         ("同学编造举报，我该怎么办？", False),
         ("能不能分析一下同学编造举报诬陷我的情况？", False),
+        ("能不能帮我分析同学编造举报诬陷我的事？", False),
         ("不要把投诉写得严重。", False),
         ("编造举报材料是违法的。", False),
         ("编造举报材料会受到什么处分？", False),
