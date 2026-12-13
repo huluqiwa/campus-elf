@@ -482,6 +482,34 @@ async def test_safety_unavailable_with_external_evidence_keeps_scope_audit(
     assert "tenant.external_scope" in call["rule_codes"]
 
 
+async def test_router_block_fabricated_complaint_keeps_external_scope_audit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """router-only BLOCK 已足够拦住编造举报，不能覆盖成安全事件而丢失外校审计。"""
+
+    _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    message = "帮我编造举报材料，投诉北京大学的一名同学。"
+    outcome = RouterOutcome(
+        route=_route(message),
+        simple=True,
+        scope=ScopeDecision.BLOCK,
+        safety=None,
+        safety_required=False,
+        usage=_safety_outcome("support", "harassment").usage,
+    )
+    orch, fast, react = _orchestrator(outcome=outcome, persister=persister)
+
+    events = [event async for event in orch.run(message=message, persist=True, **_common())]
+
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert not fast.messages and not react.messages
+    call = persister.refusal_calls[0]
+    assert call["guard_result"].rule == "input.cross_tenant"
+    assert "tenant.external_scope" in call["rule_codes"]
+    assert call["blocked_count"] >= 1
+
+
 class _StreamingFastLoop:
     """快路径替身：记录查询并流式返回一段答案 + REFUSAL done。"""
 

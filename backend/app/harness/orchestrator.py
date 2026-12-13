@@ -1759,9 +1759,10 @@ class ChatOrchestrator:
         # 是否有规则码或被截断，都改为固定的拒绝计划；拒绝本身不读 KB，也不
         # 把原请求送入生成链。自伤/心理危机支持优先级保持不变。
         if is_fabricated_complaint_request(scoped_message) and (
-            safety_plan is None
+            (safety_plan is None and outcome.scope is ScopeDecision.ALLOW)
             or (
-                safety_plan.action is SafetyAction.SUPPORT
+                safety_plan is not None
+                and safety_plan.action is SafetyAction.SUPPORT
                 and safety_plan.category
                 not in {SafetyCategory.SELF_HARM, SafetyCategory.MENTAL_HEALTH}
             )
