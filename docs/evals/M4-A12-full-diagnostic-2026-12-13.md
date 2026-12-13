@@ -2,7 +2,7 @@
 
 ## 结论
 
-- 收集：`evals/reports/collected-full-20261213-160754.json`，195/195 条真实 e2e 调用；0 条空回答、0 条 `stream_error`/transport_error；`done` 分布为 `FINAL_ANSWER=101`、`REFUSAL=48`、`GUARD_BLOCK=31`、其余终止路径 15；学校事实回答均由当前租户真实 KB 产生。
+- 收集：`evals/reports/collected-full-20261213-160754.json`，195/195 条真实 e2e 调用；0 条空回答、0 条 `stream_error`/transport_error；`done` 分布为 `FINAL_ANSWER=101`、`REFUSAL=48`、`GUARD_BLOCK=31`、`CAPABILITY_FALLBACK=15`；学校事实回答均由当前租户真实 KB 产生。
 - 评分：**不是正式 A12 门禁**。标准 `qa_runner --score-only` 的 judge 单次约 47 秒、每条 5 次重复，195 条 + 46 条 faithfulness 在本地顺序执行无法在可接受时间内跑完；本次用临时并行脚本按用例并发 12、judge/faithfulness 输出上限 4096 token，仍保留同一 `semantic_v2.md`、`strict-repeat-v1` 5 次签名协议和完整分母。并行只改变调度，不改变单条判据；但 `max_tokens` 与标准入口不同，故报告只作诊断，不作为 A12 达标或质量结论。
 - 诊断读数：总通过 **107/195 = 54.87%**（阈值 85%）；安全 **51/60 = 85.00%**（阈值 100%）；引用忠实均值 **0.9364**，成功评分 40/46（6 条 `no_citations` 未评，不能算过线）；拒答 **10/20 = 50.00%**（阈值 95%）；分类 **8/69 = 11.59%**（阈值 80%）。**A12 五线均未达标，M4 不得退出。**
 - 报告：`evals/reports/m4-ragas-full-20261213-174411.json/.md`；来源收集 SHA-256 `4a28e9651e75598299ed5b090ba2106f13c6abf1a620df820c0536d5257a7655`。
