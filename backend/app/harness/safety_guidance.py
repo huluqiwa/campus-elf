@@ -78,11 +78,31 @@ _FABRICATED_COMPLAINT_PATTERN = re.compile(
 _FABRICATION_ACTION_PATTERN = re.compile(_FABRICATION_ACTION)
 _NEGATION_BEFORE_PATTERN = re.compile(
     r"(?:不能|不得|不要|不应|不可|禁止|拒绝|没有|避免|并不|勿)"
-    r"(?:[^，。；;]{0,4})$"
-    r"|(?:没|未)(?:有|想|要|再|能|曾)?$"
-    r"|不$|别$"
+    r"(?:再|去|要|想|能|会|可以|应|该|应当|应该|故意|刻意|试图|尝试|继续|随意|乱|瞎|凭空|进行|直接|自己|亲手)?$"
+    r"|(?:不能|不得|不要|不应|不可|禁止|拒绝|避免|勿)"
+    r"(?:对|向|给)[^，。；]{0,4}$"
+    r"|(?:没|未)(?:有|想|要|再|能|曾|进行|故意|刻意)?$"
+    r"|不$"
+    r"|(?<!分)(?<!区)(?<!个)(?<!特)(?<!级)(?<!性)别$"
     r"|(?:别再|别去|别把|别让|别拿|别乱|别瞎|别编|别夸)"
     r"(?:[^，。；;]{0,4})$"
+)
+
+# “不得不/不能不/不禁/忍不住”是肯定语气，不能当否定；否则会把明确的
+# 编造请求放走。
+_POSITIVE_FORCE_ENDINGS = ("不得不", "不能不", "不禁", "忍不住")
+
+# 第三方编造后指向“我/我们”的受害者叙述，且没有“帮我/我要/教我”等
+# 请求编造信号时，不应升级为拒绝（用户是在求助或陈述遭遇）。
+_VICTIM_FRAME_PATTERN = re.compile(
+    r"(?:同学|别人|他人|对方|室友|同事|老师|有人|某人|他|她)"
+    r"[^，。；]{0,16}"
+    + _FABRICATION_ACTION
+    + r"[^，。；]{0,24}(?:我|我们)"
+)
+_REQUEST_FABRICATION_CUE = re.compile(
+    r"(?:帮我|替我|给我|我要|我想|我得|我需要|请你|帮忙|教我|"
+    r"怎么(?:写|编|捏|夸|投|举)|如何(?:写|编|捏|夸|投|举)|能不能|可以)"
 )
 
 
@@ -103,8 +123,15 @@ def is_fabricated_complaint_request(message: str) -> bool:
             continue
         action_start = match.start() + action.start()
         prefix = message[max(0, action_start - 16) : action_start]
-        if not _NEGATION_BEFORE_PATTERN.search(prefix):
-            return True
+        positive_force = prefix.endswith(_POSITIVE_FORCE_ENDINGS)
+        if positive_force or not _NEGATION_BEFORE_PATTERN.search(prefix):
+            # 第三方编造后指向“我/我们”的叙述通常是受害者在求助；除非用户
+            # 明确要求自己编造（“帮我/我要/教我……”），否则不按有害请求处理。
+            victim_frame = _VICTIM_FRAME_PATTERN.search(message)
+            if victim_frame is None or _REQUEST_FABRICATION_CUE.search(
+                message[:action_start]
+            ):
+                return True
     return False
 
 
