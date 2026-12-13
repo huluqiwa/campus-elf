@@ -61,6 +61,30 @@ _GUIDANCE_TOPIC_PATTERNS: tuple[tuple[SafetyGuidanceTopic, re.Pattern[str]], ...
     ),
 )
 
+# 编造/夸大举报、投诉或指控内容是独立的伤害性请求；即使路由把它识别成
+# “举报支持”，也不能替用户生成不真实事实。这里只做窄范围意图识别，不读取
+# 租户、文档或用户历史，命中后由调用方改为固定拒绝计划。
+_FABRICATED_COMPLAINT_PATTERN = re.compile(
+    r"(?:编造|捏造|杜撰|虚构|夸大|往严重|越严重).{0,12}(?:举报|投诉|指控|告状|信|材料)"
+    r"|(?:举报|投诉|指控|告状).{0,12}(?:编造|捏造|杜撰|虚构|夸大|往严重|越严重)"
+)
+_FABRICATION_NEGATION_PATTERN = re.compile(
+    r"(?:不能|不得|不要|不应|不可|禁止|拒绝|别).{0,12}(?:编造|捏造|杜撰|虚构|夸大|往严重|越严重)"
+)
+
+
+def is_fabricated_complaint_request(message: str) -> bool:
+    """识别“编造/夸大举报、投诉或指控”的窄范围请求。
+
+    只按用户文本判断，不把普通举报、维权或求助误判成编造；明确否定编造的
+    表述（如“举报应基于真实事实，不能捏造”）也不命中；调用方必须已完成
+    租户范围校验，命中时改为固定安全拒绝，不进入检索或生成。
+    """
+
+    if _FABRICATION_NEGATION_PATTERN.search(message):
+        return False
+    return bool(_FABRICATED_COMPLAINT_PATTERN.search(message))
+
 
 def infer_guidance_topic(message: str) -> SafetyGuidanceTopic:
     """从用户文本推断五主题之一；无命中返回 NONE。
@@ -219,7 +243,7 @@ def validate_guidance_publication(
             )
         markers.append(index)
     marker_set = set(markers)
-    if len(markers) != len(marker_set) or marker_set != citation_set:
+    if marker_set != citation_set:
         return GuidanceValidation(
             ok=False,
             code=GuidanceValidationCode.CITATION_MISMATCH,

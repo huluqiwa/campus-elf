@@ -49,7 +49,7 @@ async def assert_trace(tenant: Any, events: list[Any], *, path: str, stop: str, 
         "where tenant_id=:t and turn_id=:turn", t=str(tenant), turn=meta["turn_id"])
     prompt = "route" if path == "guard" else "react" if path == "react" else "kb_qa"
     assert actual == [{"route_path": path, "prompt_name": prompt,
-        "prompt_version": "v9" if path == "guard" else "v5", "stop_reason": stop}]
+        "prompt_version": "v9" if path == "guard" else "v5" if path == "react" else "v6", "stop_reason": stop}]
     if path != "guard":
         route_spans = await rows("select attributes_json from chat_trace_spans where tenant_id=:t "
             "and trace_id=:tr and name='scope_router'", t=str(tenant), tr=trace_id)

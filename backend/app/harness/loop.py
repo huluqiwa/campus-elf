@@ -70,7 +70,7 @@ from app.kb.chat_retrieval import ChatEvidence, ChatRetriever
 logger = logging.getLogger(__name__)
 
 PROMPT_NAME = "kb_qa"
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
 
 # 兜底话术（固定文案；不提示「存在但无权」——design §5.8）
 # 普通拒答与「未上线能力兜底」解耦（TD-368）：无可靠信息仅简洁说明暂无，见

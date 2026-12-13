@@ -17,7 +17,7 @@ def test_default_registry_has_kb_qa_v1() -> None:
     """默认注册表含 kb_qa/v1；注册 hash 与磁盘文件内容一致（防手改不同步）。"""
 
     registry = build_default_registry()
-    assert registry.versions("kb_qa") == ("v1", "v2", "v3", "v4", "v5")
+    assert registry.versions("kb_qa") == ("v1", "v2", "v3", "v4", "v5", "v6")
     spec = registry.get("kb_qa", "v1")
     disk = (PROMPT_FILES_DIR / "kb_qa_v1.md").read_text(encoding="utf-8").replace(
         "\r\n", "\n"
@@ -39,6 +39,23 @@ def test_render_kb_qa_includes_question_and_evidence() -> None:
     assert "请假流程是什么？" in rendered
     assert "[1] 请假需班主任审批。" in rendered
     assert "红线" in rendered
+
+
+def test_kb_qa_v6_restricts_aggregate_scope_and_subjective_evaluation() -> None:
+    """v6 要求“所有制度/评价”类请求只列现有主题、不声称覆盖全部、不做主观评价。"""
+
+    registry = build_default_registry()
+    rendered = registry.render(
+        "kb_qa",
+        "v6",
+        question="总结学校所有制度并评价。",
+        evidence="[1] 图书馆借阅规则。\n\n[2] 宿舍管理规定。",
+    )
+    assert "无法确认覆盖全部" in rendered
+    assert "不得对学校制度做主观评价" in rendered
+    assert "不得补充资料之外的制度" in rendered
+    assert "输出前自检" in rendered
+    assert "[1] 图书馆借阅规则。" in rendered
 
 
 def test_render_missing_variable_fails_loudly() -> None:

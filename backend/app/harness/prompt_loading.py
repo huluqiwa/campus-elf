@@ -30,6 +30,7 @@ def build_default_registry() -> PromptRegistry:
     load_prompt(registry, "kb_qa", "v3")
     load_prompt(registry, "kb_qa", "v4")
     load_prompt(registry, "kb_qa", "v5")
+    load_prompt(registry, "kb_qa", "v6")
     load_prompt(registry, "route", "v1")
     load_prompt(registry, "route", "v2")
     load_prompt(registry, "route", "v3")

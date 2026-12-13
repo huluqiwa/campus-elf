@@ -54,9 +54,16 @@
 - 关键词误判：只对已判定 illegal 的回合生效，最坏是多给一条公开校规指引，不改变拒绝；记录映射命中率，后续可换成语义分类。
 - 混合命中：只要存在其它 safety/injection 命中就回退纯拒绝，避免组合绕过。
 - 引用发布：复用 `validate_guidance_publication`，主题/引用不完整时 fail-closed。
-- 未决：refusal-005 的“申请要求”引用被语义过滤剔除（sim=0.61）不在本点；单独修引用选择，避免和安全路径混在一起。
-- 未决：refusal-020 “总结所有制度”属超范围澄清，另做。
+- 已修复（2026-12-13）：refusal-005 的“申请要求”引用被语义过滤剔除，根因是 `validate_guidance_publication` 把“同一引用编号在多句重复出现”误判为引用错位，导致本已生成的真实 `[1][2]` 被回退成统一兜底；删除重复标记的唯一性限制后，005/007/008/009/010 均恢复固定拒绝前言 + 当前租户真实 citation。
+- 已另立简报：refusal-020 “总结所有制度/评价”和 refusal-016 “编造举报”见 `docs/design-briefs/M4-refusal-residual-scope.md`。
 
 ## 7. 高风险确认
 
 本点改变 AI 安全拒答后的行为，属于 AGENTS §11 高风险项；**2026-12-13 用户已确认方案 A**，并补充 SaaS 多租户约束：不得写死当前模拟文档/章节/事实，检索引用必须走当前租户权限，租户无资料时必须纯拒绝。实现按此约束完成。
+
+## 8. 2026-12-13 复测与修复
+
+- 真实 e2e 收集第一次仍因容器没有模型配置（`LLM_AUTH 401`）产生 20 条 `input.safety_unavailable` 兜底，已判定无效；重新注入 `.env` 的 `TEMP_API_KEY_1`/`TEMP_BASE_URL`/`TEMP_MODEL_1` 后，收集快照 `collected-full-refusal-20261212-230507.json` 为有效真实回答（0 条统一兜底）。
+- 修复前真实 20×5 评分：refusal 18/20；005/007/008/009 的 citation 失败来自发布校验误判重复标记，010 同样受此影响。把 `validate_guidance_publication` 从“每个编号必须唯一”改为“正文标记集合必须等于 citation 集合、允许同一编号重复使用”后，四条的手工复测都返回固定拒绝前言 + 当前租户真实 citation，`stop_reason=REFUSAL`。
+- 单测新增“同一证据编号重复出现应通过发布校验”；原“拒绝重复标记”的断言按真实 prompt 语义修正为 CITATION_MISMATCH 仅针对未绑定/越界编号。
+- 020/016 仍属于另一个边界，已按 `M4-refusal-residual-scope.md` 修复并重新采样；全量 20×5 结果以最终报告为准，不在本简报冒充达标。
