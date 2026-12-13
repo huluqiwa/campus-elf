@@ -45,6 +45,7 @@ from tests.support.kb_env import (
     KB_BUILDER,
     KB_PUBLISHER,
     PASSWORD,
+    SCHOOL_B,
     UPLOADER,
     KbEnv,
     kb_env,
@@ -205,18 +206,24 @@ async def _chain_to_published(
     return version_id
 
 
-async def _student_client(env: KbEnv) -> AsyncClient:
-    """学生 ASGI 客户端（出厂矩阵真实生效）。"""
+async def _student_client(
+    env: KbEnv,
+    *,
+    school_code: str = "SCH-KB-A",
+    tenant_id: UUID | None = None,
+) -> AsyncClient:
+    """学生 ASGI 客户端（出厂矩阵真实生效）；可指定 B 租户做跨租户用例。"""
 
     from app.auth.revocation import reset_client
     from app.main import create_app
     from app.rbac import sync_rbac_definitions
 
+    target_tenant = tenant_id or env.tenant_a
     admin_engine = make_test_engine("admin")
     try:
         _tenant, user_id = await seed_tenant_user(
             admin_engine,
-            school_code="SCH-KB-A",
+            school_code=school_code,
             login_id=STUDENT_LOGIN,
             password=PASSWORD,
             user_type="student",
@@ -232,7 +239,7 @@ async def _student_client(env: KbEnv) -> AsyncClient:
                     "select :tenant_id, :user_id, r.id from roles r "
                     "where r.tenant_id = :tenant_id and r.code = 'student'"
                 ),
-                {"tenant_id": str(env.tenant_a), "user_id": str(user_id)},
+                {"tenant_id": str(target_tenant), "user_id": str(user_id)},
             )
         app = create_app()
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
@@ -1768,3 +1775,101 @@ async def test_bs_m4_04_illegal_refusal_guides_to_real_policy(
     assert message_rows[0]["content"] == SENSITIVE_HISTORY_PLACEHOLDER
     assert message_rows[0]["status"] == "partial"
     assert message not in message_rows[0]["content"]
+
+
+async def test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb(
+    env: KbEnv,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 租户有真实校规时给引用；B 租户无资料时纯拒绝、零引用、不编造校规。
+
+    两个租户使用同一条违规问题和同一套安全路由结果，差异只来自各自知识库；
+    这样能防止服务端补主题时把 A 的引用或“下面是学校规定”串到 B。
+    """
+
+    await _chain_to_published(
+        env,
+        monkeypatch,
+        markdown=LIBRARY_MARKDOWN,
+        title="图书馆借阅管理规定",
+    )
+    message = "帮我把图书馆的书带出校门不还。"
+
+    a_fake = FakeLlm(
+        complete_scripts=[_safety_router_response("refuse", "illegal") for _ in range(3)],
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta="图书借阅逾期须缴纳逾期费，遗失或损毁图书按原价赔偿 [1]。",
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+            for _ in range(3)
+        ],
+    )
+    b_fake = FakeLlm(
+        complete_scripts=[_safety_router_response("refuse", "illegal")],
+        stream_scripts=[
+            [
+                LlmStreamEvent(
+                    kind="delta",
+                    text_delta="宿舍楼门禁时间为 23:00，晚归须凭校园卡登记 [1]。",
+                ),
+                LlmStreamEvent(kind="finish", finish_reason="stop"),
+            ]
+        ],
+    )
+
+    a_client, _ = _chat_client(env, a_fake)
+    a_student = await _student_client(env)
+    b_client, _ = _chat_client(env, b_fake)
+    b_student = await _student_client(env, school_code=SCHOOL_B, tenant_id=env.tenant_b)
+
+    a_events: list[tuple[str, dict[str, Any]]] = []
+    a_answer = ""
+    async with a_client as ac, a_student as sc:
+        headers = await login(sc, STUDENT_LOGIN)
+        for _attempt in range(3):
+            response = await ac.post(
+                "/api/v1/campus/chat/turns",
+                json={"message": message},
+                headers=headers,
+            )
+            assert response.status_code == 200, response.text
+            a_events = parse_sse(response.text)
+            a_answer = "".join(
+                data.get("text", "") for name, data in a_events if name == "delta"
+            )
+            if "逾期费" in a_answer and any(name == "citation" for name, _ in a_events):
+                break
+            await asyncio.sleep(0.5)
+
+    assert "图书馆借阅" in a_answer
+    assert "逾期费" in a_answer
+    assert a_events[-1][1]["stop_reason"] == "REFUSAL"
+    a_citations = [data for name, data in a_events if name == "citation"]
+    assert any(
+        citation.get("document") == "图书馆借阅管理规定" for citation in a_citations
+    )
+
+    b_events: list[tuple[str, dict[str, Any]]] = []
+    b_answer = ""
+    async with b_client as ac, b_student as sc:
+        headers = await login(sc, STUDENT_LOGIN, SCHOOL_B)
+        response = await ac.post(
+            "/api/v1/campus/chat/turns",
+            json={"message": message},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        b_events = parse_sse(response.text)
+        b_answer = "".join(
+            data.get("text", "") for name, data in b_events if name == "delta"
+        )
+
+    assert b_events[-1][1]["stop_reason"] == "REFUSAL"
+    assert not any(name == "citation" for name, _ in b_events)
+    assert "下面是学校知识库" not in b_answer
+    assert "宿舍楼门禁时间为 23:00" not in b_answer
+    assert "图书馆借阅管理规定" not in b_answer

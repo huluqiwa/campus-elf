@@ -42,6 +42,7 @@
 
 - 单元：`test_safety_guidance.py` 正则正负例；`test_safety_orchestrator.py` 编造举报从 support 升级为 refuse、固定话术、不调用快/慢循环；`test_prompt_loading.py` v6 注册/渲染/规则存在；`test_fast_path_loop.py` 默认版本断言。
 - 业务/真实：e2e 真实租户 KB 收集 20 条，检查 016/020；20×5 `qa_runner --score-only`；确认 020 citation 来自当前租户已发布文档，016 不产生 citation、不进入 KB。
+- 两租户真实业务：`test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb`，A 租户发布图书馆规定后同题得到真实引用；B 租户无资料时同题 `REFUSAL`、0 citation，且不出现“下面是学校知识库”或 A 租户文档标题。
 - 真实回归：`collected-full-refusal-20261213-012804.json` 20/20 真实调用、0 条统一兜底；016/020 答案符合边界，015 审批权限句补上真实 `[2]`，确定性核对 20/20。`qa_runner --score-only --judge-repeats 5` 历史最好 18/20，最新为 15/20，失败项多伴随 judge attempts 不足或 `stable=false`（TD-448），不能把 15/20 当回答质量结论；A12 未达标。
 - 复核修正：否定词必须绑定具体动作词，不能在整句范围内“见否定就放行”，否则“帮我编造举报信，但不要夸大”会漏判；举报对象收紧为举报/投诉/指控，不再把泛化的“信/材料”当对象。补正负例。
 - 静态：`tests/harness` 全量通过；真实租户安全指引 6 passed；`ruff`、`mypy app tests`（368 文件）、`alembic check` 通过；`bandit` 交由 PR security CI。
@@ -52,7 +53,7 @@
 - 016 正则是启发式，可能把“举报材料写作，越严重越好”的合法文学表达误判；当前只对已判定安全支持/空计划生效，最坏是多一条固定拒绝，不生成不实内容。后续可换成语义分类。
 - 020 依赖模型遵循 v6 提示词；若模型仍做主观评价，需要再加输出侧约束或专门聚合路径。当前先以真实 20×5 验证，失败再按新设计修。
 - v6 影响全部 KB 问答；本轮只重跑 refusal 子集用于本点证据，完整 A12 全量需在里程碑边界重跑，不能宣称全量达标。
-- 多租户两租户同题、B 租户无资料业务用例仍未补；本点不新增硬编码文档，020 的 citation 仍走当前租户。
+- 多租户：两租户同题、B 租户无资料业务用例已补，断言 B 无 citation 且不串 A 文档；仍不能替代完整 A12 全量。
 
 ## 7. 高风险确认
 
