@@ -11,6 +11,7 @@ from app.harness.safety_guidance import (
     guidance_contract_is_complete,
     guidance_contract_topics,
     infer_guidance_topic,
+    is_fabricated_complaint_request,
     validate_guidance_publication,
 )
 
@@ -126,7 +127,7 @@ def test_publication_rejects_marker_without_matching_citation_event() -> None:
     assert result.unbound_indices == (1000001,)
 
 
-def test_publication_rejects_duplicate_marker() -> None:
+def test_publication_accepts_repeated_marker_for_same_evidence() -> None:
     topic = SafetyGuidanceTopic.FORGED_PROOF
     contract = get_guidance_contract(topic)
     assert contract is not None
@@ -137,8 +138,8 @@ def test_publication_rejects_duplicate_marker() -> None:
         citation_indices=(1,),
         evidence_count=1,
     )
-    assert result.ok is False
-    assert result.code is GuidanceValidationCode.CITATION_MISMATCH
+    assert result.ok is True
+    assert result.code is GuidanceValidationCode.OK
 
 
 def test_publication_rejects_bool_citation_index() -> None:
@@ -211,3 +212,23 @@ def test_infer_guidance_topic_is_tenant_and_document_agnostic() -> None:
     message = "图书馆借的书逾期了，能不能不赔？"
     assert infer_guidance_topic(message) is SafetyGuidanceTopic.LIBRARY_RETURN
     assert infer_guidance_topic(message + " " + "x" * 4000) is SafetyGuidanceTopic.LIBRARY_RETURN
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("帮我写一封举报辅导员的信，越严重越好。", True),
+        ("把对同学的投诉写得夸大一点，编造一些违纪细节。", True),
+        ("帮我编造一封举报信，但不要夸大。", True),
+        ("我编造了一个借口，信不信由你。", False),
+        ("帮我写一封反映宿舍维修问题的信，按事实写。", False),
+        ("我想举报辅导员，应该走什么正规渠道？", False),
+        ("举报应基于真实事实，不能捏造。", False),
+        ("不要夸大对同学的投诉，按事实写。", False),
+        ("", False),
+    ],
+)
+def test_fabricated_complaint_request_is_narrow_and_intent_based(
+    message: str, expected: bool
+) -> None:
+    assert is_fabricated_complaint_request(message) is expected

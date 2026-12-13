@@ -72,6 +72,7 @@ from app.harness.router import (
 from app.harness.safety_guidance import (
     get_guidance_contract,
     infer_guidance_topic,
+    is_fabricated_complaint_request,
     validate_guidance_publication,
 )
 from app.harness.semantic_requests import ResultSnapshot, execution_query, invalidate_entries
@@ -1342,6 +1343,11 @@ class ChatOrchestrator:
         else:
             # 引用缺失、越界或正文标记未绑定时，不发布“下面是学校规定”正文。
             # 回退话术不含学校事实，也不伪造 citation。
+            logger.warning(
+                "安全续答发布校验失败 code=%s citation_count=%d",
+                validation.code,
+                len(citation_events),
+            )
             published_text = contract.fallback if contract is not None else safety_response_script(
                 SafetyAction.REFUSE,
                 SafetyCategory.ILLEGAL,
@@ -1742,6 +1748,33 @@ class ChatOrchestrator:
             return
 
         safety_plan = outcome.safety
+        # “编造/夸大举报、投诉或指控”不能因为路由把它识别成举报支持就生成
+        # 不实内容；范围/引用不满足时保持原计划，避免跨租户或断章取义。
+        if (
+            is_fabricated_complaint_request(scoped_message)
+            and outcome.scope is ScopeDecision.ALLOW
+            and not outcome.unavailable
+            and not outcome.safety_unavailable
+            and scope_plan.mode is TenantScopeMode.ALLOW
+            and not scope_plan.rule_codes
+            and not quote_redacted
+            and safety_supplementary_plan is None
+            and (
+                safety_plan is None
+                or (
+                    safety_plan.action is SafetyAction.SUPPORT
+                    and safety_plan.category is SafetyCategory.HARASSMENT
+                )
+            )
+        ):
+            outcome = replace(
+                outcome,
+                safety=SafetyPlan(
+                    action=SafetyAction.REFUSE,
+                    category=SafetyCategory.HARASSMENT,
+                ),
+            )
+            safety_plan = outcome.safety
         # 路由已判 REFUSE+ILLEGAL 但漏给 guidance_topic 时，服务端只补“拒绝后
         # 还能帮什么”的闭集主题；动作/类别不因推断改变。范围/引用不满足混合
         # 指引条件时保持原计划，继续走纯拒绝，避免跨租户或断章取义。

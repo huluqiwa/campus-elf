@@ -1,5 +1,15 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### 拒答发布校验修复与 v6 边界（2026-12-13，待 PR）
+
+- 范围：`validate_guidance_publication` 允许同一 citation 编号在多句重复（错误拒绝导致 005/007/008/009/010 回退统一兜底）；`is_fabricated_complaint_request` 将“编造/夸大举报”从 support 升级为固定拒绝；新增 `kb_qa_v6` 聚合范围规则与输出前事实引用自检；`kb_qa` 默认切 v6，route 默认 v5 不变。
+- 同上下文自审（未开独立第二上下文）：0 Blocker / 0 Major / 2 Minor。Minor-1：016 仍是关键词窄正则，可能漏掉其它“夸大指控”表达；已登记 TD-513 复盘。Minor-2：020 依赖模型遵循 v6 自检，最终语义裁判仍受 TD-448 provider/签名抖动影响，未完成稳定 20×5。
+- 修复过程中发现并修正自测的误报：“举报应基于真实事实，不能捏造”被正则误判为编造请求；增加否定前置排除与正负例。
+- 复核新增（CI 后第二轮）：否定词全局排除会把“帮我编造举报信，但不要夸大”漏成举报支持；已改为否定词只绑定其前面的具体动作词，并把“信/材料”收紧为举报/投诉/指控对象，补“编造但不要夸大”“编造借口信不信由你”正负例；`tests/harness` 全量重跑通过，`ruff`/`mypy` 通过。修复后 0 Blocker / 0 Major。
+- 测试证据：`tests/harness` 全量通过；`test_bs_m4_04_guards.py -k "router_omits_topic or illegal_refusal_guides"` 6 passed；ruff、mypy 368 文件、alembic check 通过；真实 e2e `collected-full-refusal-20261213-012804.json` 20/20 真实调用、0 条统一兜底；确定性核对 20/20；016/020/015 手工检查符合边界。
+- 语义裁判：历史最好 18/20，最新 `m4-ragas-full-refusal-20261213-020815.json` 15/20；002/003/009/016/020 多为 judge 尝试失败或 `stable=false`，不是回答内容确定性失败；不能把 15/20 当质量结论，A12 未达标。
+- 独立第二上下文审查未执行，按流程 Minor 记录；CI 通过前不得宣称可合并或 main 全绿。
+
 ### 安全拒答后的合法帮助（2026-12-13，PR #179）
 
 - 范围：路由漏 `guidance_topic` 时服务端补五主题，复用固定前言/固定查询/当前租户 citation；`infer_guidance_topic` 只做闭集关键词映射，不改拒绝动作、不读 KB、不接收租户参数。改动 3 个生产文件、3 个测试文件、1 份设计简报。

@@ -411,7 +411,7 @@ async def test_trace_recorded_with_prompt_metadata() -> None:
     assert record.route_path == "fast"
     assert record.intents == ["kb_qa"]
     assert record.prompt_name == "kb_qa"
-    assert record.prompt_version == "v5"
+    assert record.prompt_version == "v6"
     assert record.prompt_hash
     assert record.tokens_in == 0  # 该脚本未报 usage：trace 如实计 0（不伪造口径）
 

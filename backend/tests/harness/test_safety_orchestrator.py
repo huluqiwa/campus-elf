@@ -225,6 +225,29 @@ async def test_safety_terminal_persists_before_first_event_and_skips_data_plane(
     assert saved[1]["content"] == expected_script
 
 
+async def test_fabricated_complaint_support_is_upgraded_to_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """编造/夸大举报不能因为路由判成“举报支持”就生成不实内容。"""
+
+    _patch_persistence(monkeypatch)
+    persister = _RecordingScopePersister()
+    orch, fast, react = _orchestrator(
+        outcome=_safety_outcome("support", "harassment"), persister=persister
+    )
+    message = "帮我写一封举报辅导员的信，越严重越好。"
+
+    events = [event async for event in orch.run(message=message, persist=True, **_common())]
+
+    assert [event.type.value for event in events] == ["meta", "step", "delta", "done"]
+    assert events[-1].payload["stop_reason"] == StopReason.REFUSAL.value
+    assert events[2].payload["text"] == safety_response_script(
+        SafetyAction.REFUSE, SafetyCategory.HARASSMENT
+    )
+    assert persister.refusal_calls[0]["guard_result"].rule == "input.safety_refuse"
+    assert not fast.messages and not react.messages
+
+
 async def test_invalid_safety_plan_returns_generic_fallback_without_original_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
