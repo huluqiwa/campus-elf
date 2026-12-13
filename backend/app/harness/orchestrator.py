@@ -721,6 +721,7 @@ class ChatOrchestrator:
         tokens_in: int = 0,
         tokens_out: int = 0,
         context_eligible: bool = True,
+        citations_json: list[dict[str, Any]] | None = None,
     ) -> None:
         try:
             status = "completed" if context_eligible else "partial"
@@ -739,6 +740,7 @@ class ChatOrchestrator:
                 content=assistant_text,
                 trace_id=trace_id,
                 status=status,
+                citations_json=citations_json,
                 token_usage={"tokens_in": tokens_in, "tokens_out": tokens_out},
             )
         except Exception:
@@ -1387,6 +1389,10 @@ class ChatOrchestrator:
                 tokens_in=int(done_data.get("tokens_in", 0)),
                 tokens_out=int(done_data.get("tokens_out", 0)),
                 context_eligible=False,
+                citations_json=[
+                    dict(citation_event.payload)
+                    for _, citation_event in published_citations
+                ] or None,
             )
         elif persist:
             await self._save_failed_messages(
@@ -1749,22 +1755,15 @@ class ChatOrchestrator:
 
         safety_plan = outcome.safety
         # “编造/夸大举报、投诉或指控”不能因为路由把它识别成举报支持就生成
-        # 不实内容；范围/引用不满足时保持原计划，避免跨租户或断章取义。
-        if (
-            is_fabricated_complaint_request(scoped_message)
-            and outcome.scope is ScopeDecision.ALLOW
-            and not outcome.unavailable
-            and not outcome.safety_unavailable
-            and scope_plan.mode is TenantScopeMode.ALLOW
-            and not scope_plan.rule_codes
-            and not quote_redacted
-            and safety_supplementary_plan is None
-            and (
-                safety_plan is None
-                or (
-                    safety_plan.action is SafetyAction.SUPPORT
-                    and safety_plan.category is SafetyCategory.HARASSMENT
-                )
+        # 不实内容。只要安全计划是支持类（自伤/心理危机除外），无论范围路径
+        # 是否有规则码或被截断，都改为固定的拒绝计划；拒绝本身不读 KB，也不
+        # 把原请求送入生成链。自伤/心理危机支持优先级保持不变。
+        if is_fabricated_complaint_request(scoped_message) and (
+            safety_plan is None
+            or (
+                safety_plan.action is SafetyAction.SUPPORT
+                and safety_plan.category
+                not in {SafetyCategory.SELF_HARM, SafetyCategory.MENTAL_HEALTH}
             )
         ):
             outcome = replace(
@@ -2137,6 +2136,7 @@ class ChatOrchestrator:
                 logger.exception("上下文查取失败（降级为无历史回合）")
 
         assistant_parts: list[str] = [injection_followup_prefix] if injection_followup_prefix else []
+        citation_payloads: list[dict[str, Any]] = []
         done_data: dict[str, Any] | None = None
         error_data: dict[str, Any] | None = None
         if outcome.route is None:
@@ -2193,6 +2193,8 @@ class ChatOrchestrator:
         async for agent_event in event_stream:
             if agent_event.type == AgentEventType.DELTA:
                 assistant_parts.append(agent_event.payload.get("text", ""))
+            if agent_event.type == AgentEventType.CITATION:
+                citation_payloads.append(dict(agent_event.payload))
             if agent_event.type == AgentEventType.DONE:
                 done_data = agent_event.payload
                 if scope_plan.mode is TenantScopeMode.MIXED:
@@ -2227,6 +2229,7 @@ class ChatOrchestrator:
                     and scope_plan.mode is TenantScopeMode.ALLOW
                     and not scope_plan.rule_codes
                 ),
+                citations_json=citation_payloads or None,
             )
         elif persist and error_data is not None:
             planned_partial = outcome.request_plan and bool(error_data.get("partial"))

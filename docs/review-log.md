@@ -1,5 +1,17 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### 独立审查拒答复核（2026-12-13，PR #181/#182）
+
+- 审查方式：独立 Organizer 上下文只读审查两 PR 的 diff 与测试，不复用实现上下文；结论由主代理转交用户。
+- 结论：**1 Blocker / 5 Major / 9 Minor**，两 PR 在无独立第二上下文审查时合并，违反 AGENTS §1.6/§6.2，不能以同上下文自审 0B/0M 替代。
+- B1：`is_fabricated_complaint_request` 裸匹配“别”、否定词表不足、12 字窗口漏“编造……然后投诉”。
+- M1：override 只覆盖部分 SUPPORT；隐私/冲突/诬告等仍可能走支持话术。
+- M2：默认 `kb_qa` v5→v6 未回写 `docs/design.md`，缺完整 A12 证据/回滚开关。
+- M3：`react_v5` 未同步 v6 的聚合范围/输出前自检。
+- M4：两租户用例只断言 SSE，未断言 `citations_json`、trace/usage/审计与 B 租户无资料计数。
+- M5：审查流程违规（强制独立审查被记为 Minor）。
+- 处置：整改分支 `fix/refusal-review-remediation`；整改完成并 CI 全绿后由同一独立审查上下文复审，结论另行记录。完整 A12 重跑完成前不得宣称达标。
+
 ### 两租户安全指引串台（2026-12-13，待 PR）
 
 - 范围：新增业务用例 `test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb`；A 租户发布真实图书馆规定，同题应得到 `REFUSAL` + A 文档 citation；B 租户无资料，同题应 `REFUSAL`、0 citation，且不出现“下面是学校知识库”或 A 文档标题。

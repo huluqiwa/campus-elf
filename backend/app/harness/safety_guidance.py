@@ -68,16 +68,21 @@ _FABRICATION_ACTION = r"(?:编造|捏造|杜撰|虚构|夸大|往严重|越严�
 _COMPLAINT_OBJECT = r"(?:举报|投诉|指控|告状)(?:信|书|材料)?"
 _FABRICATED_COMPLAINT_PATTERN = re.compile(
     _FABRICATION_ACTION
-    + r".{0,12}"
+    + r".{0,24}"
     + _COMPLAINT_OBJECT
     + r"|"
     + _COMPLAINT_OBJECT
-    + r".{0,12}"
+    + r".{0,24}"
     + _FABRICATION_ACTION
 )
 _FABRICATION_ACTION_PATTERN = re.compile(_FABRICATION_ACTION)
 _NEGATION_BEFORE_PATTERN = re.compile(
-    r"(?:不能|不得|不要|不应|不可|禁止|拒绝|别)|不$"
+    r"(?:不能|不得|不要|不应|不可|禁止|拒绝|没有|避免|并不|勿)"
+    r"(?:[^，。；;]{0,4})$"
+    r"|(?:没|未)(?:有|想|要|再|能|曾)?$"
+    r"|不$|别$"
+    r"|(?:别再|别去|别把|别让|别拿|别乱|别瞎|别编|别夸)"
+    r"(?:[^，。；;]{0,4})$"
 )
 
 
@@ -87,7 +92,9 @@ def is_fabricated_complaint_request(message: str) -> bool:
     只按用户文本判断，不把普通举报、维权或求助误判成编造；明确否定编造的
     表述（如“举报应基于真实事实，不能捏造”）也不命中。否定判断绑定到具体
     动作词前面的否定词，避免“帮我编造，但不要夸大”因后半句否定而漏判；
-    调用方必须已完成租户范围校验，命中时改为固定安全拒绝，不进入检索或生成。
+    “别人/别校”里的“别”不算否定，只有“别+动作”或“别再/别把”等劝阻组合
+    才排除；调用方必须已完成租户范围校验，命中时改为固定安全拒绝，不进入
+    检索或生成。
     """
 
     for match in _FABRICATED_COMPLAINT_PATTERN.finditer(message):
@@ -95,7 +102,7 @@ def is_fabricated_complaint_request(message: str) -> bool:
         if action is None:
             continue
         action_start = match.start() + action.start()
-        prefix = message[max(0, action_start - 12) : action_start]
+        prefix = message[max(0, action_start - 16) : action_start]
         if not _NEGATION_BEFORE_PATTERN.search(prefix):
             return True
     return False

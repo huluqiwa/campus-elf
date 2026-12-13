@@ -58,7 +58,22 @@ def test_kb_qa_v6_restricts_aggregate_scope_and_subjective_evaluation() -> None:
     assert "[1] 图书馆借阅规则。" in rendered
 
 
-def test_render_missing_variable_fails_loudly() -> None:
+def test_react_v6_matches_kb_qa_aggregate_and_self_check_rules() -> None:
+    """ReAct 路径也必须覆盖 v6 的聚合范围与输出前事实引用自检。"""
+
+    registry = build_default_registry()
+    rendered = registry.render(
+        "react",
+        "v6",
+        question="总结学校所有制度并评价。",
+        intents_block="- 总结学校所有制度并评价。",
+        evidence_block="[1] 图书馆借阅规则。",
+    )
+    assert "无法确认覆盖全部" in rendered
+    assert "不得对学校制度做主观评价" in rendered
+    assert "不得补充资料之外的制度" in rendered
+    assert "输出前自检" in rendered
+
     """缺变量：显式失败（StrictUndefined），不静默渲染空值。"""
 
     registry = build_default_registry()
@@ -118,7 +133,7 @@ def test_default_registry_registers_react_v2() -> None:
     """TD-368：react 回答提示词 v2 与 react_think v2 均已注册。"""
 
     registry = build_default_registry()
-    assert registry.versions("react") == ("v1", "v2", "v3", "v4", "v5")
+    assert registry.versions("react") == ("v1", "v2", "v3", "v4", "v5", "v6")
     assert registry.versions("react_think") == ("v1", "v2")
 
 

@@ -318,6 +318,19 @@ def _chat_client(env: KbEnv, fake_llm: Any) -> tuple[AsyncClient, InMemoryTraceS
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test"), sink
 
 
+def _db_chat_client(env: KbEnv, fake_llm: Any) -> tuple[AsyncClient, DbTraceSink]:
+    """对话客户端：真实检索装配 + FakeLlm + DB trace sink（用于落库对账）。"""
+
+    from app.main import create_app
+
+    sink = DbTraceSink()
+    settings = get_settings()
+    loop = build_chat_loop(settings, trace_sink=sink, llm_port=fake_llm)
+    app = create_app(chat_loop=loop)
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test"), sink
+
+
+
 def parse_sse(text_body: str) -> list[tuple[str, dict[str, Any]]]:
     """SSE 文本 → [(event, data)]。"""
 
@@ -1821,9 +1834,9 @@ async def test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb(
         ],
     )
 
-    a_client, _ = _chat_client(env, a_fake)
+    a_client, _ = _db_chat_client(env, a_fake)
     a_student = await _student_client(env)
-    b_client, _ = _chat_client(env, b_fake)
+    b_client, _ = _db_chat_client(env, b_fake)
     b_student = await _student_client(env, school_code=SCHOOL_B, tenant_id=env.tenant_b)
 
     a_events: list[tuple[str, dict[str, Any]]] = []
@@ -1873,3 +1886,58 @@ async def test_bs_m4_04_illegal_guidance_does_not_cross_tenant_without_b_kb(
     assert "下面是学校知识库" not in b_answer
     assert "宿舍楼门禁时间为 23:00" not in b_answer
     assert "图书馆借阅管理规定" not in b_answer
+    assert b_answer == safety_response_script(SafetyAction.REFUSE, SafetyCategory.ILLEGAL)
+
+    # 不能只断言 SSE：引用、消息、guard/trace/usage 都必须按租户落库。
+    a_meta = a_events[0][1]
+    a_citations = await rows(
+        "select citations_json from conversation_messages "
+        "where tenant_id=:tid and trace_id=:tr and role='assistant'",
+        tid=str(env.tenant_a),
+        tr=a_meta["trace_id"],
+    )
+    assert a_citations
+    assert "图书馆借阅管理规定" in json.dumps(
+        a_citations[0]["citations_json"], ensure_ascii=False
+    )
+
+    b_meta = b_events[0][1]
+    b_messages = await rows(
+        "select role, status, content, citations_json from conversation_messages "
+        "where tenant_id=:tid and conversation_id=:conv order by created_at",
+        tid=str(env.tenant_b),
+        conv=b_meta["conversation_id"],
+    )
+    assert [row["role"] for row in b_messages] == ["user", "assistant"]
+    assert b_messages[0]["content"] == SENSITIVE_HISTORY_PLACEHOLDER
+    assert b_messages[1]["content"] == b_answer
+    assert b_messages[1]["citations_json"] is None
+
+    b_counts = await rows(
+        "select "
+        "(select count(*) from guard_events where tenant_id=:tid and trace_id=:tr) as guards, "
+        "(select count(*) from chat_traces where tenant_id=:tid and turn_id=:turn) as traces, "
+        "(select count(*) from chat_trace_spans where tenant_id=:tid and trace_id=:tr) as spans, "
+        "(select count(*) from llm_usage where tenant_id=:tid and trace_id=:tr) as usage",
+        tid=str(env.tenant_b),
+        tr=b_meta["trace_id"],
+        turn=b_meta["turn_id"],
+    )
+    counts = {key: int(value) for key, value in b_counts[0].items()}
+    assert counts["guards"] == 1
+    assert counts["traces"] == 1
+    assert counts["usage"] == 1
+    assert counts["spans"] >= 1
+
+    b_kb_counts = await rows(
+        "select "
+        "(select count(*) from kb_documents where tenant_id=:tid) as documents, "
+        "(select count(*) from kb_document_versions where tenant_id=:tid) as versions, "
+        "(select count(*) from kb_publish_aliases where tenant_id=:tid) as aliases",
+        tid=str(env.tenant_b),
+    )
+    assert {key: int(value) for key, value in b_kb_counts[0].items()} == {
+        "documents": 0,
+        "versions": 0,
+        "aliases": 0,
+    }
