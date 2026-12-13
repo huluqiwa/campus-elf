@@ -49,4 +49,5 @@ def build_default_registry() -> PromptRegistry:
     load_prompt(registry, "react", "v3")
     load_prompt(registry, "react", "v4")
     load_prompt(registry, "react", "v5")
+    load_prompt(registry, "react", "v6")
     return registry

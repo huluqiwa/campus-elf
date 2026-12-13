@@ -319,6 +319,15 @@ async def test_bs_m4_01_published_kb_chat_full_stream(
     assert [item["index"] for item in citations] == [1, 2]
     assert citations[0]["document"] == "财务报销手册"
     assert any("差旅报销" in item["section"] for item in citations)
+    # 历史消息落库必须保存本轮真实引用（客服/反馈快照依赖此字段）。
+    meta = events[0][1]
+    saved = await rows(
+        "select citations_json from conversation_messages "
+        "where tenant_id=:t and trace_id=:tr and role='assistant'",
+        t=str(env.tenant_a),
+        tr=meta["trace_id"],
+    )
+    assert saved and saved[0]["citations_json"] == citations
     # FakeLlm 收到的上下文含真实证据文本（GENERATE 消费 RETRIEVE 结果）
     generate_prompt = fake.requests[-1].messages[-1].content
     assert "差旅报销需要发票和审批单" in generate_prompt

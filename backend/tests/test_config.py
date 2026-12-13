@@ -374,6 +374,30 @@ def test_llm_turn_timeout_bounds() -> None:
             Settings(_env_file=None, llm_turn_timeout_seconds=bad)
 
 
+def test_prompt_version_rollback_switch() -> None:
+    """v6 是默认生产版本；可用配置回滚 v5（旧模板仍注册）。"""
+
+    defaults = Settings(_env_file=None, redis_url="redis://127.0.0.1:6379/15")
+    assert defaults.kb_qa_prompt_version == "v6"
+    assert defaults.react_prompt_version == "v6"
+
+    rolled_back = Settings(
+        _env_file=None,
+        redis_url="redis://127.0.0.1:6379/15",
+        kb_qa_prompt_version="v5",
+        react_prompt_version="v5",
+    )
+    assert rolled_back.kb_qa_prompt_version == "v5"
+    assert rolled_back.react_prompt_version == "v5"
+
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            redis_url="redis://127.0.0.1:6379/15",
+            kb_qa_prompt_version="v7",
+        )
+
+
 def test_llm_config_group_must_be_complete() -> None:
     """key/base_url/model 必须成组出现：只配 base_url 不配 key 即 fail-fast。"""
 

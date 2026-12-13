@@ -91,7 +91,7 @@ class ConversationMessage(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     reasoning_summary: Mapped[str | None] = mapped_column(Text)
-    citations_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    citations_json: Mapped[dict[str, Any] | list[dict[str, Any]] | None] = mapped_column(JSONB)
     token_usage: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     trace_id: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="completed")

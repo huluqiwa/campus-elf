@@ -118,12 +118,14 @@ class FastPathLoop:
         audit_sink: AuditSink,
         guard_events_sink: Any | None = None,
         ref_checker: RefSemanticChecker | None = None,
+        prompt_version: str = PROMPT_VERSION,
         turn_timeout_s: float = 30.0,
         retrieve_timeout_s: float = 5.0,
     ) -> None:
         self._llm_port = llm_port
         self._retriever = retriever
         self._prompt_registry = prompt_registry
+        self._prompt_version = prompt_version
         self._trace_sink = trace_sink
         self._audit_sink = audit_sink
         self._guard_events_sink = guard_events_sink
@@ -225,7 +227,7 @@ class FastPathLoop:
                     provider=self._llm_port.provider_name if self._llm_port else "",
                     model=self._llm_port.model_name if self._llm_port else "",
                     prompt_name=PROMPT_NAME,
-                    prompt_version=PROMPT_VERSION,
+                    prompt_version=self._prompt_version,
                     prompt_hash=self._prompt_hash(),
                     tokens_in=tokens_in,
                     tokens_out=tokens_out,
@@ -447,7 +449,7 @@ class FastPathLoop:
             # TD-368：规则走可信 system 消息，证据/问题走不可信 user 数据。
             system_rules, prompt = self._prompt_registry.render_parts(
                 PROMPT_NAME,
-                PROMPT_VERSION,
+                self._prompt_version,
                 question=message,
                 evidence=self._format_evidence(evidence),
             )
@@ -749,7 +751,7 @@ class FastPathLoop:
     def _prompt_hash(self) -> str:
         """当前生产 prompt 的 sha256（trace 元数据）。"""
 
-        spec = self._prompt_registry.get(PROMPT_NAME, PROMPT_VERSION)
+        spec = self._prompt_registry.get(PROMPT_NAME, self._prompt_version)
         return spec.sha256
 
     def _format_evidence(self, evidence: list[ChatEvidence]) -> str:

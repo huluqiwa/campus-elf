@@ -207,6 +207,9 @@ class Settings(BaseSettings):
     kb_chat_fusion: Literal["global_raw", "legacy_rrf"] = "global_raw"
     # 每 collection 单路候选池（实际取 max(kb_chat_top_k*2, 本值)）。
     kb_chat_fusion_pool: int = Field(default=20, ge=1, le=100)
+    # Prompt 生产版本（Git 版本化模板）。默认 v6；回滚时设为 v5（旧版本仍注册）。
+    kb_qa_prompt_version: Literal["v5", "v6"] = "v6"
+    react_prompt_version: Literal["v5", "v6"] = "v6"
     # 融合权重（dense 主导；w_dense + w_sparse 必须等于 1，见 _validate_chat_fusion_weights）。
     kb_chat_dense_weight: float = Field(default=0.7, ge=0.0, le=1.0)
     kb_chat_sparse_weight: float = Field(default=0.3, ge=0.0, le=1.0)

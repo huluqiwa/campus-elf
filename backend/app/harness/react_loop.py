@@ -77,7 +77,7 @@ REACT_THINK_PROMPT = "react_think"
 REACT_ANSWER_PROMPT = "react"
 # TD-487：缺少可靠资料或能力时简洁说明暂无；有依据部分逐项回答。
 # 思考步用 react_think/v2（工具规则进 system，意图清单进不可信 user）。
-PROMPT_VERSION = "v5"
+PROMPT_VERSION = "v6"
 THINK_PROMPT_VERSION = "v2"
 
 # 只有明确的依赖/执行故障才记检索不可用；权限、参数、未知入口不泄露存在性。
@@ -165,6 +165,7 @@ class ReactLoop:
         audit_sink: AuditSink,
         guard_events_sink: Any | None = None,
         ref_checker: RefSemanticChecker | None = None,
+        prompt_version: str = PROMPT_VERSION,
         turn_timeout_s: float = 30.0,
         retrieve_timeout_s: float = 5.0,
         max_decisions: int = 5,
@@ -179,6 +180,7 @@ class ReactLoop:
         self._audit_sink = audit_sink
         self._guard_events_sink = guard_events_sink
         self._ref_checker = ref_checker
+        self._prompt_version = prompt_version
         self._turn_timeout_s = turn_timeout_s
         self._retrieve_timeout_s = retrieve_timeout_s
         self._max_decisions = max_decisions
@@ -347,8 +349,8 @@ class ReactLoop:
                     provider=self._llm_port.provider_name if self._llm_port else "",
                     model=self._llm_port.model_name if self._llm_port else "",
                     prompt_name="react",
-                    prompt_version=PROMPT_VERSION,
-                    prompt_hash=self._registry.get("react", PROMPT_VERSION).sha256,
+                    prompt_version=self._prompt_version,
+                    prompt_hash=self._registry.get("react", self._prompt_version).sha256,
                     tokens_in=tokens_in,
                     tokens_out=tokens_out,
                     first_token_ms=first_token_ms or 0,
@@ -721,7 +723,7 @@ class ReactLoop:
                 # TD-368：规则走可信 system 消息，问题/意图/证据走不可信 user 数据。
                 system_rules, answer_body = self._registry.render_parts(
                     REACT_ANSWER_PROMPT,
-                    PROMPT_VERSION,
+                    self._prompt_version,
                     question=generation_question,
                     intents_block=_intents_block(
                             route,

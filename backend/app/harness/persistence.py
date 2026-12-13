@@ -139,7 +139,7 @@ async def save_message(
     content: str,
     trace_id: str | None = None,
     status: str = "completed",
-    citations_json: dict[str, Any] | None = None,
+    citations_json: dict[str, Any] | list[dict[str, Any]] | None = None,
     token_usage: dict[str, Any] | None = None,
 ) -> UUID:
     """写入单条消息并更新 conversation.last_message_at（DB 时钟）。"""
