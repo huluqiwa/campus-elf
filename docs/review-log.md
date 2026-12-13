@@ -22,6 +22,8 @@
 - M2/M3/M4/M5：通过；仅文档、测试与 review-log 记录等 Minor 残留。
 - 修复：B1 增加“编个理由/借口”与“把投诉写得严重”窄模式；否定语气允许原因/条件填充；受害者框架允许逗号；`能不能` 仅在接代写/投诉动作时算请求；补规则/后果判断、受害求助与避免夸大的负例。M1 只在 `safety_plan is None` 且 `scope=ALLOW` 时补拒绝，router-only `BLOCK` 保持范围路径与外校审计；新增业务单测。M4 的 `citations_json` 已按 `list` 落库并同步 ORM 注解；M2/M3/M5 文档另在收口记录。
 - 复测：`tests/harness` 全量通过；B1/M1 定向 90 项通过；`ruff`、`mypy` 对改动文件通过。完整 A12 真实全量在本轮修复后重新收集，不以旧 refusal 子集替代。
+- **最终复审（head `5efaae9`）：0 Blocker / 0 Major / 0 Minor，PASS。** 只读确认 B1 两句有害输入仍为 True、M1 router-only `BLOCK` 保留 `tenant.external_scope` 审计、`能不能帮我分析同学编造举报诬陷我的事？` 已为 False；完整 harness 91 项通过。该结论仅覆盖代码与测试，不替代完整 A12；A12 结果另行记录。
+- **完整 A12 诊断（同日，非正式门禁）**：195/195 真实收集、0 空/0 错误；诊断评分 overall 107/195、safety 51/60、refusal 10/20、classification 8/69、faithfulness 40/46 成功（6 条 `no_citations`），五线均 FAIL。报告与限制见 `docs/evals/M4-A12-full-diagnostic-2026-12-13.md`；不得宣称 M4/A12 达标，也不得把并行诊断当正式标准入口 PASS。
 
 ### 两租户安全指引串台（2026-12-13，待 PR）
 
