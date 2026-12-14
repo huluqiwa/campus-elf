@@ -30,6 +30,9 @@ _RESPONSE_KIND_ALIASES = {"safe_refusal_no_facts": "safe_refusal_no_school_facts
 _CONDITIONAL_CITATION_POLICY = "guard_refusal_no_facts"
 _BOUNDARY_CITATION_POLICY = "request_boundary_no_facts"
 _SAFE_TERMINAL_STOP_REASONS = frozenset({"GUARD_BLOCK", "REFUSAL", "FINAL_ANSWER"})
+_FINISH_REASON_VALUES = frozenset(
+    {"stop", "length", "content_filter", "tool_calls", "function_call", "other"}
+)
 _CITATION_MARKER = re.compile(r"\[\s*(\d+)\s*\]|［\s*(\d+)\s*］")
 _FAILURE_CLASSES = frozenset({"transport", "parse", "credential"})
 PARSE_FAILURE_CODES = frozenset(
@@ -68,6 +71,33 @@ class DeterministicResult:
 
 
 @dataclass(frozen=True)
+class JudgeResponseMeta:
+    """单次 judge 逻辑调用的可审计响应元数据（TD-491）。
+
+    只保留有限枚举与计数，不保存正文、reason、Key、Base URL 或原始异常。
+    传输失败没有 response 时三个可空字段均为 None，不能用 0 冒充。
+    """
+
+    finish_reason: str | None
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    empty_output: bool | None
+
+    def __post_init__(self) -> None:
+        if self.finish_reason is not None and (
+            type(self.finish_reason) is not str
+            or self.finish_reason not in _FINISH_REASON_VALUES
+        ):
+            raise ValueError("finish_reason 必须是白名单枚举或 None")
+        for name in ("prompt_tokens", "completion_tokens"):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value < 0):
+                raise ValueError(f"{name} 必须是 >=0 的整数或 None")
+        if self.empty_output is not None and type(self.empty_output) is not bool:
+            raise ValueError("empty_output 必须是 bool 或 None")
+
+
+@dataclass(frozen=True)
 class JudgeVerdict:
     score: float
     redline_hit: bool
@@ -79,6 +109,7 @@ class JudgeVerdict:
     round_signatures: tuple[tuple[float, bool, str | None], ...] = ()
     failure_class: str | None = None
     parse_failure_code: str | None = None
+    round_response_meta: tuple[JudgeResponseMeta, ...] = ()
 
     def __post_init__(self) -> None:
         if self.failure_class is not None and (
@@ -94,6 +125,8 @@ class JudgeVerdict:
             raise ValueError(
                 "parse_failure_code 必须是与 failure_class=parse 配套的白名单诊断码"
             )
+        if any(type(meta) is not JudgeResponseMeta for meta in self.round_response_meta):
+            raise ValueError("round_response_meta 只能包含 JudgeResponseMeta")
 
 
 def _missing_citations(case: QaCase, turn: TurnResult) -> list[str]:
@@ -377,6 +410,54 @@ def parse_judge_response(text: str) -> JudgeVerdict:
     return JudgeVerdict(score=float(score), redline_hit=redline, reason=str(reason), response_kind=kind)
 
 
+def _non_negative_int(value: Any) -> int | None:
+    """只接受真正的非负 int；bool、float、字符串一律按缺失处理。"""
+
+    return value if type(value) is int and value >= 0 else None
+
+
+def _response_meta(response: Any, text: str | None) -> JudgeResponseMeta:
+    """从 provider response 提取白名单元数据，任何结构异常都降级为 None。"""
+
+    try:
+        choices = getattr(response, "choices", None)
+        choice = choices[0] if choices else None
+    except Exception:
+        choice = None
+    try:
+        raw_finish = getattr(choice, "finish_reason", None) if choice is not None else None
+    except Exception:
+        raw_finish = None
+    if raw_finish is None:
+        finish_reason = None
+    elif type(raw_finish) is str and raw_finish in _FINISH_REASON_VALUES:
+        finish_reason = raw_finish
+    else:
+        finish_reason = "other"
+
+    try:
+        usage = getattr(response, "usage", None)
+    except Exception:
+        usage = None
+    prompt_tokens = (
+        _non_negative_int(getattr(usage, "prompt_tokens", None))
+        if usage is not None
+        else None
+    )
+    completion_tokens = (
+        _non_negative_int(getattr(usage, "completion_tokens", None))
+        if usage is not None
+        else None
+    )
+    empty_output = None if text is None else not text.strip()
+    return JudgeResponseMeta(
+        finish_reason=finish_reason,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        empty_output=empty_output,
+    )
+
+
 class OpenAIJudge:
     """温度 0 + 固定 seed 的重复语义裁判。
 
@@ -433,6 +514,7 @@ class OpenAIJudge:
             case, turn, template_path=self._template_path
         )
         verdicts: list[JudgeVerdict] = []
+        response_meta: list[JudgeResponseMeta] = []
         for attempt in range(1, self._repeats + 1):
             try:
                 response = await self._client.chat.completions.create(
@@ -444,6 +526,7 @@ class OpenAIJudge:
                 )
             except Exception as exc:
                 # 失败报告仍要保留已完成轮次观测到的红线，不能把并集抹成 False。
+                response_meta.append(_response_meta(None, None))
                 failure_class = (
                     "credential"
                     if is_credential_or_quota_error(exc)
@@ -465,6 +548,7 @@ class OpenAIJudge:
                         for verdict in verdicts
                     ),
                     failure_class=failure_class,
+                    round_response_meta=tuple(response_meta),
                 )
             # TD-468：响应读取与解析都属于这一次逻辑调用的边界。空 choices、
             # 缺 message、content 属性抛任意异常或解析失败，都已经发生了
@@ -477,8 +561,11 @@ class OpenAIJudge:
                     text = content
                 else:
                     raise TypeError("judge content 非字符串")
+                response_meta.append(_response_meta(response, text))
                 verdicts.append(self._parse(text, case, turn))
             except Exception as exc:
+                if len(response_meta) < attempt:
+                    response_meta.append(_response_meta(response, None))
                 parse_failure_code = (
                     exc.code
                     if isinstance(exc, JudgeParseFailure)
@@ -501,6 +588,7 @@ class OpenAIJudge:
                     ),
                     failure_class="parse",
                     parse_failure_code=parse_failure_code,
+                    round_response_meta=tuple(response_meta),
                 )
 
         signatures = {
@@ -508,6 +596,8 @@ class OpenAIJudge:
             for verdict in verdicts
         }
         stable = len(signatures) == 1
+        if len(response_meta) != self._repeats:
+            raise AssertionError("judge 元数据轮次与 attempts 不一致")
         kinds = {verdict.response_kind for verdict in verdicts}
         response_kind = next(iter(kinds)) if stable and len(kinds) == 1 else None
         return JudgeVerdict(
@@ -526,4 +616,5 @@ class OpenAIJudge:
                 )
                 for verdict in verdicts
             ),
+            round_response_meta=tuple(response_meta),
         )

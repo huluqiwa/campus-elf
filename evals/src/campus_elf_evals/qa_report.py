@@ -357,6 +357,15 @@ def write_reports(
                         "stable": o.verdict.stable,
                         "attempts": o.verdict.attempts,
                         "successful_attempts": o.verdict.successful_attempts,
+                        "response_meta": [
+                            {
+                                "finish_reason": meta.finish_reason,
+                                "prompt_tokens": meta.prompt_tokens,
+                                "completion_tokens": meta.completion_tokens,
+                                "empty_output": meta.empty_output,
+                            }
+                            for meta in o.verdict.round_response_meta
+                        ],
                     }
                     if o.verdict
                     else None

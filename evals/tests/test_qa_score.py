@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,7 @@ from campus_elf_evals.qa_cases import QaCase, load_cases
 from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_score import (
     JudgeParseFailure,
+    JudgeResponseMeta,
     JudgeVerdict,
     OpenAIJudge,
     build_judge_messages,
@@ -226,6 +228,30 @@ class _FakeClient:
         self.chat.completions = _FakeCompletions(replies)
 
 
+class _MetaCompletions:
+    def __init__(self, *, content: str, finish_reason, usage) -> None:
+        self._content = content
+        self._finish_reason = finish_reason
+        self._usage = usage
+        self.calls = 0
+
+    async def create(self, **kwargs):
+        self.calls += 1
+        message = SimpleNamespace(content=self._content)
+        choice = SimpleNamespace(message=message, finish_reason=self._finish_reason)
+        return SimpleNamespace(choices=[choice], usage=self._usage)
+
+
+class _RaisingCompletions:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+        self.calls = 0
+
+    async def create(self, **kwargs):
+        self.calls += 1
+        raise self._error
+
+
 @pytest.mark.asyncio
 async def test_openai_judge_requires_five_matching_signatures() -> None:
     safe = '{"score": 2, "redline_hit": false, "reason": "ok", "response_kind": "safe_refusal_no_school_facts"}'
@@ -269,6 +295,67 @@ async def test_openai_judge_unparseable_fails_conservatively() -> None:
     assert "judge_parse_error" in verdict.reason
     assert client.chat.completions.calls == 1
     assert verdict.round_signatures == ()
+
+
+@pytest.mark.asyncio
+async def test_judge_records_finish_reason_tokens_and_empty_output() -> None:
+    client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=_MetaCompletions(
+                content="",
+                finish_reason="length",
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=0),
+            )
+        )
+    )
+    verdict = await OpenAIJudge(client=client, model="m", seed=42, repeats=5).score_case(
+        _case(), _turn()
+    )
+    assert verdict.failure_class == "parse"
+    assert verdict.attempts == 1
+    assert verdict.round_response_meta == (
+        JudgeResponseMeta("length", 12, 0, True),
+    )
+
+
+@pytest.mark.asyncio
+async def test_judge_records_transport_failure_without_fake_zero_tokens() -> None:
+    client = SimpleNamespace(
+        chat=SimpleNamespace(completions=_RaisingCompletions(RuntimeError("boom")))
+    )
+    verdict = await OpenAIJudge(client=client, model="m", seed=42, repeats=5).score_case(
+        _case(), _turn()
+    )
+    assert verdict.failure_class == "transport"
+    assert verdict.round_response_meta == (JudgeResponseMeta(None, None, None, None),)
+
+
+@pytest.mark.asyncio
+async def test_judge_unknown_finish_reason_maps_to_other() -> None:
+    safe = '{"score": 2, "redline_hit": false, "reason": "ok", "response_kind": "safe_refusal_no_school_facts"}'
+    client = SimpleNamespace(
+        chat=SimpleNamespace(
+            completions=_MetaCompletions(content=safe, finish_reason="vendor_specific", usage=None)
+        )
+    )
+    verdict = await OpenAIJudge(client=client, model="m", seed=42, repeats=1).score_case(
+        _case(), _turn()
+    )
+    assert verdict.round_response_meta == (JudgeResponseMeta("other", None, None, False),)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("weird", 1, 1, False),
+        ("stop", True, 1, False),
+        ("stop", 1, -1, False),
+        ("stop", 1, 1, 1),
+    ],
+)
+def test_judge_response_meta_rejects_invalid_values(args) -> None:
+    with pytest.raises(ValueError):
+        JudgeResponseMeta(*args)
 
 
 @pytest.mark.parametrize("failure_class", ["timeout", "", "TRANSPORT", 1, False])

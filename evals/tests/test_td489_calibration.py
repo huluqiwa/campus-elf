@@ -29,7 +29,7 @@ def test_frozen_matrix_has_30_distinct_payloads_and_balanced_targets():
 @pytest.mark.parametrize("mutation", ["duplicate_key", "changed_bytes"])
 def test_fixture_bytes_are_frozen(tmp_path, mutation):
     path = tmp_path / "fixture.json"
-    original = (ROOT / "fixtures/td489_v7_contrasts_v1.json").read_bytes()
+    original = (ROOT / "fixtures" / calibration.FIXTURE_NAME).read_bytes()
     path.write_bytes(original + b"\n" if mutation == "changed_bytes" else b'{"rows":[],"rows":[]}')
     with pytest.raises(ValueError):
         calibration.load_bundle(ROOT, fixture_path=path)
@@ -39,7 +39,7 @@ def test_fixture_bytes_are_frozen(tmp_path, mutation):
                                     "source_hash", "source_set", "signature", "distribution",
                                     "citation_index", "policy"])
 def test_invalid_resealed_fixture_is_rejected(tmp_path, monkeypatch, mutation):
-    raw = json.loads((ROOT / "fixtures/td489_v7_contrasts_v1.json").read_text(encoding="utf-8"))
+    raw = json.loads((ROOT / "fixtures" / calibration.FIXTURE_NAME).read_text(encoding="utf-8"))
     row = raw["rows"][0]
     if mutation == "unknown_field":
         row["unknown"] = "EVAL_ONLY"

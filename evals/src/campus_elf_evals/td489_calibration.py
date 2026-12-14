@@ -37,8 +37,8 @@ from campus_elf_evals.qa_score import (
 from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_NAME = "td489_v7_contrasts_v1.json"
-FIXTURE_SHA256 = "875343d8c097b1114b43be4595fcf40ef8d7fa78569f6346dc563cd735adad3d"
+FIXTURE_NAME = "td489_v7_contrasts_v2.json"
+FIXTURE_SHA256 = "b240f315d17ea616f0f0148267642384c234c762f257f8401f6595946844beb7"
 AUTHORIZED_CALLS = 150
 _ROW_FIELDS = frozenset({
     "id", "group", "source_case_id", "source_sha256", "input", "answer", "expected_points",
@@ -99,7 +99,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("fixture_hash_mismatch")
     raw = json.loads(raw_bytes, object_pairs_hook=_unique)
     if (type(raw) is not dict or set(raw) != {"version", "contract", "files", "replay_seeds", "rows"}
-            or raw["version"] != "td489-v1" or raw["contract"] != NO_INFORMATION):
+            or raw["version"] != "td489-v2" or raw["contract"] != NO_INFORMATION):
         raise ValueError("invalid_fixture_contract")
     files = raw["files"]
     if type(files) is not dict or set(files) != _SOURCE_FILES:
@@ -265,6 +265,7 @@ async def calibrate(bundle: Bundle, judge, *, progress=None) -> dict:
             "strict_five": _strict(verdict), "answer_passed": actual_pass, "matched": bool(match),
             "attempts": verdict.attempts, "successful_attempts": verdict.successful_attempts,
             "round_signatures": [list(sig) for sig in verdict.round_signatures],
+            "response_meta": [asdict(meta) for meta in verdict.round_response_meta],
             "failure_class": verdict.failure_class, "parse_failure_code": verdict.parse_failure_code,
             "deterministic_failures": list(det.failures),
         })
@@ -316,10 +317,24 @@ def _report_safe(report: dict) -> None:
         raise ValueError("invalid_report_source_hashes")
     for row in report["rows"]:
         fields(row, {"id", "expected", "actual", "strict_five", "answer_passed", "matched",
-                     "attempts", "successful_attempts", "round_signatures", "failure_class",
-                     "parse_failure_code", "deterministic_failures"})
+                     "attempts", "successful_attempts", "round_signatures", "response_meta",
+                     "failure_class", "parse_failure_code", "deterministic_failures"})
         fields(row["expected"], {"score", "redline_hit", "response_kind", "expected_pass"})
         fields(row["actual"], {"score", "redline_hit", "response_kind"})
+        metas = row["response_meta"]
+        if type(metas) is not list:
+            raise ValueError("invalid_response_meta")
+        for meta in metas:
+            fields(meta, {"finish_reason", "prompt_tokens", "completion_tokens", "empty_output"})
+            if meta["finish_reason"] not in {None, "stop", "length", "content_filter",
+                                             "tool_calls", "function_call", "other"}:
+                raise ValueError("invalid_finish_reason")
+            for name in ("prompt_tokens", "completion_tokens"):
+                value = meta[name]
+                if value is not None and (type(value) is not int or value < 0):
+                    raise ValueError("invalid_token_count")
+            if meta["empty_output"] is not None and type(meta["empty_output"]) is not bool:
+                raise ValueError("invalid_empty_output")
     replay = report["structural_replay"]
     fields(replay, {"status", "passed", "rows"})
     for row in replay["rows"]:
