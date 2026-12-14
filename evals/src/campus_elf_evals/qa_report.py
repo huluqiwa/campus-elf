@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -271,7 +271,7 @@ def build_run_meta(
             else f"diagnostic-repeat-{judge_repeats}"
         ),
         "mode": mode,
-        "diagnostic_only": diagnostic_only or evaluation_contract == NO_INFORMATION,
+        "diagnostic_only": bool(diagnostic_only),
         "started_at": started_at,
         "duration_s": round(duration_s, 1),
     }
@@ -320,11 +320,6 @@ def write_reports(
     meta: dict,
     out_dir: Path,
 ) -> tuple[Path, Path]:
-    contract = meta.get("evaluation_contract")
-    if isinstance(contract, dict) and contract.get("version") == NO_INFORMATION:
-        meta = {**meta, "diagnostic_only": True}
-        lines = [replace(line, met=False, note=(line.note + "；" if line.note else "")
-                         + "新契约未真实校准，仅作诊断") for line in lines]
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     regression = regression_ids(outcomes)

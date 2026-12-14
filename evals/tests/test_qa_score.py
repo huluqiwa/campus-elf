@@ -1042,6 +1042,32 @@ async def test_td492_judge_extra_body_is_forwarded_only_when_set() -> None:
 
 
 @pytest.mark.asyncio
+async def test_td519_judge_response_format_is_forwarded_only_when_set() -> None:
+    client = _FakeClient(['{"score": 2, "redline_hit": false, "reason": "合成"}'])
+    original_create = client.chat.completions.create
+    captured = []
+
+    async def create(**kwargs):
+        captured.append(kwargs)
+        return await original_create(**kwargs)
+
+    client.chat.completions.create = create
+    response_format = {"type": "json_object"}
+    await OpenAIJudge(client, "synthetic", repeats=1, response_format=response_format).score_case(_case(), _turn())
+    assert captured[0]["response_format"] == response_format
+
+    captured.clear()
+    await OpenAIJudge(client, "synthetic", repeats=1).score_case(_case(), _turn())
+    assert "response_format" not in captured[0]
+
+
+@pytest.mark.parametrize("value", [True, "schema", ["x"]])
+def test_td519_invalid_response_format_is_rejected(value) -> None:
+    with pytest.raises(ValueError, match="response_format"):
+        OpenAIJudge(_FakeClient([]), "synthetic", response_format=value)
+
+
+@pytest.mark.asyncio
 async def test_td492_v9_judge_requires_and_applies_improper_addition() -> None:
     case = _case(evaluation_contract="m4-a12-eval-v3", expected_points=["暂时没有这方面的信息。"])
     base = {

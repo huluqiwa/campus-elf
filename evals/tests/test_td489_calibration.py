@@ -329,6 +329,7 @@ async def test_cli_binds_real_parser_five_rounds_and_temp_file_only(tmp_path, mo
     assert len(requests) == 1
     assert requests[0]["max_tokens"] == 8192
     assert requests[0]["extra_body"] == {"thinking": {"type": "disabled"}}
+    assert requests[0]["response_format"]["type"] == "json_schema"
     assert requests[0]["temperature"] == 0 and requests[0]["seed"] == 42
     assert "m4-a12-eval-v3" in requests[0]["messages"][0]["content"]
     raw = next(tmp_path.glob("td489-*.json")).read_text(encoding="utf-8")

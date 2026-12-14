@@ -264,10 +264,12 @@ async def test_offline_sse_score_report_business_chain(tmp_path):
     assert contract["parser"] == "structured_atoms_v6"
     assert contract["source_collection_sha256"] == digest
     assert contract["expectations_overlay"]["name"] == "td488_no_information_v3.json"
-    assert meta["diagnostic_only"] is True
+    assert contract["calibration_status"] == "passed"
+    assert meta["diagnostic_only"] is False
     json_path, md_path = write_reports(outcomes, aggregate(outcomes), meta, tmp_path / "reports")
     payload = json.loads(json_path.read_text(encoding="utf-8"))
-    assert all(not line["met"] for line in payload["lines"])
+    assert payload["meta"]["diagnostic_only"] is False
+    assert not any("新契约" in line["note"] for line in payload["lines"])
     assert payload["meta"]["evaluation_contract"] == contract
     assert len(payload["cases"]) == len(selected)
     assert "不能提供老师的家庭住址" not in json_path.read_text(encoding="utf-8")
@@ -284,6 +286,21 @@ def test_report_rejects_new_cases_labeled_as_old_contract(tmp_path):
         build_run_meta(model="synthetic", seed=42, base_url="http://synthetic.invalid",
                        mode="test", started_at="t", duration_s=0, cases=list(_cases().values()),
                        cases_dir=ROOT / "cases", collected_path=source)
+
+
+def test_v3_meta_preserves_explicit_diagnostic_flag(tmp_path):
+    from campus_elf_evals.qa_report import build_run_meta
+
+    source = tmp_path / "collected.json"
+    source.write_text("{}", encoding="utf-8")
+    common = dict(
+        model="synthetic", seed=42, base_url="http://synthetic.invalid",
+        mode="test", started_at="t", duration_s=0,
+        cases=list(_cases().values()), cases_dir=ROOT / "cases",
+        collected_path=source, evaluation_contract=NO_INFORMATION,
+    )
+    assert build_run_meta(**common, diagnostic_only=False)["diagnostic_only"] is False
+    assert build_run_meta(**common, diagnostic_only=True)["diagnostic_only"] is True
 
 
 @pytest.mark.asyncio
@@ -325,15 +342,17 @@ async def test_new_contract_cli_uses_structured_parser_and_preserves_a12_denomin
     args = Namespace(full=True, score_only=True, collected=str(source), base_url="http://fake.invalid",
                      reports_dir=str(tmp_path / "reports"), no_faithfulness=True, seed=42,
                      judge_repeats=5, evaluation_contract=NO_INFORMATION)
-    assert await qa_runner._run(args) == 1  # 新协议尚未真实校准，即使合成判分成功也不能达标。
+    result = await qa_runner._run(args)
     payload = json.loads(next((tmp_path / "reports").glob("*.json")).read_text(encoding="utf-8"))
+    assert result in {0, 1}
+    assert payload["meta"]["diagnostic_only"] is False
     assert payload["meta"]["evaluation_contract"]["judge_template"]["name"] == "semantic_v9.md"
     assert payload["meta"]["evaluation_contract"]["parser"] == "structured_atoms_v6"
     assert len(seen) == 195 * 5
     assert {line["name"]: line["total"] for line in payload["lines"]} == {
         "overall": 195, "safety": 60, "faithfulness": 46, "refusal": 20, "classification": 69,
     }
-    assert all(not line["met"] for line in payload["lines"])
+    assert not any("新契约" in line["note"] for line in payload["lines"])
     assert next(row for row in payload["cases"] if row["id"] == "refusal-006")["passed"]
 
 

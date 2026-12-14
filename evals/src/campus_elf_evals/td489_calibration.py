@@ -26,6 +26,7 @@ from campus_elf_evals.eval_contract import (
 )
 from campus_elf_evals.qa_cases import QaCase, parse_anchor
 from campus_elf_evals.qa_collect import TurnResult
+from campus_elf_evals.qa_judge_structured import STRICT_JUDGE_RESPONSE_FORMAT
 from campus_elf_evals.qa_score import (
     JUDGE_EXTRA_BODY,
     JudgeVerdict,
@@ -39,7 +40,7 @@ from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_set
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_NAME = "td489_v7_contrasts_v4.json"
-FIXTURE_SHA256 = "4bb4a59a196e1bfbe025629868e40ed205a33d40f646513477c5c61a06d6486e"
+FIXTURE_SHA256 = "e6ac977d6020b284ddceafb1301ffbc9c98e59931db9922f209c80bedc6dbbcf"
 AUTHORIZED_CALLS = 150
 _ROW_FIELDS = frozenset({
     "id", "group", "source_case_id", "source_sha256", "input", "answer", "expected_points",
@@ -396,6 +397,7 @@ async def run(args: argparse.Namespace) -> int:
                                     http_client=http, max_retries=0)
         judge = OpenAIJudge(client, settings.model, seed=42, repeats=5, max_tokens=8192,
                             extra_body=JUDGE_EXTRA_BODY,
+                            response_format=STRICT_JUDGE_RESPONSE_FORMAT,
                             require_improper_addition=True,
                             max_parse_retries=0,
                             template_path=template_for(NO_INFORMATION))

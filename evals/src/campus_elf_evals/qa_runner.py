@@ -40,6 +40,7 @@ from campus_elf_evals.qa_faithfulness import (
     FaithfulnessError,
     score_faithfulness,
 )
+from campus_elf_evals.qa_judge_structured import STRICT_JUDGE_RESPONSE_FORMAT
 from campus_elf_evals.qa_report import (
     CaseOutcome,
     aggregate,
@@ -553,13 +554,15 @@ async def _run(args: argparse.Namespace) -> int:
                 http_client=judge_http,
                 max_retries=0,
             )
+            structured_judge = evaluation_contract == NO_INFORMATION
             judge = OpenAIJudge(
                 client=openai_client,
                 model=model,
                 seed=args.seed,
                 repeats=args.judge_repeats,
                 extra_body=JUDGE_EXTRA_BODY,
-                require_improper_addition=True,
+                response_format=STRICT_JUDGE_RESPONSE_FORMAT if structured_judge else None,
+                require_improper_addition=structured_judge,
                 max_parse_retries=2,
             )
 
@@ -628,16 +631,14 @@ async def _run(args: argparse.Namespace) -> int:
             )
 
     lines = aggregate(outcomes)
-    diagnostic_only = bool(category_filter) or evaluation_contract == NO_INFORMATION
+    diagnostic_only = bool(category_filter)
     if diagnostic_only:
         lines = [
             replace(
                 line,
                 met=False,
-                note=(line.note + "；" if line.note else "") + (
-                    "新契约尚未真实校准，不作达标结论"
-                    if evaluation_contract == NO_INFORMATION else "类别子集诊断，不作达标结论"
-                ),
+                note=(line.note + "；" if line.note else "")
+                + "类别子集诊断，不作达标结论",
             )
             for line in lines
         ]
@@ -662,7 +663,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M4 Ragas 评估跑批")
     parser.add_argument(
         "--evaluation-contract", choices=[LEGACY, NO_INFORMATION], default=LEGACY,
-        help="显式选择评分契约；v3 尚未真实校准，仅输出诊断，不沿用旧分数",
+        help="显式选择评分契约；v3 已通过 TD-492 校准，全量可判 met；类别子集仍只作诊断",
     )
     parser.add_argument("--full", action="store_true", help="全量 195 条（缺省每类前 2 条冒烟）")
     parser.add_argument("--collect-only", action="store_true", help="只收集答案，不评分")

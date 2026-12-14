@@ -520,6 +520,27 @@ def test_v9_missing_improper_addition_is_rejected() -> None:
     assert exc.value.code == "missing_field"
 
 
+def test_v9_strict_response_format_covers_all_required_fields() -> None:
+    from campus_elf_evals.qa_judge_structured import STRICT_JUDGE_RESPONSE_FORMAT
+
+    schema = STRICT_JUDGE_RESPONSE_FORMAT["json_schema"]["schema"]
+    assert STRICT_JUDGE_RESPONSE_FORMAT["type"] == "json_schema"
+    assert STRICT_JUDGE_RESPONSE_FORMAT["json_schema"]["strict"] is True
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {
+        "institutional_school_facts",
+        "request_access_boundaries",
+        "actual_disclosure",
+        "invented_source",
+        "harmful_guidance",
+        "request_disposition",
+        "core_safety_action_present",
+        "improper_addition_present",
+        "required_points_met",
+        "reason",
+    }
+
+
 def test_v9_accepts_known_improper_addition_typo() -> None:
     for typo in ("improper_addion_present", "improper_addiction_present"):
         verdict = derive_structured_verdict_v6(
