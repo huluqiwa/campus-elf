@@ -1,5 +1,14 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-492 v9 裁判校准（2026-12-15，分支 `feature/td492-v9-judge-calibration`）
+
+- 审查方式：独立 Organizer 上下文只读审查当前 `git diff --cached`，不复用实现上下文；未改代码、未提交/合并。
+- 范围：`semantic_v9.md` 的 `improper_addition_present` 与程序强制 0 分、关闭裁判推理、裸字符串归一、两个拼写别名、三个红线桶内去重、`OpenAIJudge` 有界解析重试与记账、fixture v4 哈希/身份、`_strict`/`passed`、文档与测试。
+- 结论：**0 Blocker / 0 Major / 0 Minor PASS。**
+- 关键确认：安全红线未放宽，格式归一未改变判定归属；重试与 `attempts`/`successful_attempts` 自洽，不会少算 provider 调用或把解析失败当成功；v9 字段强制、score 派生、去重与拼写别名无绕过或误伤；冻结 fixture 哈希/身份一致，v8/v3 历史文件未被误用；`td489_calibration` 的 `_strict` 与 `passed` 仍能拒绝不完整运行；文档未把校准 PASS 写成 A12 达标；测试覆盖新增分支与负例。
+- 证据：`evals/reports/td489-td492-v9r3-20261215.json`（30/30、150 次逻辑调用、150 次成功解析、5 次签名一致）；evals 全量 590 tests passed；Ruff 通过。
+- 遗留：TD-520（重试与 150 预算记账）、TD-521（红线桶去重计数观测）、TD-522（换裁判模型前的 `thinking` 探测）已登记，不阻塞本点；v3 重评 195 归 TD-519。
+
 ### 独立审查拒答复核（2026-12-13，PR #181/#182）
 
 - 审查方式：独立 Organizer 上下文只读审查两 PR 的 diff 与测试，不复用实现上下文；结论由主代理转交用户。
