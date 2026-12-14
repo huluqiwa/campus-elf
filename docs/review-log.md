@@ -2035,3 +2035,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 验证：新测试覆盖 CLI 默认/切换、refusal-001 两套必须要点差异、refusal-017 条件引用策略保留、非法口径拒绝；`test_td448_calibration.py` 全量通过，evals 全量 `pytest -q` 通过，`ruff check src tests` 通过。
 - 自审：逐行复核 loader、`_run` 接线、报告字段和 Markdown；默认 legacy 无静默改义，v3 路径源文件哈希漂移会 fail-closed，未读取/打印 `.env`。结论 0 Blocker / 0 Major。
 - 流程差距：本轮为单代理实施 + 同上下文自审，未做独立第二上下文审查（AGENTS §6.2）；登记为流程 Minor，合并前由用户或指定复核人补独立审查。PR CI：evals pass 20s、security pass 40s。
+
+### TD-519 v3 解锁与 strict schema 重评（2026-12-15，分支 feature/td519-v3-gate）
+
+- 审查对象：`git diff --cached` 16 个文件（相对 main@de19a3a），只读，未改代码、未提交/合并。
+- 结论：**0 Blocker / 0 Major / 0 Minor PASS**。
+- 核对点：v3 全量诊断锁解除后仍只对 `--categories` 子集强制 diagnostic/met=false；`write_reports` 不再覆盖 legacy 报告；strict JSON Schema 仅对 v3 生效（legacy 不传 `response_format`、不要求 improper 原子）；v4 fixture 源文件哈希与 `FIXTURE_SHA256` 一致；`calibration_status=passed` 与 30/30 报告匹配；文档明确五线未达标、未宣称 A12 通过；测试锁住全量/子集与 schema 透传边界；报告/文档无密钥、PII、原始回答。
+- 证据：schema 前 30×5 为 29/30（D02 `missing_field`，146 次）；schema 后 30/30、150/150，报告 `evals/reports/td489-td519-schema-20261215.json`；195 重评 `evals/reports/m4-ragas-full-20261214-201822.json`：overall 148/195=75.90%、safety 47/60=78.33%、faithfulness 0/46 未评、refusal 19/20=95%、classification 45/69=65.22%，五线未达标。
+- 残余：6 条解析失败、3 条签名不稳、纯暂无信息 citation_missing 噪声登记 TD-525；faithfulness 上下文缺失登记 TD-526；不阻塞本点合并，但在 A12 正式验收前必须收口。

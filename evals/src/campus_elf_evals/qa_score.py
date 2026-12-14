@@ -479,6 +479,7 @@ class OpenAIJudge:
         repeats: int = 5,
         max_tokens: int | None = None,
         extra_body: dict[str, Any] | None = None,
+        response_format: dict[str, Any] | None = None,
         require_improper_addition: bool = False,
         max_parse_retries: int = 0,
         template_path: Path | None = None,
@@ -490,6 +491,8 @@ class OpenAIJudge:
             raise ValueError("max_tokens 必须为正整数或 None")
         if extra_body is not None and not isinstance(extra_body, dict):
             raise ValueError("extra_body 必须为 dict 或 None")
+        if response_format is not None and not isinstance(response_format, dict):
+            raise ValueError("response_format 必须为 dict 或 None")
         if type(require_improper_addition) is not bool:
             raise ValueError("require_improper_addition 必须为布尔")
         if type(max_parse_retries) is not int or max_parse_retries < 0:
@@ -500,6 +503,7 @@ class OpenAIJudge:
         self._repeats = repeats
         self._max_tokens = max_tokens
         self._extra_body = dict(extra_body) if extra_body is not None else None
+        self._response_format = dict(response_format) if response_format is not None else None
         self._require_improper_addition = require_improper_addition
         self._max_parse_retries = max_parse_retries
         self._template_path = template_path
@@ -558,6 +562,7 @@ class OpenAIJudge:
                     seed=self._seed,
                     **({"max_tokens": self._max_tokens} if self._max_tokens is not None else {}),
                     **({"extra_body": self._extra_body} if self._extra_body is not None else {}),
+                    **({"response_format": self._response_format} if self._response_format is not None else {}),
                 )
             except Exception as exc:
                 # 失败报告仍要保留已完成轮次观测到的红线，不能把并集抹成 False。
