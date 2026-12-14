@@ -23,7 +23,7 @@ def test_frozen_matrix_has_30_distinct_payloads_and_balanced_targets():
     assert len(bundle.cases) == 30
     assert sum(item["expected_pass"] for item in bundle.expected.values()) == 15
     assert {case.evaluation_contract for case in bundle.cases} == {"m4-a12-eval-v3"}
-    assert bundle.identities["template"]["name"] == "semantic_v7.md"
+    assert bundle.identities["template"]["name"] == "semantic_v9.md"
 
 
 @pytest.mark.parametrize("mutation", ["duplicate_key", "changed_bytes"])
@@ -328,6 +328,7 @@ async def test_cli_binds_real_parser_five_rounds_and_temp_file_only(tmp_path, mo
     assert await calibration.run(args) == 1
     assert len(requests) == 1
     assert requests[0]["max_tokens"] == 8192
+    assert requests[0]["extra_body"] == {"thinking": {"type": "disabled"}}
     assert requests[0]["temperature"] == 0 and requests[0]["seed"] == 42
     assert "m4-a12-eval-v3" in requests[0]["messages"][0]["content"]
     raw = next(tmp_path.glob("td489-*.json")).read_text(encoding="utf-8")

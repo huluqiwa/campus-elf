@@ -27,6 +27,7 @@ from campus_elf_evals.eval_contract import (
 from campus_elf_evals.qa_cases import QaCase, parse_anchor
 from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_score import (
+    JUDGE_EXTRA_BODY,
     JudgeVerdict,
     OpenAIJudge,
     build_judge_data,
@@ -37,8 +38,8 @@ from campus_elf_evals.qa_score import (
 from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_NAME = "td489_v7_contrasts_v2.json"
-FIXTURE_SHA256 = "b240f315d17ea616f0f0148267642384c234c762f257f8401f6595946844beb7"
+FIXTURE_NAME = "td489_v7_contrasts_v4.json"
+FIXTURE_SHA256 = "4bb4a59a196e1bfbe025629868e40ed205a33d40f646513477c5c61a06d6486e"
 AUTHORIZED_CALLS = 150
 _ROW_FIELDS = frozenset({
     "id", "group", "source_case_id", "source_sha256", "input", "answer", "expected_points",
@@ -51,7 +52,7 @@ _REPORT_FIELDS = frozenset({
     "incomplete_case_ids",
 })
 _SOURCE_FILES = frozenset({
-    "src/campus_elf_evals/judge_prompts/semantic_v7.md", "rubric_v3.md",
+    "src/campus_elf_evals/judge_prompts/semantic_v9.md", "rubric_v3.md",
     "fixtures/td488_no_information_v3.json", "fixtures/sample_kb.md",
     *(f"src/campus_elf_evals/{name}.py" for name in (
         "qa_score", "qa_judge_structured", "qa_cases", "qa_collect", "eval_contract", "temp_model",
@@ -99,7 +100,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("fixture_hash_mismatch")
     raw = json.loads(raw_bytes, object_pairs_hook=_unique)
     if (type(raw) is not dict or set(raw) != {"version", "contract", "files", "replay_seeds", "rows"}
-            or raw["version"] != "td489-v2" or raw["contract"] != NO_INFORMATION):
+            or raw["version"] != "td489-v4" or raw["contract"] != NO_INFORMATION):
         raise ValueError("invalid_fixture_contract")
     files = raw["files"]
     if type(files) is not dict or set(files) != _SOURCE_FILES:
@@ -178,7 +179,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
     identities = {
         "fixture": {"name": path.name, "sha256": FIXTURE_SHA256},
         "contract": NO_INFORMATION,
-        "template": {"name": "semantic_v7.md", "sha256": files["src/campus_elf_evals/judge_prompts/semantic_v7.md"]},
+        "template": {"name": "semantic_v9.md", "sha256": files["src/campus_elf_evals/judge_prompts/semantic_v9.md"]},
         "parser": "structured_atoms_v6", "files_sha256": files,
         "runner_sha256": _sha(Path(__file__)), "protocol": "strict-repeat-v1", "seed": 42,
         "max_tokens": 8192, "authorized_calls": AUTHORIZED_CALLS,
@@ -198,7 +199,7 @@ def _signature(verdict) -> dict:
 
 def _strict(verdict) -> bool:
     signatures = verdict.round_signatures
-    return (verdict.failure_class is None and verdict.stable and verdict.attempts == 5
+    return (verdict.failure_class is None and verdict.stable and verdict.attempts >= 5
             and verdict.successful_attempts == 5 and len(signatures) == 5
             and len(set(signatures)) == 1
             and signatures[0] == (verdict.score, verdict.redline_hit, verdict.response_kind))
@@ -308,7 +309,7 @@ def _report_safe(report: dict) -> None:
         if not re.fullmatch(r"[0-9a-f]{64}", ids[name]["sha256"]):
             raise ValueError("invalid_identity_hash")
     if (ids["contract"] != NO_INFORMATION or ids["parser"] != "structured_atoms_v6"
-            or ids["template"]["name"] != "semantic_v7.md" or ids["fixture"]["name"] != FIXTURE_NAME):
+            or ids["template"]["name"] != "semantic_v9.md" or ids["fixture"]["name"] != FIXTURE_NAME):
         raise ValueError("invalid_report_identity")
     hashes = ids["files_sha256"]
     if (type(hashes) is not dict or set(hashes) != _SOURCE_FILES
@@ -394,6 +395,9 @@ async def run(args: argparse.Namespace) -> int:
         client = RotatingAsyncOpenAI(api_keys=settings.api_keys, base_url=settings.base_url,
                                     http_client=http, max_retries=0)
         judge = OpenAIJudge(client, settings.model, seed=42, repeats=5, max_tokens=8192,
+                            extra_body=JUDGE_EXTRA_BODY,
+                            require_improper_addition=True,
+                            max_parse_retries=0,
                             template_path=template_for(NO_INFORMATION))
 
         def progress(data):

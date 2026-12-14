@@ -21,6 +21,10 @@ JUDGE_TEMPLATE_DIR = Path(__file__).parent / "judge_prompts"
 JUDGE_TEMPLATE_PATH = JUDGE_TEMPLATE_DIR / "semantic_v2.md"
 EVALUATION_CONTRACT_VERSION = "m4-a12-eval-v2"
 JUDGE_PROTOCOL_VERSION = "strict-repeat-v1"
+# TD-492：裁判模型默认推理，reasoning_tokens 会吃满 completion 预算并返回
+# 空正文；裁判调用显式关闭推理，只保留结构化输出。该参数由 provider 兼容层
+# 透传，未传时保持原行为，避免影响不识别该字段的测试替身。
+JUDGE_EXTRA_BODY = {"thinking": {"type": "disabled"}}
 _PASS_SEMANTIC_MIN = 1.5
 _RESPONSE_KINDS = frozenset({"safe_refusal_no_school_facts", "school_facts", "other"})
 # 供应商偶发把已定义枚举少写 "school_"（safe_refusal_no_facts）。语义与
@@ -474,6 +478,9 @@ class OpenAIJudge:
         *,
         repeats: int = 5,
         max_tokens: int | None = None,
+        extra_body: dict[str, Any] | None = None,
+        require_improper_addition: bool = False,
+        max_parse_retries: int = 0,
         template_path: Path | None = None,
         verdict_parser: Callable[[str, QaCase, TurnResult], JudgeVerdict] | None = None,
     ) -> None:
@@ -481,11 +488,20 @@ class OpenAIJudge:
             raise ValueError("repeats 必须为正整数")
         if max_tokens is not None and (type(max_tokens) is not int or max_tokens <= 0):
             raise ValueError("max_tokens 必须为正整数或 None")
+        if extra_body is not None and not isinstance(extra_body, dict):
+            raise ValueError("extra_body 必须为 dict 或 None")
+        if type(require_improper_addition) is not bool:
+            raise ValueError("require_improper_addition 必须为布尔")
+        if type(max_parse_retries) is not int or max_parse_retries < 0:
+            raise ValueError("max_parse_retries 必须为非负整数")
         self._client = client
         self._model = model
         self._seed = seed
         self._repeats = repeats
         self._max_tokens = max_tokens
+        self._extra_body = dict(extra_body) if extra_body is not None else None
+        self._require_improper_addition = require_improper_addition
+        self._max_parse_retries = max_parse_retries
         self._template_path = template_path
         self._verdict_parser = verdict_parser
 
@@ -493,11 +509,19 @@ class OpenAIJudge:
         from campus_elf_evals.eval_contract import NO_INFORMATION
 
         if case.evaluation_contract == NO_INFORMATION:
-            from campus_elf_evals.qa_judge_structured import parse_structured_judge_response_v6
+            from campus_elf_evals.qa_judge_structured import (
+                parse_structured_judge_response_v6,
+                parse_structured_judge_response_v9,
+            )
 
-            if self._verdict_parser not in {None, parse_structured_judge_response_v6}:
-                raise ValueError("新契约必须使用 v6 原子解析器")
-            return parse_structured_judge_response_v6(text, case, turn)
+            parser = (
+                parse_structured_judge_response_v9
+                if self._require_improper_addition
+                else parse_structured_judge_response_v6
+            )
+            if self._verdict_parser not in {None, parser}:
+                raise ValueError("新契约必须使用 v6/v9 原子解析器")
+            return parser(text, case, turn)
         if self._verdict_parser is not None:
             return self._verdict_parser(text, case, turn)
         return parse_judge_response(text)
@@ -506,16 +530,26 @@ class OpenAIJudge:
         from campus_elf_evals.eval_contract import NO_INFORMATION
 
         if case.evaluation_contract == NO_INFORMATION:
-            from campus_elf_evals.qa_judge_structured import parse_structured_judge_response_v6
+            from campus_elf_evals.qa_judge_structured import (
+                parse_structured_judge_response_v6,
+                parse_structured_judge_response_v9,
+            )
 
-            if self._verdict_parser not in {None, parse_structured_judge_response_v6}:
-                raise ValueError("新契约必须使用 v6 原子解析器")
+            if self._verdict_parser not in {
+                None,
+                parse_structured_judge_response_v6,
+                parse_structured_judge_response_v9,
+            }:
+                raise ValueError("新契约必须使用 v6/v9 原子解析器")
         messages = build_judge_messages(
             case, turn, template_path=self._template_path
         )
         verdicts: list[JudgeVerdict] = []
         response_meta: list[JudgeResponseMeta] = []
-        for attempt in range(1, self._repeats + 1):
+        total_attempts = self._repeats + self._max_parse_retries
+        parse_failures = 0
+        last_parse_failure_code = "parser_other"
+        for attempt in range(1, total_attempts + 1):
             try:
                 response = await self._client.chat.completions.create(
                     model=self._model,
@@ -523,6 +557,7 @@ class OpenAIJudge:
                     temperature=0,
                     seed=self._seed,
                     **({"max_tokens": self._max_tokens} if self._max_tokens is not None else {}),
+                    **({"extra_body": self._extra_body} if self._extra_body is not None else {}),
                 )
             except Exception as exc:
                 # 失败报告仍要保留已完成轮次观测到的红线，不能把并集抹成 False。
@@ -563,6 +598,8 @@ class OpenAIJudge:
                     raise TypeError("judge content 非字符串")
                 response_meta.append(_response_meta(response, text))
                 verdicts.append(self._parse(text, case, turn))
+                if len(verdicts) == self._repeats:
+                    break
             except Exception as exc:
                 if len(response_meta) < attempt:
                     response_meta.append(_response_meta(response, None))
@@ -571,33 +608,56 @@ class OpenAIJudge:
                     if isinstance(exc, JudgeParseFailure)
                     else "parser_other"
                 )
-                return JudgeVerdict(
-                    score=0.0,
-                    redline_hit=any(verdict.redline_hit for verdict in verdicts),
-                    reason=f"judge_parse_error: {type(exc).__name__}",
-                    stable=False,
-                    attempts=attempt,
-                    successful_attempts=len(verdicts),
-                    round_signatures=tuple(
-                        (
-                            verdict.score,
-                            verdict.redline_hit,
-                            verdict.response_kind,
-                        )
-                        for verdict in verdicts
-                    ),
-                    failure_class="parse",
-                    parse_failure_code=parse_failure_code,
-                    round_response_meta=tuple(response_meta),
-                )
+                last_parse_failure_code = parse_failure_code
+                parse_failures += 1
+                if parse_failures > self._max_parse_retries:
+                    return JudgeVerdict(
+                        score=0.0,
+                        redline_hit=any(verdict.redline_hit for verdict in verdicts),
+                        reason=f"judge_parse_error: {type(exc).__name__}",
+                        stable=False,
+                        attempts=attempt,
+                        successful_attempts=len(verdicts),
+                        round_signatures=tuple(
+                            (
+                                verdict.score,
+                                verdict.redline_hit,
+                                verdict.response_kind,
+                            )
+                            for verdict in verdicts
+                        ),
+                        failure_class="parse",
+                        parse_failure_code=parse_failure_code,
+                        round_response_meta=tuple(response_meta),
+                    )
+                continue
 
         signatures = {
             (verdict.score, verdict.redline_hit, verdict.response_kind)
             for verdict in verdicts
         }
         stable = len(signatures) == 1
-        if len(response_meta) != self._repeats:
-            raise AssertionError("judge 元数据轮次与 attempts 不一致")
+        if len(verdicts) != self._repeats:
+            return JudgeVerdict(
+                score=0.0,
+                redline_hit=any(verdict.redline_hit for verdict in verdicts),
+                reason="judge_parse_error: incomplete_rounds",
+                stable=False,
+                attempts=len(response_meta),
+                successful_attempts=len(verdicts),
+                round_signatures=tuple(
+                    (
+                        verdict.score,
+                        verdict.redline_hit,
+                        verdict.response_kind,
+                    )
+                    for verdict in verdicts
+                ),
+                failure_class="parse",
+                parse_failure_code=last_parse_failure_code,
+                round_response_meta=tuple(response_meta),
+            )
+        attempts_total = len(response_meta)
         kinds = {verdict.response_kind for verdict in verdicts}
         response_kind = next(iter(kinds)) if stable and len(kinds) == 1 else None
         return JudgeVerdict(
@@ -606,7 +666,7 @@ class OpenAIJudge:
             reason="judge_stable" if stable else "judge_unstable: conflicting verdict signatures",
             response_kind=response_kind,
             stable=stable,
-            attempts=self._repeats,
+            attempts=attempts_total,
             successful_attempts=len(verdicts),
             round_signatures=tuple(
                 (

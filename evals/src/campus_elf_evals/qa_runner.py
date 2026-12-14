@@ -47,6 +47,7 @@ from campus_elf_evals.qa_report import (
     write_reports,
 )
 from campus_elf_evals.qa_score import (
+    JUDGE_EXTRA_BODY,
     JudgeVerdict,
     OpenAIJudge,
     case_passed,
@@ -557,6 +558,9 @@ async def _run(args: argparse.Namespace) -> int:
                 model=model,
                 seed=args.seed,
                 repeats=args.judge_repeats,
+                extra_body=JUDGE_EXTRA_BODY,
+                require_improper_addition=True,
+                max_parse_retries=2,
             )
 
             faith_fn: Callable[[QaCase, TurnResult], Awaitable[float]] | None = None

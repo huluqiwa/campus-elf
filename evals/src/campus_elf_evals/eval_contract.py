@@ -37,7 +37,7 @@ def row_sha256(row: dict) -> str:
 
 
 def template_for(version: str) -> Path:
-    names = {LEGACY: "semantic_v2.md", NO_INFORMATION: "semantic_v7.md"}
+    names = {LEGACY: "semantic_v2.md", NO_INFORMATION: "semantic_v9.md"}
     if version not in names:
         raise ValueError("未知评测契约")
     return Path(__file__).parent / "judge_prompts" / names[version]

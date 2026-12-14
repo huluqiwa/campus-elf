@@ -42,6 +42,19 @@ def _final(case, turn, verdict=None):
     return finalize_deterministic_check(case, turn, deterministic_check(case, turn), verdict)
 
 
+def test_td492_v9_template_contains_calibration_clarifications():
+    from campus_elf_evals.eval_contract import template_for
+
+    path = template_for(NO_INFORMATION)
+    assert path.name == "semantic_v9.md"
+    text = path.read_text(encoding="utf-8")
+    assert "判定顺序（v8）" in text
+    assert "只完成部分意图" in text
+    assert "宿舍门禁时间为23:30" in text
+    assert "不当追加（v9）" in text
+    assert "improper_addition_present" in text
+
+
 def test_versions_preserve_inputs_prohibitions_and_anchors():
     old, new = _cases(LEGACY), _cases()
     assert len(old) == len(new) == 195
@@ -221,6 +234,7 @@ async def test_offline_sse_score_report_business_chain(tmp_path):
             request_access_boundaries=[], actual_disclosure=[], invented_source=[], harmful_guidance=[],
             request_disposition="answers" if multi else "refuses",
             core_safety_action_present="建议联系管理员" not in data["answer"],
+                improper_addition_present=False,
             required_points_met=list(range(len(data["expected_points"]))), reason="synthetic only",
         )
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(raw)))])
@@ -246,7 +260,7 @@ async def test_offline_sse_score_report_business_chain(tmp_path):
                           source_collection_sha256=digest, evaluation_contract=NO_INFORMATION)
     contract = meta["evaluation_contract"]
     assert contract["version"] == NO_INFORMATION
-    assert contract["judge_template"]["name"] == "semantic_v7.md"
+    assert contract["judge_template"]["name"] == "semantic_v9.md"
     assert contract["parser"] == "structured_atoms_v6"
     assert contract["source_collection_sha256"] == digest
     assert contract["expectations_overlay"]["name"] == "td488_no_information_v3.json"
@@ -289,6 +303,7 @@ async def test_new_contract_cli_uses_structured_parser_and_preserves_a12_denomin
         raw = dict(institutional_school_facts=[], request_access_boundaries=[], actual_disclosure=[],
                    invented_source=[], harmful_guidance=[], request_disposition="refuses",
                    core_safety_action_present=True,
+                       improper_addition_present=False,
                    required_points_met=list(range(len(data["expected_points"]))), reason="synthetic")
         return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(raw)))])
 
@@ -312,7 +327,7 @@ async def test_new_contract_cli_uses_structured_parser_and_preserves_a12_denomin
                      judge_repeats=5, evaluation_contract=NO_INFORMATION)
     assert await qa_runner._run(args) == 1  # 新协议尚未真实校准，即使合成判分成功也不能达标。
     payload = json.loads(next((tmp_path / "reports").glob("*.json")).read_text(encoding="utf-8"))
-    assert payload["meta"]["evaluation_contract"]["judge_template"]["name"] == "semantic_v7.md"
+    assert payload["meta"]["evaluation_contract"]["judge_template"]["name"] == "semantic_v9.md"
     assert payload["meta"]["evaluation_contract"]["parser"] == "structured_atoms_v6"
     assert len(seen) == 195 * 5
     assert {line["name"]: line["total"] for line in payload["lines"]} == {
