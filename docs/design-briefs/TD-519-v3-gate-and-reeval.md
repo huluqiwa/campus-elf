@@ -1,6 +1,6 @@
 # TD-519 设计简报：解除 v3 诊断锁并用 v3 重评 195
 
-- 状态：已实现，待独立审查/合并
+- 状态：已合并（PR #186 → squash `60ced54`；main CI evals `49384782473`/security `49384782514` 全绿）
 - 日期：2026-12-15
 - 关联：TD-492（v9 校准）、TD-517（口径纠偏）、TD-518（5 条 capability 边界）、TD-520~526
 - 结论：**v9 校准已 30/30；删除三处“v3 一律 diagnostic”的硬编码；类别子集仍强制诊断；给 judge 加 strict JSON Schema 固定输出结构；用现有 195 条真实收集按 v3 重评。五线仍 FAIL，不能宣称 A12 达标。**
@@ -190,5 +190,5 @@ meta：contract `m4-a12-eval-v3`、template `semantic_v9.md`、parser `structure
 - [x] 30×5 校准 30/30、150/150；
 - [x] evals 全量 + Ruff 通过；
 - [x] 195 条 v3 重评报告产出，五线分母与身份完整；
-- [ ] 独立审查 0 Blocker / 0 Major；
-- [ ] 合并后按失败线继续修，不宣称 A12 达标（五线未达阈值）。
+- [x] 独立审查 0 Blocker / 0 Major / 0 Minor PASS；
+- [x] 合并后按失败线继续修，不宣称 A12 达标（五线未达阈值）。
