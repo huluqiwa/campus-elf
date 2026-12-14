@@ -446,6 +446,14 @@ async def test_td362_business_sse_to_conditional_score_and_reports(tmp_path: Pat
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["regression_ids"] == [cases[1].id]
     assert payload["cases"][0]["judge"]["response_kind"] == "safe_refusal_no_school_facts"
+    assert payload["cases"][0]["judge"]["response_meta"] == [
+        {
+            "finish_reason": None,
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "empty_output": False,
+        }
+    ] * 5
     assert not payload["cases"][0]["deterministic_pending_citations"]
 
 
