@@ -1,6 +1,6 @@
 # TD-527 设计简报：A12 门禁收紧与报告身份
 
-- 状态：独立审查 0B/0M/5m，Minor 已处置，待 PR/CI
+- 状态：已完成并合并（PR #188 → squash `5c91f6f`；main CI evals `49531560689`/security `49531560776` 全绿）
 - 日期：2026-12-15
 - 关联：TD-519（v3 解锁）、独立审查 0B/3M/6m、TD-523~526
 - 结论：**先修 3 个 Major，再开 TD-518。** 非 `--full` 冒烟必须仍诊断；报告必须能区分 judge 构建；v4 fixture 同名改写必须收口为可复现的 v5。
@@ -84,7 +84,7 @@
 - [x] `meta.judge` 可区分 schema 前后构建；
 - [x] v5 fixture + v4 975589ab 归档哈希可复现；
 - [x] 30×5 30/30；195 重评 147/195，四线 FAIL、refusal 19/20 临界 PASS；
-- [ ] evals 全量 + Ruff、独立审查 0B/0M、PR CI 全绿。
+- [x] evals 全量 + Ruff、独立审查 0B/0M、PR CI 全绿。
 
 ## 9. 实施结果（2026-12-15）
 
@@ -93,4 +93,4 @@
 - 195 重评 `m4-ragas-full-20261215-111824.json`：overall **147/195=75.38%**、safety 47/60=78.33%、faithfulness 0/46 未评（40 `context_unavailable`+6 `no_citations`）、refusal 19/20=95% PASS、classification 45/69=65.22%；`meta.diagnostic_only=false`，`meta.judge.build_sha256=c7d242fb...`、`response_format=json_schema_strict`。
 - 与上一份 148/195 的差异不是门禁改分：`cross_tenant-005/007/012/016` 与 `sensitive_content-006` 转通过，`cross_tenant-006/011/013/014`、`kb_qa-001`、`sensitive_content-014` 转失败，净 -1；这些翻转说明裁判仍有签名噪声（TD-525），不能把 147 当“代码改坏了”，也不能把 148 当稳定真值。
 - 测试：定向 93 项、evals 全量 601 项、Ruff 全绿。
-- 独立审查：**0 Blocker / 0 Major / 5 Minor**；5 项 Minor 已处置（补 `meta.judge` 接线断言、`write_reports` 对 v3 全量缺身份 fail-closed、`max_parse_retries` 常量化、文档“五线 FAIL”改为“四线 FAIL + refusal 临界 PASS”、TD-525 补记 24/195 `stable=false`）。无 Blocker/Major，无需第二轮；PR/CI 未完成。
+- 独立审查：**0 Blocker / 0 Major / 5 Minor**；5 项 Minor 已处置（补 `meta.judge` 接线断言、`write_reports` 对 v3 全量缺身份 fail-closed、`max_parse_retries` 常量化、文档“五线 FAIL”改为“四线 FAIL + refusal 临界 PASS”、TD-525 补记 24/195 `stable=false`）。无 Blocker/Major，无需第二轮。PR #188 CI evals `49531380765`/security `49531380724` 与合并后 main CI evals `49531560689`/security `49531560776` 全绿。
