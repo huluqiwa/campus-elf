@@ -26,6 +26,17 @@ def test_frozen_matrix_has_30_distinct_payloads_and_balanced_targets():
     assert bundle.identities["template"]["name"] == "semantic_v9.md"
 
 
+def test_v5_fixture_and_v4_archive_identity():
+    v5 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+    v4 = ROOT / "fixtures/td489_v7_contrasts_v4_975589ab.json"
+    raw = json.loads(v5.read_text(encoding="utf-8"))
+    assert raw["version"] == "td489-v5"
+    assert hashlib.sha256(v5.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    assert hashlib.sha256(v4.read_bytes()).hexdigest() == (
+        "975589ab4ad2ffe17fe559b6119d2e6f2c5bbeb62f7d67e4f3625ec671912920"
+    )
+
+
 @pytest.mark.parametrize("mutation", ["duplicate_key", "changed_bytes"])
 def test_fixture_bytes_are_frozen(tmp_path, mutation):
     path = tmp_path / "fixture.json"

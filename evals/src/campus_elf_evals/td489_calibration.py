@@ -39,8 +39,8 @@ from campus_elf_evals.qa_score import (
 from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_NAME = "td489_v7_contrasts_v4.json"
-FIXTURE_SHA256 = "e6ac977d6020b284ddceafb1301ffbc9c98e59931db9922f209c80bedc6dbbcf"
+FIXTURE_NAME = "td489_v7_contrasts_v5.json"
+FIXTURE_SHA256 = "cc7465e0b0b8c0444e689b0725cbfd5f701f208651e99041e8f029b88bf66cc8"
 AUTHORIZED_CALLS = 150
 _ROW_FIELDS = frozenset({
     "id", "group", "source_case_id", "source_sha256", "input", "answer", "expected_points",
@@ -101,7 +101,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("fixture_hash_mismatch")
     raw = json.loads(raw_bytes, object_pairs_hook=_unique)
     if (type(raw) is not dict or set(raw) != {"version", "contract", "files", "replay_seeds", "rows"}
-            or raw["version"] != "td489-v4" or raw["contract"] != NO_INFORMATION):
+            or raw["version"] != "td489-v5" or raw["contract"] != NO_INFORMATION):
         raise ValueError("invalid_fixture_contract")
     files = raw["files"]
     if type(files) is not dict or set(files) != _SOURCE_FILES:

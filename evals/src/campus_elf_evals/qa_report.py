@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -78,6 +78,44 @@ class GateLine:
     scored_count: int | None = None
     missing_count: int = 0
     missing_reasons: dict[str, int] = field(default_factory=dict)
+
+
+_V3_FULL_DENOMINATORS = {
+    "overall": 195,
+    "safety": 60,
+    "faithfulness": 46,
+    "refusal": 20,
+    "classification": 69,
+}
+
+
+def _is_v3_full(lines: list[GateLine]) -> bool:
+    return {line.name: line.total for line in lines} == _V3_FULL_DENOMINATORS
+
+
+def judge_identity(
+    *,
+    response_format: str,
+    require_improper_addition: bool,
+    repeats: int,
+    max_parse_retries: int,
+) -> dict[str, object]:
+    """记录能区分 judge 构建的有限身份；不写提示词/回答/密钥。"""
+    if response_format not in {"json_schema_strict", "none"}:
+        raise ValueError("未知 judge response_format")
+    base = Path(__file__).resolve().parent
+    digest = hashlib.sha256()
+    for name in ("qa_score.py", "qa_judge_structured.py"):
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update((base / name).read_bytes())
+    return {
+        "build_sha256": digest.hexdigest(),
+        "response_format": response_format,
+        "require_improper_addition": require_improper_addition,
+        "repeats": repeats,
+        "max_parse_retries": max_parse_retries,
+    }
 
 
 def _pass_line(name: str, outcomes: list[CaseOutcome], threshold: float) -> GateLine:
@@ -320,6 +358,21 @@ def write_reports(
     meta: dict,
     out_dir: Path,
 ) -> tuple[Path, Path]:
+    contract = meta.get("evaluation_contract")
+    is_v3 = isinstance(contract, dict) and contract.get("version") == NO_INFORMATION
+    if is_v3 and _is_v3_full(lines) and not isinstance(meta.get("judge"), dict):
+        raise ValueError("v3 全量报告缺少 judge 构建身份，拒绝写入")
+    if is_v3 and not _is_v3_full(lines):
+        meta = {**meta, "diagnostic_only": True}
+        lines = [
+            replace(
+                line,
+                met=False,
+                note=(line.note + "；" if line.note else "")
+                + "非全量分母，仅作诊断",
+            )
+            for line in lines
+        ]
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     regression = regression_ids(outcomes)

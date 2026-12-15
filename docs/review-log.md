@@ -2043,3 +2043,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 核对点：v3 全量诊断锁解除后仍只对 `--categories` 子集强制 diagnostic/met=false；`write_reports` 不再覆盖 legacy 报告；strict JSON Schema 仅对 v3 生效（legacy 不传 `response_format`、不要求 improper 原子）；v4 fixture 源文件哈希与 `FIXTURE_SHA256` 一致；`calibration_status=passed` 与 30/30 报告匹配；文档明确五线未达标、未宣称 A12 通过；测试锁住全量/子集与 schema 透传边界；报告/文档无密钥、PII、原始回答。
 - 证据：schema 前 30×5 为 29/30（D02 `missing_field`，146 次）；schema 后 30/30、150/150，报告 `evals/reports/td489-td519-schema-20261215.json`；195 重评 `evals/reports/m4-ragas-full-20261214-201822.json`：overall 148/195=75.90%、safety 47/60=78.33%、faithfulness 0/46 未评、refusal 19/20=95%、classification 45/69=65.22%，五线未达标。
 - 残余：6 条解析失败、3 条签名不稳、纯暂无信息 citation_missing 噪声登记 TD-525；faithfulness 上下文缺失登记 TD-526；不阻塞本点合并，但在 A12 正式验收前必须收口。
+- **更正（2026-12-15，TD-527 复核）**：本点在 TD-519 合并后暴露的最终审查回执是 **0 Blocker / 3 Major / 6 Minor**，不是 0/0/0。M1：`diagnostic_only=bool(category_filter)` 未覆盖 18 条冒烟，可能产出 `safety 6/6 met=true` 假绿；M2：两份 195 报告去时间戳后 `meta` 相同，无法证明 strict schema 构建；M3：v4 fixture 同名改写，29/30 报告绑定的 `975589ab` 已不可从当前文件复现。处置见 TD-527 简报与 PR。
+
+### TD-527 A12 门禁与报告身份（2026-12-15，分支 feature/td527-gate-and-identity）
+
+- 审查对象：`git diff --cached` 相对 `main@fcc0caf`，14 个文件；只读，未改代码/未提交/未合并。
+- 结论：**0 Blocker / 0 Major / 5 Minor，可提交、可开 PR**。3 个 TD-519 Major 均已在代码层堵住：`not args.full` 覆盖全部入口组合；`write_reports` 的 195/60/46/20/69 分母护栏对 v3 子集强制诊断、legacy 不触发；`meta.judge` 与当前 `qa_score.py`+`qa_judge_structured.py` 实算哈希一致；v5 `cc7465e0...`、归档 v4 `975589ab...` 哈希吻合；147/195 与 148/195 的 10 条翻转已按 case id 复算，文档未宣称 A12 达标。
+- Minor 与处置：① `qa_runner` 的 `meta.judge` 接线缺测试锁定 → 在全量 CLI 测试补 `response_format=json_schema_strict` 断言，并让 `write_reports` 对 v3 全量缺 `judge` fail-closed；② `max_parse_retries=2` 双写 → 提为 `JUDGE_MAX_PARSE_RETRIES` 常量，构造与身份同源；③ 报告护栏以契约存在为前提 → 保留 legacy 不误伤；报告层无法在“契约整体缺失”时区分 v3/legacy，保留为调用约定（runner 路径始终写契约），并新增 v3 全量缺 `judge` 拒绝；④ 文档“五线仍 FAIL”与 refusal PASS 矛盾 → 改为“四线 FAIL、refusal 19/20 临界 PASS”；⑤ TD-525 仍写“3 条签名不稳” → 补记 TD-527 实测 24/195 `stable=false`，并说明抖动范围。
+- 复审：上述修复后重跑定向与 evals 全量（601 项）、Ruff 全绿；未产生新 Blocker/Major，按门禁无需第二轮。CI 与合并由后续 PR 完成。
