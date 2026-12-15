@@ -131,7 +131,7 @@ evals\.venv\Scripts\python.exe -u -m campus_elf_evals.qa_runner \
 ### 6.1 校准
 
 - strict schema 后 30×5：**30/30 PASS**，150 次逻辑调用、150 次成功、5 次签名一致；报告 `evals/reports/td489-td519-schema-20261215.json`。
-- v4 fixture SHA `e6ac977d6020b284ddceafb1301ffbc9c98e59931db9922f209c80bedc6dbbcf`；template `semantic_v9.md` SHA `4dd833fa...`。
+- v4 fixture SHA `e6ac977d...`；template `semantic_v9.md` SHA `4dd833fa...`。TD-527 已把当前 schema 身份升为 v5（`cc7465e0...`），并归档 v4 的 `975589ab...` 字节，避免同名改写。
 
 ### 6.2 195 条五线
 

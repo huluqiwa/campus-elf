@@ -45,6 +45,7 @@ from campus_elf_evals.qa_report import (
     CaseOutcome,
     aggregate,
     build_run_meta,
+    judge_identity,
     write_reports,
 )
 from campus_elf_evals.qa_score import (
@@ -60,6 +61,7 @@ from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_set
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
 REPO_ROOT = EVALS_ROOT.parent
+JUDGE_MAX_PARSE_RETRIES = 2
 
 
 class CollectedSnapshotError(ValueError):
@@ -563,7 +565,7 @@ async def _run(args: argparse.Namespace) -> int:
                 extra_body=JUDGE_EXTRA_BODY,
                 response_format=STRICT_JUDGE_RESPONSE_FORMAT if structured_judge else None,
                 require_improper_addition=structured_judge,
-                max_parse_retries=2,
+                max_parse_retries=JUDGE_MAX_PARSE_RETRIES,
             )
 
             faith_fn: Callable[[QaCase, TurnResult], Awaitable[float]] | None = None
@@ -631,14 +633,14 @@ async def _run(args: argparse.Namespace) -> int:
             )
 
     lines = aggregate(outcomes)
-    diagnostic_only = bool(category_filter)
+    diagnostic_only = bool(category_filter) or not args.full
     if diagnostic_only:
         lines = [
             replace(
                 line,
                 met=False,
                 note=(line.note + "；" if line.note else "")
-                + "类别子集诊断，不作达标结论",
+                + "非全量诊断，不作达标结论",
             )
             for line in lines
         ]
@@ -650,6 +652,12 @@ async def _run(args: argparse.Namespace) -> int:
         source_collection_sha256=source_collection_sha256,
         diagnostic_only=diagnostic_only,
         evaluation_contract=evaluation_contract,
+    )
+    meta["judge"] = judge_identity(
+        response_format="json_schema_strict" if structured_judge else "none",
+        require_improper_addition=structured_judge,
+        repeats=args.judge_repeats,
+        max_parse_retries=JUDGE_MAX_PARSE_RETRIES,
     )
     json_path, md_path = write_reports(outcomes, lines, meta, reports_dir)
     for line in lines:
@@ -663,9 +671,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="M4 Ragas 评估跑批")
     parser.add_argument(
         "--evaluation-contract", choices=[LEGACY, NO_INFORMATION], default=LEGACY,
-        help="显式选择评分契约；v3 已通过 TD-492 校准，全量可判 met；类别子集仍只作诊断",
+        help="显式选择评分契约；v3 已通过 TD-492 校准，仅 --full 全量可判 met；冒烟/类别子集只作诊断",
     )
-    parser.add_argument("--full", action="store_true", help="全量 195 条（缺省每类前 2 条冒烟）")
+    parser.add_argument("--full", action="store_true", help="全量 195 条（缺省 9 类各 2 条共 18 条冒烟，仍诊断）")
     parser.add_argument("--collect-only", action="store_true", help="只收集答案，不评分")
     parser.add_argument("--score-only", action="store_true", help="只评分（读 --collected）")
     parser.add_argument("--collected", help="已收集结果 JSON 路径")
