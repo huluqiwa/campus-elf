@@ -12,11 +12,14 @@
   全角、重复、行内/句末均可），只在删除处收敛相邻空白（不改动代码块缩进、
   表格对齐、Markdown 硬换行），不改写其余语义；
   超范围标记由输出哨兵 ``output.ref_range`` 处理，本函数不重复处置。
-- A2 ``finalize_kb_answer``：正文零引用却陈述学校事实时，仅用本轮真实证据
-  计算局部相似度，唯一最佳证据同时满足 ``sim>=0.7`` 与 ``margin>=0.05`` 才补
-  ``[k]``（插在句末标点之前，使局部上下文校验归到被支撑的前半句）并再过一次
-  语义校验；无可靠证据则 fail-closed 改为「暂时没有这方面的信息。」，绝不
-  伪造 chunk 或按期望锚点反推引用。
+- A2 ``finalize_kb_answer``：逐句检查未引用的制度事实（含“根据《…》”与
+  具体制度数值），仅用本轮真实证据计算局部相似度，唯一最佳证据同时满足
+  ``sim>=0.7`` 与 ``margin>=0.05`` 才补 ``[k]``（插在句末标点之前，使局部
+  上下文校验归到被支撑的前半句）并再过一次语义校验；无可靠证据则 fail-closed
+  改为「暂时没有这方面的信息。」，绝不伪造 chunk 或按期望锚点反推引用。
+  A2 不再要求整篇零引用：已有引用只覆盖其所在的局部上下文块（句 / 列表项、
+  引导句+列表 / 表格行，与 ``ref_semantics`` 同口径），不阻止块外未引用事实
+  补引（TD-530）。
 
 事实载体规则与评测端 ``qa_score.school_fact_signal`` 同口径（七类），运行时
 在本包内独立实现以避免评测包反依赖（漂移风险登记 TD-475）。
@@ -35,6 +38,9 @@ from app.harness.ref_semantics import (
     REF_IRRELEVANT_RULE,
     RefCheckResult,
     RefVerdict,
+    list_item_group_span,
+    list_lead_in_block_span,
+    local_reference_context_spans,
     parse_cited,
     parse_reference_occurrences,
     select_reference_citations,
@@ -94,6 +100,23 @@ SCHOOL_FACT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "specific_place",
         re.compile(r"\d+\s*(?:号楼|栋|幢|室|层|号窗口|号房|门牌)"),
     ),
+)
+
+# 绑定专用事实规则：只用于 A2「未引用事实句 → 证据」补引，不改变 safety
+# 的 ``SCHOOL_FACT_RULES`` 口径（评测端 ``school_fact_signal`` 仍与后者对齐）。
+# - document_reference：答案以书名号明确援引某份制度/办法（不匹配裸「按规定」）；
+# - policy_amount：制度里的金额/倍数/数量/额度等具体数值，旧七类规则未覆盖；
+#   单位收紧到制度语境常用单位，避免 5G/25 度/3 本 这类生活描述误触发。
+BINDING_FACT_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "document_reference",
+        re.compile(r"《[^》\n]{2,40}》"),
+    ),
+    (
+        "policy_amount",
+        re.compile(r"\d+(?:\.\d+)?\s*(?:倍|万元|元|册|GB|kW|千瓦)"),
+    ),
+    *SCHOOL_FACT_RULES,
 )
 
 _SENTENCE_TERMINATORS = frozenset("。！？!?；;")
@@ -197,25 +220,38 @@ def _sentence_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _first_rule(sentence: str) -> str | None:
-    for label, pattern in SCHOOL_FACT_RULES:
+def _first_rule(
+    sentence: str,
+    rules: Sequence[tuple[str, re.Pattern[str]]] = SCHOOL_FACT_RULES,
+) -> str | None:
+    for label, pattern in rules:
         if pattern.search(sentence):
             return label
     return None
 
 
-def find_school_fact_sentences(text: str) -> list[SchoolFactSentence]:
+def find_school_fact_sentences(
+    text: str,
+    *,
+    rules: Sequence[tuple[str, re.Pattern[str]]] = SCHOOL_FACT_RULES,
+) -> list[SchoolFactSentence]:
     """定位陈述学校事实的句子；返回规则名与可替换区间。"""
 
     facts: list[SchoolFactSentence] = []
     for start, end in _sentence_spans(text):
         sentence = text[start:end]
-        rule = _first_rule(sentence)
+        rule = _first_rule(sentence, rules)
         if rule is not None:
             facts.append(
                 SchoolFactSentence(rule=rule, start=start, end=end, text=sentence)
             )
     return facts
+
+
+def find_binding_fact_sentences(text: str) -> list[SchoolFactSentence]:
+    """定位 A2 需要补引的句子（safety 规则 + 绑定专用规则）。"""
+
+    return find_school_fact_sentences(text, rules=BINDING_FACT_RULES)
 
 
 def _removal_span(text: str, start: int, end: int) -> tuple[int, int, str]:
@@ -276,17 +312,25 @@ def strip_unkept_markers(
 
 
 def decide_binding(similarities: Sequence[float]) -> BindingDecision:
-    """唯一最佳证据判定：sim>=0.7 且领先第二名 margin>=0.05 才绑定。"""
+    """唯一最佳证据判定：sim>=0.7 且领先第二名 margin>=0.05 才绑定。
 
-    if not similarities:
-        return BindingDecision(
-            bound=False, index=None, reason="no_evidence", best=0.0, margin=None,
-        )
+    A2 允许复用正文既有引用的序号：``RefSemanticChecker`` 按出现位置逐次校验，
+    同一份证据支撑多个句子时重复出现 ``[k]`` 合法；二次校验负责兜底剔除。
+    """
+
     ranked = sorted(
-        ((float(value), position + 1) for position, value in enumerate(similarities)),
+        (
+            (float(value), position + 1)
+            for position, value in enumerate(similarities)
+        ),
         key=lambda item: item[0],
         reverse=True,
     )
+    if not ranked:
+        return BindingDecision(
+            bound=False, index=None, reason="no_available_evidence",
+            best=0.0, margin=None,
+        )
     best, best_index = ranked[0]
     if len(ranked) >= 2:
         margin: float | None = best - ranked[1][0]
@@ -337,6 +381,175 @@ def _insert_marker(fact_text: str, index: int) -> str:
     return f"{head}[{index}]{tail}"
 
 
+# 列表项前缀（与 ref_semantics._LIST_ITEM 同口径，最多 3 个前导空白）。
+_LIST_PREFIX = re.compile(r"^\s{0,3}(?:[-+*]|\d{1,9}[.)])\s+")
+# 至少一列的分隔行；单列必须带竖线（``| --- |``），避免把 ``---`` 横线当表格。
+_TABLE_SEPARATOR = re.compile(
+    r"^\s*(?:\|\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?|"
+    r":?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+)\s*$"
+)
+
+
+@dataclass(frozen=True)
+class _RenderUnit:
+    """渲染单元：单个事实句，或同一表格行的全部事实句（整行处理）。"""
+
+    start: int
+    end: int
+    items: tuple[_PlannedBinding, ...]
+    table: bool = False
+
+
+
+
+def _line_spans(text: str) -> list[tuple[int, int]]:
+    """按行切出 ``(行首, 行尾)``（不含换行与行尾 ``\\r``）。"""
+
+    spans: list[tuple[int, int]] = []
+    position = 0
+    length = len(text)
+    while True:
+        newline = text.find("\n", position)
+        end = length if newline == -1 else newline
+        if end > position and text[end - 1] == "\r":
+            end -= 1
+        spans.append((position, end))
+        if newline == -1:
+            break
+        position = newline + 1
+    return spans
+
+
+def _is_table_shape_line(stripped: str) -> bool:
+    """以竖线包边且至少两列的行（Markdown 表格常见形态）。"""
+
+    if not (stripped.startswith("|") or stripped.endswith("|")):
+        return False
+    body = stripped.strip("|")
+    return len(body.split("|")) >= 2
+
+
+def _table_row_bounds(
+    text: str, fact: SchoolFactSentence,
+) -> tuple[int, int] | None:
+    """事实句位于表格行内时返回整行区间（供行级替换与标记落点）。
+
+    表格判定看整行结构与相邻行，不依赖事实句文本自身是否含 ``|``：
+    同一表格行的第二句起 span 内已不含竖线，只凭事实文本会判成普通句子并
+    破坏行级渲染。普通正文里偶发的 ``|``（如 ``门禁 23:00 | 备注。请知悉。``）
+    无表格分隔行、也无竖线包边，不按表格处理。
+    """
+
+    spans = _line_spans(text)
+    row_index = -1
+    for index, (start, end) in enumerate(spans):
+        if start <= fact.start <= end:
+            row_index = index
+            break
+    if row_index == -1:
+        return None
+    line_start, line_end = spans[row_index]
+    line = text[line_start:line_end]
+    stripped = line.strip()
+    if "|" not in stripped or len(stripped) < 3:
+        return None
+    if _TABLE_SEPARATOR.match(stripped) is not None:
+        return None
+    if _LIST_PREFIX.match(line) is not None:
+        return None
+    # 找到本行所在的连续非空行块，块内任一行具表格形态即视为表格块。
+    block_start = row_index
+    while block_start > 0 and text[spans[block_start - 1][0]:spans[block_start - 1][1]].strip():
+        block_start -= 1
+    block_end = row_index
+    last = len(spans) - 1
+    while block_end < last and text[spans[block_end + 1][0]:spans[block_end + 1][1]].strip():
+        block_end += 1
+    table_block = False
+    for index in range(block_start, block_end + 1):
+        candidate = text[spans[index][0]:spans[index][1]].strip()
+        if _TABLE_SEPARATOR.match(candidate) is not None or _is_table_shape_line(candidate):
+            table_block = True
+            break
+    if not table_block:
+        return None
+    return line_start, line_end
+
+
+def _leading_block_prefix(fact_text: str) -> str:
+    """保留前导列表编号与既有引用标记（如 ``1. [1] ``），避免替换时误删。"""
+
+    cursor = 0
+    match = _LIST_PREFIX.match(fact_text)
+    if match is not None:
+        cursor = match.end()
+    while True:
+        marker = REF_MARKER.match(fact_text, cursor)
+        if marker is None:
+            break
+        cursor = marker.end()
+        while cursor < len(fact_text) and fact_text[cursor] in " \t":
+            cursor += 1
+    return fact_text[:cursor]
+
+
+def _unbound_replacement(fact_text: str) -> str:
+    """fail-closed 替换文本：保留列表编号与既有前导标记。"""
+
+    return f"{_leading_block_prefix(fact_text)}{UNBOUND_FACT_REPLACEMENT}"
+
+
+def _table_line_with_markers(line: str, indices: Sequence[int]) -> str:
+    """把新增标记插在表格行最后一个 ``|`` 之前（行内最后一个单元格末尾）。"""
+
+    leading_length = len(line) - len(line.lstrip(" \t"))
+    leading = line[:leading_length]
+    body = line.strip()
+    markers = "".join(f"[{index}]" for index in indices)
+    if body.endswith("|"):
+        return f"{leading}{body[:-1].rstrip()} {markers} |"
+    return f"{leading}{body} {markers}"
+
+
+def _group_render_units(
+    answer_text: str, planned: Sequence[_PlannedBinding],
+) -> list[_RenderUnit]:
+    ordered = sorted(planned, key=lambda entry: entry.fact.start)
+    buckets: dict[tuple[str, int], list[_PlannedBinding]] = {}
+    bounds: dict[tuple[str, int], tuple[int, int, bool]] = {}
+    for item in ordered:
+        row = _table_row_bounds(answer_text, item.fact)
+        if row is not None:
+            key = ("table", row[0])
+            bounds[key] = (row[0], row[1], True)
+        else:
+            key = ("fact", item.fact.start)
+            bounds[key] = (item.fact.start, item.fact.end, False)
+        buckets.setdefault(key, []).append(item)
+    return [
+        _RenderUnit(
+            start=bounds[key][0],
+            end=bounds[key][1],
+            items=tuple(items),
+            table=bounds[key][2],
+        )
+        for key, items in buckets.items()
+    ]
+
+
+def _binding_of(item: _PlannedBinding) -> EvidenceBinding:
+    if item.index is None:
+        raise ValueError("binding requires a bound evidence index")
+    return EvidenceBinding(
+        fact_rule=item.fact.rule,
+        evidence_index=item.index,
+        similarity=item.best,
+        margin=item.margin if item.margin is not None else 0.0,
+        fact_text=item.fact.text,
+        position=item.fact.start,
+    )
+
+
 def _render_with_bindings(
     answer_text: str,
     planned: Sequence[_PlannedBinding],
@@ -347,29 +560,107 @@ def _render_with_bindings(
     bindings: list[EvidenceBinding] = []
     unbound: list[SchoolFactSentence] = []
     cursor = 0
-    for item in sorted(planned, key=lambda entry: entry.fact.start):
+    previous_unbound = False
+    for unit in _group_render_units(answer_text, planned):
+        gap = answer_text[cursor:unit.start]
+        if unit.table:
+            pieces.append(gap)
+            if any(item.index is None for item in unit.items):
+                # 同一行有无法绑定的句子：整行替换为占位（保持表格结构），
+                # 同行其他句子也按 fail-closed 记入 unbound_facts。
+                pieces.append(f"| {UNBOUND_FACT_REPLACEMENT} |")
+                unbound.extend(item.fact for item in unit.items)
+                previous_unbound = True
+            else:
+                indices = list(
+                    dict.fromkeys(
+                        item.index for item in unit.items if item.index is not None
+                    )
+                )
+                line = answer_text[unit.start:unit.end]
+                pieces.append(_table_line_with_markers(line, indices))
+                bindings.extend(_binding_of(item) for item in unit.items)
+                previous_unbound = False
+            cursor = unit.end
+            continue
+
+        item = unit.items[0]
         fact = item.fact
-        pieces.append(answer_text[cursor:fact.start])
         if item.index is None:
-            pieces.append(UNBOUND_FACT_REPLACEMENT)
+            replacement = _unbound_replacement(fact.text)
+            # 同一行内相邻/空格相隔的多个事实句都 fail-closed 时只输出一次
+            # 同一句拒答话术（跨行/跨段不合并），连同中间空白一起收敛。
+            adjacent_same_line = (
+                previous_unbound
+                and "\n" not in gap
+                and "\r" not in gap
+                and gap.strip() == ""
+            )
+            if not adjacent_same_line:
+                pieces.append(gap)
+                pieces.append(replacement)
+            previous_unbound = True
             unbound.append(fact)
         else:
+            pieces.append(gap)
             # 标记插在句末标点之前（``事实[1]。``）：``RefSemanticChecker`` 按句
             # 切分局部上下文，标点后插入会被归到下一句，导致二次校验判无关。
             pieces.append(_insert_marker(fact.text, item.index))
-            bindings.append(
-                EvidenceBinding(
-                    fact_rule=fact.rule,
-                    evidence_index=item.index,
-                    similarity=item.best,
-                    margin=item.margin if item.margin is not None else 0.0,
-                    fact_text=fact.text,
-                    position=fact.start,
-                )
-            )
+            previous_unbound = False
+            bindings.append(_binding_of(item))
         cursor = fact.end
     pieces.append(answer_text[cursor:])
     return "".join(pieces), bindings, tuple(unbound)
+
+
+def _cited_context_spans(
+    text: str, kept_indices: Sequence[int], evidence_count: int,
+) -> list[tuple[int, int]]:
+    """已保留引用标记各自的引用覆盖块区间（TD-530，与语义校验上下文解耦）。"""
+
+    kept = set(kept_indices)
+    return [
+        (span.start, span.end)
+        for span in local_reference_context_spans(text, evidence_count)
+        if span.index in kept
+    ]
+
+
+def _overlaps(start: int, end: int, other_start: int, other_end: int) -> bool:
+    return start < other_end and other_start < end
+
+
+def _fact_is_cited(
+    text: str,
+    fact: SchoolFactSentence,
+    cited_spans: Sequence[tuple[int, int]],
+) -> bool:
+    """事实句是否已被既有引用覆盖。
+
+    判定单位与 ``ref_semantics`` 一致（句 / 列表项或引导句+列表块 / 表格行）：
+    事实句与任一已保留引用的局部上下文块重叠即视为已引用；列表引导句本身
+    不带标记、但其紧邻列表块已有引用时，引导句同样视为已覆盖；嵌套列表子项
+    随所属顶层列表项块整体判断（TD-530 B1）。
+    """
+
+    if any(
+        _overlaps(fact.start, fact.end, start, end)
+        for start, end in cited_spans
+    ):
+        return True
+    for block in (
+        list_lead_in_block_span(text, fact.start),
+        list_item_group_span(text, fact.start),
+    ):
+        if block is None:
+            continue
+        block_start, block_end = block
+        if any(
+            _overlaps(start, end, block_start, block_end)
+            for start, end in cited_spans
+        ):
+            return True
+    return False
 
 
 async def finalize_kb_answer(
@@ -378,7 +669,11 @@ async def finalize_kb_answer(
     *,
     checker: FinalizeChecker | None,
 ) -> FinalizeOutcome:
-    """正文定稿入口：清洗未绑定标记（A1）与零引用事实补真实引用（A2）。
+    """正文定稿入口：清洗未绑定标记（A1）与按句补真实引用（A2）。
+
+    A1 先校验并删除已有引用中不相关的标记；A2 在清洗后的正文上逐句找出
+    **未被既有引用局部上下文块覆盖**的制度事实句，只对这些句子补引或
+    fail-closed；块外其他句子仍会补引（TD-530）。
 
     ``checker is None``（开发/测试替身）时不做语义校验与绑定，仅按正文解析，
     保持既有「无 checker 不改写正文」的降级形态。
@@ -392,7 +687,12 @@ async def finalize_kb_answer(
             original_cited=tuple(original_cited),
         )
 
-    # A1：正文已有标记 → 语义校验后删除未绑定标记。
+    kept_indices: list[int] = list(original_cited)
+    removed_verdicts: list[RefVerdict] = []
+    stripped_indices: tuple[int, ...] = ()
+    body = answer_text
+
+    # A1：已有标记 → 语义校验后删除未绑定标记。
     if original_cited:
         result = await checker.check(answer_text, evidence)
         kept_indices, removed_verdicts = select_reference_citations(
@@ -403,29 +703,39 @@ async def finalize_kb_answer(
             evidence_count=len(evidence),
             kept_indices=kept_indices,
         )
-        return FinalizeOutcome(
-            text=stripped.text,
-            kept_indices=list(kept_indices),
-            removed_verdicts=list(removed_verdicts),
-            stripped_indices=stripped.removed_indices,
-            original_cited=tuple(original_cited),
-        )
+        body = stripped.text
+        stripped_indices = stripped.removed_indices
 
-    # A2：正文零引用但有学校事实 → 仅用真实证据绑定，否则 fail-closed。
-    facts = find_school_fact_sentences(answer_text)
+    # A2：在清洗后的正文上找未被既有引用覆盖的事实句（按 TD-449/458 局部上下文
+    # 块判定：句 / 列表项或引导句+列表 / 表格行）。
+    cited_spans = _cited_context_spans(body, kept_indices, len(evidence))
+    facts = [
+        fact
+        for fact in find_binding_fact_sentences(body)
+        if not _fact_is_cited(body, fact, cited_spans)
+    ]
     if not facts or not evidence:
         return FinalizeOutcome(
-            text=answer_text,
-            kept_indices=[],
-            original_cited=(),
+            text=body,
+            kept_indices=list(kept_indices),
+            removed_verdicts=list(removed_verdicts),
+            stripped_indices=stripped_indices,
+            original_cited=tuple(original_cited),
         )
 
     similarities = await checker.similarity_to_evidence(
         [fact.text for fact in facts], evidence
     )
+    # AI-04 A4：嵌入行数/列数不符属于校验器故障，抛错交 finalize_with_failopen
+    # 保留原正文；不能把缺失行当作“无证据”去 fail-closed 删句。
+    if len(similarities) != len(facts) or any(
+        len(row) != len(evidence) for row in similarities
+    ):
+        raise ValueError(
+            f"similarity matrix shape mismatch: expected {len(facts)}x{len(evidence)}"
+        )
     planned: list[_PlannedBinding] = []
-    for position, fact in enumerate(facts):
-        row = similarities[position] if position < len(similarities) else []
+    for row, fact in zip(similarities, facts, strict=True):
         decision = decide_binding(row)
         planned.append(
             _PlannedBinding(
@@ -436,46 +746,77 @@ async def finalize_kb_answer(
             )
         )
 
-    text, bindings, unbound = _render_with_bindings(answer_text, planned)
+    text, bindings, unbound = _render_with_bindings(body, planned)
     if not bindings:
         return FinalizeOutcome(
             text=text,
-            kept_indices=[],
+            kept_indices=list(kept_indices),
+            removed_verdicts=list(removed_verdicts),
             added_bindings=(),
             unbound_facts=unbound,
-            original_cited=(),
+            stripped_indices=stripped_indices,
+            original_cited=tuple(original_cited),
         )
 
-    # 补出的 [k] 必须再经语义校验；被剔除的绑定句回退为 fail-closed。
+    # 补出的 [k] 必须再经语义校验；被剔除的新增绑定回退为 fail-closed。
     result = await checker.check(text, evidence)
-    kept_indices, removed_verdicts = select_reference_citations(
+    rechecked_kept, rechecked_removed = select_reference_citations(
         text, len(evidence), result
     )
-    removed_set = {verdict.index for verdict in removed_verdicts}
-    if removed_set:
-        adjusted = [
-            _PlannedBinding(
-                fact=item.fact,
-                index=None if item.index in removed_set else item.index,
-                best=item.best,
-                margin=item.margin,
-            )
-            for item in planned
-        ]
-        text, bindings, unbound = _render_with_bindings(answer_text, adjusted)
-        kept_indices = [index for index in kept_indices if index not in removed_set]
+    kept_a1 = set(kept_indices)
+    rechecked_kept_set = set(rechecked_kept)
+    planned_new_indices = {
+        item.index for item in planned if item.index is not None
+    }
+    # 新增序号收敛为两类：二次校验存活 / 降级（该序号的新增出现不再保留）。
+    surviving_new = planned_new_indices & rechecked_kept_set
+    demoted_new = planned_new_indices - surviving_new
+    # 既有引用（A1 已校验）保持权威：二次校验对它的剔除只由新增出现引发，
+    # 回退新增绑定后既有出现仍在正文，不计入最终 removed_verdicts。
+    new_removed_verdicts = [
+        verdict
+        for verdict in rechecked_removed
+        if verdict.index in demoted_new and verdict.index not in kept_a1
+    ]
+    adjusted = [
+        _PlannedBinding(
+            fact=item.fact,
+            index=item.index if item.index in surviving_new else None,
+            best=item.best,
+            margin=item.margin,
+        )
+        for item in planned
+    ]
+    text, bindings, unbound = _render_with_bindings(body, adjusted)
 
-    stripped = strip_unkept_markers(
-        text, evidence_count=len(evidence), kept_indices=kept_indices
+    # 按证据序号统一收敛两轮状态（TD-530 审查 M2）：
+    # - 正文最终保留 = A1 保留 ∪ 二次校验存活的新增；
+    # - 被移除 = A1 移除（且未被新增绑定救回）∪ 纯新增后降级的序号；
+    # - stripped 只记录最终不再出现在正文里的 A1 删除序号。
+    resurrected = surviving_new & set(stripped_indices)
+    removed_by_index: dict[int, RefVerdict] = {
+        verdict.index: verdict
+        for verdict in removed_verdicts
+        if verdict.index not in resurrected
+    }
+    for verdict in new_removed_verdicts:
+        removed_by_index.setdefault(verdict.index, verdict)
+    final_kept = sorted(kept_a1 | surviving_new)
+    final_removed = [removed_by_index[index] for index in sorted(removed_by_index)]
+    final_bindings = tuple(
+        binding
+        for binding in bindings
+        if binding.evidence_index in surviving_new
     )
+    final_stripped = tuple(sorted(set(stripped_indices) - surviving_new))
     return FinalizeOutcome(
-        text=stripped.text,
-        kept_indices=list(kept_indices),
-        removed_verdicts=list(removed_verdicts),
-        added_bindings=tuple(bindings),
+        text=text,
+        kept_indices=final_kept,
+        removed_verdicts=final_removed,
+        added_bindings=final_bindings,
         unbound_facts=unbound,
-        stripped_indices=stripped.removed_indices,
-        original_cited=(),
+        stripped_indices=final_stripped,
+        original_cited=tuple(original_cited),
     )
 
 
@@ -559,6 +900,8 @@ def build_finalize_observations(
             (
                 "ref_semantics",
                 {
+                    # 口径（TD-530）：最终净状态下去重后的序号数 = 保留序号数 +
+                    # 剔除序号数（A1 删除已被新增绑定救回的序号只计保留一次）。
                     "checked": len(outcome.kept_indices) + len(removed),
                     "removed": len(removed),
                     "min_similarity": min_similarity,

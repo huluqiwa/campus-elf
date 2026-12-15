@@ -13,6 +13,9 @@ from app.harness.ref_semantics import (
     RefSemanticChecker,
     RefVerdict,
     cosine_similarity,
+    list_item_group_span,
+    list_lead_in_block_span,
+    local_reference_context_spans,
     local_reference_contexts,
     parse_cited,
     parse_reference_occurrences,
@@ -648,6 +651,100 @@ def test_min_similarity_bounds_validated() -> None:
         RefSemanticChecker(embedder=FakeEmbedder(table={}), min_similarity=1.4)
     with pytest.raises(ValueError):
         RefSemanticChecker(embedder=FakeEmbedder(table={}), min_similarity=-0.1)
+
+
+# ---- TD-530：上下文块区间（供定稿判断“已引用块”） ----
+
+
+def test_local_reference_context_spans_match_context_units() -> None:
+    """B1/复审：句末标点后的标记归前一句；引导句的标记覆盖整段列表块。"""
+
+    answer = (
+        "门禁时间为23:00。[1]\n\n"
+        "申请条件包括 [2]：\n"
+        "- 需提交成绩单原件；\n"
+        "- 需提供学生证。"
+    )
+    spans = local_reference_context_spans(answer, evidence_count=2)
+
+    assert [span.index for span in spans] == [1, 2]
+    assert spans[0].mode == "sentence"
+    assert answer[spans[0].start:spans[0].end] == "门禁时间为23:00。"
+    assert spans[1].mode == "paragraph"
+    assert answer[spans[1].start:spans[1].end] == (
+        "申请条件包括 [2]：\n- 需提交成绩单原件；\n- 需提供学生证。"
+    )
+
+
+def test_local_reference_context_spans_do_not_expand_short_sentence() -> None:
+    """复审 Major：覆盖块不做语义上下文的邻居扩展；短句标记不吞并邻句事实。"""
+
+    answer = "需注意 [1]。门禁时间为23:00。"
+    span = local_reference_context_spans(answer, evidence_count=1)[0]
+    assert span.mode == "sentence"
+    assert answer[span.start:span.end] == "需注意 [1]。"
+    # 语义校验上下文仍按 TD-449 规则扩展，两者解耦。
+    contexts = local_reference_contexts(answer, evidence_count=1)
+    assert contexts[0].mode == "neighbor_sentence"
+    assert "门禁时间" in contexts[0].text
+
+
+def test_local_reference_context_spans_attribute_trailing_marker_to_previous() -> None:
+    """复审 Major：“事实。[1] 下一句”的标记按位置归前一句，不覆盖下一句。"""
+
+    for answer in (
+        "门禁时间为23:00。[1]审批由学生处负责。",
+        "门禁时间为23:00。[1] 审批由学生处负责。",
+        "门禁时间为23:00。[1]\n审批由学生处负责。",
+    ):
+        span = local_reference_context_spans(answer, evidence_count=1)[0]
+        assert answer[span.start:span.end] == "门禁时间为23:00。"
+        assert "审批" not in answer[span.start:span.end]
+
+
+def test_local_reference_context_spans_table_row_and_bounded_keeps_full_block() -> None:
+    """表格行返回整行原文区间；上下文文本被截断时区间仍指向完整块。"""
+
+    table_answer = (
+        "| 地点 | 时间 |\n"
+        "| --- | --- |\n"
+        "| 图书馆 | 23:00 闭馆 [1] |"
+    )
+    table_span = local_reference_context_spans(table_answer, evidence_count=1)[0]
+    assert table_span.mode == "table"
+    assert table_answer[table_span.start:table_span.end] == "| 图书馆 | 23:00 闭馆 [1] |"
+
+    long_answer = "甲" * 600 + " [1]。" + "乙" * 600
+    bounded_span = local_reference_context_spans(long_answer, evidence_count=1)[0]
+    contexts = local_reference_contexts(long_answer, evidence_count=1)
+    assert contexts[0].mode == "bounded"
+    assert bounded_span.start == 0
+    assert bounded_span.end == long_answer.index("乙")
+
+
+def test_list_lead_in_block_span_covers_lead_in_and_list_block() -> None:
+    answer = "申请条件包括：\n\n- 需提交成绩单；\n- 需提供学生证。\n\n下一段说明。"
+
+    block = list_lead_in_block_span(answer, 0)
+    assert block == (0, answer.index("\n\n下一段说明。"))
+    assert list_lead_in_block_span(answer, answer.index("下一段")) is None
+    assert list_lead_in_block_span(answer, answer.index("需提交")) is None
+
+
+def test_list_item_group_span_groups_nested_items_only() -> None:
+    answer = (
+        "3. **按天数审批**：\n"
+        "   - 3 天以内（含 3 天）：班主任审批；\n"
+        "   - 7 天以上：学院审批 [1]。\n"
+        "4. 其他事项。"
+    )
+    nested = list_item_group_span(answer, answer.index("3 天以内"))
+    assert nested == (0, answer.index("\n4. 其他事项。"))
+    assert list_item_group_span(answer, 0) == nested
+
+    flat = list_item_group_span(answer, answer.index("其他事项"))
+    assert flat == (answer.index("4. 其他事项。"), len(answer))
+    assert list_item_group_span(answer, 0) == nested
 
 
 def test_embed_port_protocol_satisfied_by_fake() -> None:

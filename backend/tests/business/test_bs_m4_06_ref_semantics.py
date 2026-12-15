@@ -26,6 +26,7 @@ from sqlalchemy import text
 from app.config import get_settings
 from app.harness.chat_assembly import build_chat_loop
 from app.harness.llm import LlmRequest, LlmResponse, LlmStreamEvent
+from app.harness.ref_finalize import UNBOUND_FACT_REPLACEMENT
 from app.kb.build_task import build_kb_version
 from app.kb.embedding import TEIEmbedder
 from app.kb.parser import ParsedDocument
@@ -238,6 +239,40 @@ class _ZeroMarkerFactFastPathFakeLlm(_EvidenceScriptFakeLlm):
         else:
             raise AssertionError("A2 业务场景只允许两条弧")
         self._stream_call += 1
+        yield LlmStreamEvent(kind="delta", text_delta=answer)
+        yield LlmStreamEvent(kind="finish", finish_reason="stop")
+        yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=30)
+
+
+class _MixedCitationFastPathFakeLlm(_EvidenceScriptFakeLlm):
+    """TD-530：第一段已有引用，第二段按句补引；模拟 multi_intent 的混合引用。"""
+
+    last_reference_indices: tuple[int, int] | None = None
+    last_answer = ""
+
+    async def stream(self, request: LlmRequest) -> AsyncIterator[LlmStreamEvent]:
+        self.requests.append(request)
+        blocks = self._blocks(request.messages[-1].content)
+        assert len(blocks) >= 2, f"混合引用场景要求至少两条证据：{blocks}"
+        first = next(
+            (item for item in blocks if "差旅报销" in item[1]),
+            None,
+        )
+        second = next(
+            (item for item in blocks if "招待费报销" in item[1]),
+            None,
+        )
+        assert first is not None and second is not None, blocks
+        first_index, first_text = first
+        second_index, _ = second
+        first_sentence = first_text.split("。", 1)[0].strip()
+        assert first_sentence, first_text
+        answer = (
+            f"{first_sentence} [{first_index}]。"
+            "根据《财务报销手册》，招待费报销需注明事由。"
+        )
+        self.last_reference_indices = (first_index, second_index)
+        self.last_answer = answer
         yield LlmStreamEvent(kind="delta", text_delta=answer)
         yield LlmStreamEvent(kind="finish", finish_reason="stop")
         yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=30)
@@ -855,7 +890,7 @@ async def test_bs_m4_06_zero_marker_fact_binding_and_fail_closed(
             unbound_citations,
         )
         assert unbound_citations == []
-        assert unbound_answer == "知识库未提供这方面的规定。"
+        assert unbound_answer == UNBOUND_FACT_REPLACEMENT
         assert "提前3天" not in unbound_answer
         assert fake.last_evidence_count > 0
 
@@ -878,6 +913,74 @@ async def test_bs_m4_06_zero_marker_fact_binding_and_fail_closed(
         assert unbound_attrs["bound_count"] == 0
         assert unbound_attrs["bound_indices"] == ""
         assert unbound_attrs["unbound_fact_count"] == 1
+    finally:
+        await client.aclose()
+        await student_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_bs_m4_06_mixed_citation_binds_uncited_segment(
+    env: KbEnv, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-530：第一段已有引用时，第二段制度事实仍按句补真实引用。"""
+
+    await _chain_to_published(
+        env, monkeypatch, markdown=MARKDOWN, title="财务报销手册",
+    )
+    student_client = await _student_client(env)
+    message = "差旅报销和招待报销分别需要什么？"
+    fake = _MixedCitationFastPathFakeLlm(
+        complete_scripts=[route_v4_allow_response(message)]
+    )
+    from app.harness.trace_db import DbTraceSink
+    from app.main import create_app
+
+    loop = build_chat_loop(get_settings(), trace_sink=DbTraceSink(), llm_port=fake)
+    app = create_app(chat_loop=loop)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+    await client.__aenter__()
+    await student_client.__aenter__()
+    try:
+        headers = await login(client, STUDENT_LOGIN)
+        response = await client.post(
+            "/api/v1/campus/chat/turns",
+            json={"message": message},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        events = parse_sse(response.text)
+        assert events and events[-1][0] == "done", events
+        citations = [dict(data) for name, data in events if name == "citation"]
+        answer_text = "".join(
+            str(data["text"]) for name, data in events if name == "delta"
+        )
+        assert fake.last_reference_indices is not None
+        first_index, second_index = fake.last_reference_indices
+        assert [citation["index"] for citation in citations] == sorted(
+            [first_index, second_index]
+        )
+        assert f"[{first_index}]" in answer_text
+        assert "招待费报销需注明事由" in answer_text
+        assert f"招待费报销需注明事由[{second_index}]。" in answer_text
+
+        trace_id = str(events[0][1]["trace_id"])
+        bound_guards = await rows(
+            "select rule, action from guard_events "
+            "where trace_id = :t and rule = 'output.ref_bound'",
+            t=trace_id,
+        )
+        assert len(bound_guards) == 1
+        assert bound_guards[0]["action"] == "allow"
+        bind_spans = await rows(
+            "select attributes_json::text as attrs from chat_trace_spans "
+            "where trace_id = :t and span_type = 'verify' and name = 'ref_bind'",
+            t=trace_id,
+        )
+        assert len(bind_spans) == 1
+        attrs = json.loads(str(bind_spans[0]["attrs"]))
+        assert attrs["bound_count"] == 1
+        assert attrs["unbound_fact_count"] == 0
     finally:
         await client.aclose()
         await student_client.aclose()

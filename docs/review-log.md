@@ -2051,3 +2051,23 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 结论：**0 Blocker / 0 Major / 5 Minor，可提交、可开 PR**。3 个 TD-519 Major 均已在代码层堵住：`not args.full` 覆盖全部入口组合；`write_reports` 的 195/60/46/20/69 分母护栏对 v3 子集强制诊断、legacy 不触发；`meta.judge` 与当前 `qa_score.py`+`qa_judge_structured.py` 实算哈希一致；v5 `cc7465e0...`、归档 v4 `975589ab...` 哈希吻合；147/195 与 148/195 的 11 条翻转（5 上 6 下）已按 case id 复算，文档未宣称 A12 达标。
 - Minor 与处置：① `qa_runner` 的 `meta.judge` 接线缺测试锁定 → 在全量 CLI 测试补 `response_format=json_schema_strict` 断言，并让 `write_reports` 对 v3 全量缺 `judge` fail-closed；② `max_parse_retries=2` 双写 → 提为 `JUDGE_MAX_PARSE_RETRIES` 常量，构造与身份同源；③ 报告护栏以契约存在为前提 → 保留 legacy 不误伤；报告层无法在“契约整体缺失”时区分 v3/legacy，保留为调用约定（runner 路径始终写契约），并新增 v3 全量缺 `judge` 拒绝；残余登记 TD-528；④ 文档“五线仍 FAIL”与 refusal PASS 矛盾 → 改为“四线 FAIL、refusal 19/20 临界 PASS”；⑤ TD-525 仍写“3 条签名不稳” → 补记 TD-527 实测 24/195 `stable=false`，并说明抖动范围。
 - 复审：上述修复后重跑定向与 evals 全量（601 项）、Ruff 全绿；未产生新 Blocker/Major，按门禁无需第二轮。PR #188 CI evals `49531380765` pass 23s、secrets-and-deps `49531380724` pass 43s；合并 `5c91f6f` 后 main CI evals `49531560689`、security `49531560776` 全绿。
+
+### TD-530 KB 回答按块引用覆盖（2026-12-16，分支 feature/td530-citation-coverage）
+
+- 审查对象：TD-530 初版 staged diff（相对 `main@545d7e1`）；独立只读审查。
+- 首轮结论：**1 Blocker / 3 Major / 6 Minor，不可合并**。
+- Blocker B1：`_span_has_kept_marker` 只在句内找 `[n]`；句末标点后的 `[n]`（`事实。[1]`）与“引导句带引用 + 列表项”被当成未引用句进入 A2，可能把已引用正确内容替换为拒答或插入重复标记（prompt v6 要求句末紧跟 `[n]`，现实输出会命中）。
+- Major：M1 `decide_binding(exclude=kept_indices)` 禁止复用序号，单证据下新增句被误 fail-closed；M2 A1 剔除的序号可被 A2 重新绑定，`stripped_indices`/`removed_verdicts` 与 `kept_indices` 同时含该序号；M3 绑定规则过宽（`G/W/度/本` 把 5G/25 度/3 本当制度数值，裸“按规定/根据通知”误触发）。
+- Minor：m1 表格行/列表编号 fail-closed 破坏结构、连续拒答重复输出；m2 混合引用下新增绑定被二次校验拒绝无用例；m3 真实栈业务场景只跑 2/5；m4 `stripped_indices`/`ref_semantics.checked` 口径与混合场景不一致；m5 相似度行数不足被静默当无证据删句；m6 新增第二次全文 `check` 的时延未评估。
+- 整改（2026-12-16）：见 `docs/design-briefs/TD-530-citation-coverage.md` §9「独立审查整改」——B1 改为按 `ref_semantics` 局部上下文块（含引导句+列表块、顶层列表项含嵌套子项、表格行）判定已引用；M1 去掉 exclude；M2 按序号净状态收敛；M3 规则收紧并补 8 条正反例；m1/m2/m4/m5 代码或测试闭环；m6 登记 TD-531。
+- 第 1 轮复测：`test_ref_finalize.py` 54 + `test_ref_semantics.py` 41 + `test_fast_path_loop.py` + `test_react_loop.py` 共 186 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 5/5 通过（首跑一条 `RETRIEVAL_FAILED`，重跑通过）；Ruff/mypy/bandit 通过。
+- 第 2 轮复审（2026-12-16）：**0 Blocker / 1 Major / 5 Minor，需再改**。已关闭：B1 固定形态、M1、M2、M3、m2/m4/m5/m6（m3 按报告 5/5）。Major（B1 残留）：覆盖块沿用 TD-449 邻句扩展——`事实。[1]下一句` 仍把前句判未引用（可能被替换或重复补标），短句 `需注意 [1]。事实2。` 反向吞并下一句未引用事实。Minor：① 表格行尾标点残片/同格多句/空格相邻未去重；② 表格补引标记落在行外；③ 规则残余误触发（元/GB 生活语境、任意书名号）；④ 顶层列表项含嵌套子项块判定边界未写明；⑤ 简报初版条目与实现相反、测试栈 flaky 表述。
+- 第 2 轮整改（2026-12-16）：`local_reference_context_spans` 改为独立引用覆盖块（列表项/表格行/引导句+列表照旧；句子类不扩展邻居；句末标点后或纯标记句按位置归前一句）；`_render_with_bindings` 按渲染单元处理表格整行与行内落标、保留列表编号与前导既有 `[n]`、同格多句整行 fail-closed、空格相邻拒答去重；规则残余登记 TD-532；列表项块边界写入简报；简报初版条目标注历史、测试栈首跑改为“偶发、未定位根因”。
+- 第 2 轮整改复测：`test_ref_finalize.py` 61 + `test_ref_semantics.py` 43 + `test_fast_path_loop.py` + `test_react_loop.py` 共 195 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 重跑 5/5 通过；Ruff/mypy/bandit 通过。
+- 第 3 轮复审（2026-12-16）：**0 Blocker / 1 Major / 1 Minor，暂不可合并**。已关闭：上轮 B1 残留、Minor-3/4/5；Minor-1/2 单句形态确认。Major：`_table_row_bounds` 要求事实句文本自身含 `|`，同格第二句起被拆成普通句，`cursor` 回退导致表格结构破坏、正文复制/残片（同格两句全失败/部分绑定/全绑定三种场景）；边界：只凭行内有 `|` 会把普通含竖线正文整行表格化。Minor：简报 §9 首轮 B1 条目仍写与 `local_reference_contexts` 共用 `_local_context_piece`。
+- 第 3 轮整改（2026-12-16）：`_table_row_bounds` 改为按行结构+相邻连续非空行块判定表格（不依赖事实文本含 `|`），同格多句统一归入同一整行渲染单元；多个绑定序号去重后落行内最后一个 `|` 前；普通含 `|` 正文不表格化；补同格多句三类场景与普通竖线正文 4 条单测；简报 B1 条目注明第二轮已拆分覆盖块。
+- 第 3 轮整改复测：`test_ref_finalize.py` 65 + `test_ref_semantics.py` 43 + `test_fast_path_loop.py` + `test_react_loop.py` 共 199 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 重跑 5/5 通过；Ruff/mypy/bandit 通过。
+- 第 4 轮复审（2026-12-16）：**通过（0 Blocker / 0 Major / 1 Minor）**，可提交/开 PR。第三轮 Major 确认关闭（同格多句三类场景、常见 Markdown 表格形态、去重序号合法性、普通竖线正文不表格化）；文档一致、无新回归。Minor：单列 GFM 表格（`| --- |`）未被表格判定识别，fail-closed 破坏行首 `| ` 结构。
+- 第 4 轮 Minor 修复（2026-12-16）：`_TABLE_SEPARATOR` 接受单列带竖线分隔行、仍拒绝无竖线横线；单列表格整行替换/行内落标；补 3 条单测（单列整行 fail-closed、单列绑定行内落标、纯 `---` 横线不表格化）。
+- 第 4 轮 Minor 修复复测：`test_ref_finalize.py` 68 + `test_ref_semantics.py` 43 + `test_fast_path_loop.py` + `test_react_loop.py` 共 202 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 重跑 5/5 通过；Ruff/mypy/bandit 通过。
+- 第 5 轮复审（Minor 修复确认，2026-12-16）：**通过（0 Blocker / 0 Major / 0 Minor）**，可提交/开 PR。确认 `_TABLE_SEPARATOR` 单列带竖线分隔行匹配正确、无竖线横线不误匹配；单列表格 fail-closed/绑定/部分绑定行为与多列表格一致；多列表格无回归；文档与测试一致。

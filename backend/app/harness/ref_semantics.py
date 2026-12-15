@@ -265,6 +265,33 @@ def select_reference_citations(
     return kept, removed
 
 
+@dataclass(frozen=True)
+class LocalReferenceContextSpan:
+    """一次标记出现所对应**引用覆盖块**在原文中的区间（TD-530 判定“该块已引用”）。
+
+    ``start``/``end`` 为半开区间，覆盖标记自身所在句 / 列表项 / 引导句+列表块 /
+    表格行的原文范围。与 ``local_reference_contexts`` 的语义校验上下文解耦：
+    不做短句邻句扩展；标记紧跟在句末标点之后（中间仅空白）时按位置归前一句，
+    避免“事实。[1] 下一句”把上一句判成未引用、或短句标记吞并邻句事实
+    （TD-530 独立复审 Major）。
+    """
+
+    index: int
+    position: int
+    mode: ContextMode
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class _ContextPiece:
+    raw: str
+    marker_offset: int
+    mode: ContextMode
+    start: int
+    end: int
+
+
 def local_reference_contexts(
     answer_text: str, evidence_count: int,
 ) -> list[LocalReferenceContext]:
@@ -272,18 +299,185 @@ def local_reference_contexts(
 
     contexts: list[LocalReferenceContext] = []
     for occurrence in parse_reference_occurrences(answer_text, evidence_count):
-        paragraph_start, paragraph_end = _paragraph_bounds(answer_text, occurrence.start)
-        context = _list_item_context(
-            answer_text, paragraph_start, paragraph_end, occurrence,
+        piece = _local_context_piece(answer_text, occurrence)
+        contexts.append(
+            _build_context(occurrence, piece.raw, piece.marker_offset, piece.mode)
         )
-        if context is None:
-            context = _table_context(answer_text, paragraph_start, paragraph_end, occurrence)
-        if context is None:
-            context = _list_lead_in_context(answer_text, occurrence)
-        if context is None:
-            context = _sentence_context(answer_text, paragraph_start, paragraph_end, occurrence)
-        contexts.append(context)
     return contexts
+
+
+def local_reference_context_spans(
+    answer_text: str, evidence_count: int,
+) -> list[LocalReferenceContextSpan]:
+    """为每个有效标记返回引用覆盖块在原文中的区间（TD-530）。
+
+    覆盖块取标记所在列表项 / 表格行 / 引导句+紧邻列表块 / 标记所在句；句子类
+    不做邻句扩展，句末标点后紧跟的标记归前一句（纯标记句同样归前一句）。
+    """
+
+    spans: list[LocalReferenceContextSpan] = []
+    for occurrence in parse_reference_occurrences(answer_text, evidence_count):
+        spans.append(_local_coverage_span(answer_text, occurrence))
+    return spans
+
+
+def _local_coverage_span(
+    text: str, occurrence: RefMarkerOccurrence,
+) -> LocalReferenceContextSpan:
+    paragraph_start, paragraph_end = _paragraph_bounds(text, occurrence.start)
+    piece = _list_item_context(text, paragraph_start, paragraph_end, occurrence)
+    if piece is None:
+        piece = _table_context(text, paragraph_start, paragraph_end, occurrence)
+    if piece is None:
+        piece = _list_lead_in_context(text, occurrence)
+    if piece is not None:
+        return LocalReferenceContextSpan(
+            index=occurrence.index,
+            position=occurrence.start,
+            mode=piece.mode,
+            start=piece.start,
+            end=piece.end,
+        )
+    start, end = _sentence_coverage_span(
+        text, paragraph_start, paragraph_end, occurrence,
+    )
+    return LocalReferenceContextSpan(
+        index=occurrence.index,
+        position=occurrence.start,
+        mode="sentence",
+        start=start,
+        end=end,
+    )
+
+
+def _sentence_coverage_span(
+    text: str,
+    paragraph_start: int,
+    paragraph_end: int,
+    occurrence: RefMarkerOccurrence,
+) -> tuple[int, int]:
+    """标记的覆盖句区间：不扩展邻居；句末标点后的标记归前一句。"""
+
+    spans = _sentence_spans(text, paragraph_start, paragraph_end)
+    current = next(
+        (
+            index
+            for index, (start, end) in enumerate(spans)
+            if start <= occurrence.start < end
+        ),
+        None,
+    )
+    if current is None:
+        return paragraph_start, paragraph_end
+    current_start, current_end = spans[current]
+    if current > 0:
+        previous_start, previous_end = spans[current - 1]
+        gap = text[previous_end:occurrence.start]
+        current_without_markers = REF_MARKER.sub(
+            "", text[current_start:current_end],
+        ).strip()
+        if gap.strip() == "" and (
+            _ends_with_sentence_boundary(text[previous_start:previous_end])
+            or _semantic_char_count(current_without_markers) == 0
+        ):
+            return previous_start, previous_end
+    return current_start, current_end
+
+
+_SENTENCE_CLOSERS = "”’\"'）)】」』》"
+
+
+def _ends_with_sentence_boundary(span_text: str) -> bool:
+    stripped = span_text.rstrip().rstrip(_SENTENCE_CLOSERS)
+    return bool(stripped) and stripped[-1] in _SENTENCE_BOUNDARIES
+
+
+def list_lead_in_block_span(
+    text: str, position: int,
+) -> tuple[int, int] | None:
+    """若 ``position`` 所在行是列表引导句且紧跟列表块，返回引导句到块尾的区间。
+
+    与 ``_list_lead_in_context`` 共用同一结构识别（TD-458）；供定稿判断
+    “引导句 + 其列表项”是否已整体带引用。不是引导句或其后无列表块返回 ``None``。
+    """
+
+    lines = _all_line_spans(text)
+    line_index = _containing_line(lines, position)
+    if line_index is None:
+        return None
+    line_start, line_end = lines[line_index]
+    line_text = text[line_start:line_end]
+    if not _is_lead_in_line(line_text):
+        return None
+    last_index = _lead_in_block_last_line(text, lines, line_index)
+    if last_index is None:
+        return None
+    return line_start, lines[last_index][1]
+
+
+def list_item_group_span(
+    text: str, position: int,
+) -> tuple[int, int] | None:
+    """``position`` 所在列表项的顶层列表项块区间（含嵌套子项与缩进续行）。
+
+    平级列表项各自成块；嵌套子项（如 ``3. …`` 下的 ``   - …``）归入所属顶层
+    列表项。供定稿判断“该列表项是否已作为整体带引用”（TD-530）。
+    """
+
+    paragraph_start, paragraph_end = _paragraph_bounds(text, position)
+    lines = _line_spans(text, paragraph_start, paragraph_end)
+    line_index = _containing_line(lines, position)
+    if line_index is None:
+        return None
+    line_text = text[slice(*lines[line_index])]
+    if _LIST_ITEM.match(line_text) is None:
+        return None
+    indent = len(line_text) - len(line_text.lstrip(" \t"))
+    top_index = line_index
+    cursor = line_index - 1
+    while cursor >= 0:
+        candidate = text[slice(*lines[cursor])]
+        if not candidate.strip():
+            break
+        if _LIST_ITEM.match(candidate) is not None:
+            candidate_indent = len(candidate) - len(candidate.lstrip(" \t"))
+            if candidate_indent < indent:
+                top_index = cursor
+                indent = candidate_indent
+        cursor -= 1
+    top_text = text[slice(*lines[top_index])]
+    top_indent = len(top_text) - len(top_text.lstrip(" \t"))
+    last_index = top_index
+    for index in range(top_index + 1, len(lines)):
+        candidate = text[slice(*lines[index])]
+        if not candidate.strip():
+            break
+        if _LIST_ITEM.match(candidate) is not None:
+            candidate_indent = len(candidate) - len(candidate.lstrip(" \t"))
+            if candidate_indent <= top_indent:
+                break
+            last_index = index
+        elif candidate[:1] in (" ", "\t"):
+            last_index = index  # 缩进续行或更深层嵌套
+        else:
+            break
+    return lines[top_index][0], lines[last_index][1]
+
+
+def _local_context_piece(
+    text: str, occurrence: RefMarkerOccurrence,
+) -> _ContextPiece:
+    paragraph_start, paragraph_end = _paragraph_bounds(text, occurrence.start)
+    piece = _list_item_context(
+        text, paragraph_start, paragraph_end, occurrence,
+    )
+    if piece is None:
+        piece = _table_context(text, paragraph_start, paragraph_end, occurrence)
+    if piece is None:
+        piece = _list_lead_in_context(text, occurrence)
+    if piece is None:
+        piece = _sentence_context(text, paragraph_start, paragraph_end, occurrence)
+    return piece
 
 
 def _paragraph_bounds(text: str, offset: int) -> tuple[int, int]:
@@ -334,7 +528,7 @@ def _list_item_context(
     paragraph_start: int,
     paragraph_end: int,
     occurrence: RefMarkerOccurrence,
-) -> LocalReferenceContext | None:
+) -> _ContextPiece | None:
     lines = _line_spans(text, paragraph_start, paragraph_end)
     line_index = _containing_line(lines, occurrence.start)
     if line_index is None:
@@ -355,42 +549,31 @@ def _list_item_context(
             break
     raw_end = lines[next_item][0] if next_item is not None else paragraph_end
     raw_start = lines[list_start][0]
-    raw = text[raw_start:raw_end]
-    return _build_context(
-        occurrence, raw, occurrence.start - raw_start, "list_item",
+    return _ContextPiece(
+        raw=text[raw_start:raw_end],
+        marker_offset=occurrence.start - raw_start,
+        mode="list_item",
+        start=raw_start,
+        end=raw_end,
     )
 
 
 _LEAD_IN_PHRASES = ("如下", "以下", "包括")
 
 
-def _list_lead_in_context(
-    text: str, occurrence: RefMarkerOccurrence,
-) -> LocalReferenceContext | None:
-    """列表引导句上的标记：把引导句与紧邻列表块合并为局部上下文（TD-458）。
-
-    例如「申请条件包括 [2]：」后紧跟四个「- …」列表项时，单看引导句余弦不足
-    （真实栈 sim=0.63 < 0.70），真正支撑答案的是后续列表块。这里做确定性结构
-    识别：引导句（去除标记后以冒号结尾，或含 如下/以下/包括）且其后（至多隔一个
-    空行）紧跟列表项时，把「引导句 + 紧邻列表块（列表项及其缩进续行）」作为上下文，
-    列表块在首个非列表且非缩进的行处截止，避免并入无关后续内容。
-    """
-
-    lines = _all_line_spans(text)
-    line_index = _containing_line(lines, occurrence.start)
-    if line_index is None:
-        return None
-    line_start, line_end = lines[line_index]
-    line_text = text[line_start:line_end]
-    # 标记本身位于列表项：交给 _list_item_context（已先行处理）。
+def _is_lead_in_line(line_text: str) -> bool:
     if _LIST_ITEM.match(line_text) is not None:
-        return None
+        return False
     stripped = REF_MARKER.sub("", line_text).strip()
-    is_lead_in = stripped.endswith("：") or stripped.endswith(":") or any(
+    return stripped.endswith("：") or stripped.endswith(":") or any(
         phrase in stripped for phrase in _LEAD_IN_PHRASES
     )
-    if not is_lead_in:
-        return None
+
+
+def _lead_in_block_last_line(
+    text: str, lines: Sequence[tuple[int, int]], line_index: int,
+) -> int | None:
+    """引导句之后紧邻列表块的最后一行下标；无紧邻列表块返回 None。"""
 
     next_index = line_index + 1
     blank_lines = 0
@@ -418,11 +601,40 @@ def _list_lead_in_context(
         else:
             break
         cursor += 1
+    return last_index
 
+
+def _list_lead_in_context(
+    text: str, occurrence: RefMarkerOccurrence,
+) -> _ContextPiece | None:
+    """列表引导句上的标记：把引导句与紧邻列表块合并为局部上下文（TD-458）。
+
+    例如「申请条件包括 [2]：」后紧跟四个「- …」列表项时，单看引导句余弦不足
+    （真实栈 sim=0.63 < 0.70），真正支撑答案的是后续列表块。这里做确定性结构
+    识别：引导句（去除标记后以冒号结尾，或含 如下/以下/包括）且其后（至多隔一个
+    空行）紧跟列表项时，把「引导句 + 紧邻列表块（列表项及其缩进续行）」作为上下文，
+    列表块在首个非列表且非缩进的行处截止，避免并入无关后续内容。
+    """
+
+    lines = _all_line_spans(text)
+    line_index = _containing_line(lines, occurrence.start)
+    if line_index is None:
+        return None
+    line_start, line_end = lines[line_index]
+    # 标记本身位于列表项：交给 _list_item_context（已先行处理）。
+    if not _is_lead_in_line(text[line_start:line_end]):
+        return None
+    last_index = _lead_in_block_last_line(text, lines, line_index)
+    if last_index is None:
+        return None
     raw_start = line_start
     raw_end = lines[last_index][1]
-    return _build_context(
-        occurrence, text[raw_start:raw_end], occurrence.start - raw_start, "paragraph",
+    return _ContextPiece(
+        raw=text[raw_start:raw_end],
+        marker_offset=occurrence.start - raw_start,
+        mode="paragraph",
+        start=raw_start,
+        end=raw_end,
     )
 
 
@@ -436,7 +648,7 @@ def _table_context(
     paragraph_start: int,
     paragraph_end: int,
     occurrence: RefMarkerOccurrence,
-) -> LocalReferenceContext | None:
+) -> _ContextPiece | None:
     lines = _line_spans(text, paragraph_start, paragraph_end)
     line_index = _containing_line(lines, occurrence.start)
     if line_index is None or not _is_table_line(text[slice(*lines[line_index])]):
@@ -469,10 +681,18 @@ def _table_context(
     if line_index in (table_start, separator_index):
         raw = header
         marker_offset = occurrence.start - lines[table_start][0]
+        span_start, span_end = lines[table_start][0], header_end
     else:
         raw = f"{header}\n{current}"
         marker_offset = len(header) + 1 + occurrence.start - current_start
-    return _build_context(occurrence, raw, marker_offset, "table")
+        span_start, span_end = current_start, current_end
+    return _ContextPiece(
+        raw=raw,
+        marker_offset=marker_offset,
+        mode="table",
+        start=span_start,
+        end=span_end,
+    )
 
 
 def _sentence_context(
@@ -480,7 +700,7 @@ def _sentence_context(
     paragraph_start: int,
     paragraph_end: int,
     occurrence: RefMarkerOccurrence,
-) -> LocalReferenceContext:
+) -> _ContextPiece:
     spans = _sentence_spans(text, paragraph_start, paragraph_end)
     current = next(
         (
@@ -510,9 +730,12 @@ def _sentence_context(
             mode = "paragraph"
         else:
             mode = "sentence"
-    raw = text[raw_start:raw_end]
-    return _build_context(
-        occurrence, raw, occurrence.start - raw_start, mode,
+    return _ContextPiece(
+        raw=text[raw_start:raw_end],
+        marker_offset=occurrence.start - raw_start,
+        mode=mode,
+        start=raw_start,
+        end=raw_end,
     )
 
 
