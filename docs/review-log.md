@@ -2071,3 +2071,4 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 第 4 轮 Minor 修复（2026-12-16）：`_TABLE_SEPARATOR` 接受单列带竖线分隔行、仍拒绝无竖线横线；单列表格整行替换/行内落标；补 3 条单测（单列整行 fail-closed、单列绑定行内落标、纯 `---` 横线不表格化）。
 - 第 4 轮 Minor 修复复测：`test_ref_finalize.py` 68 + `test_ref_semantics.py` 43 + `test_fast_path_loop.py` + `test_react_loop.py` 共 202 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 重跑 5/5 通过；Ruff/mypy/bandit 通过。
 - 第 5 轮复审（Minor 修复确认，2026-12-16）：**通过（0 Blocker / 0 Major / 0 Minor）**，可提交/开 PR。确认 `_TABLE_SEPARATOR` 单列带竖线分隔行匹配正确、无竖线横线不误匹配；单列表格 fail-closed/绑定/部分绑定行为与多列表格一致；多列表格无回归；文档与测试一致。
+- 合并（2026-12-16）：PR #193（squash `7764a68`）；PR CI backend/secrets 全绿；main push CI backend/secrets 全绿；功能分支已删除。
