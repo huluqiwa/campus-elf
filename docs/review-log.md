@@ -2072,3 +2072,13 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 第 4 轮 Minor 修复复测：`test_ref_finalize.py` 68 + `test_ref_semantics.py` 43 + `test_fast_path_loop.py` + `test_react_loop.py` 共 202 项通过；真实栈 `test_bs_m4_06_ref_semantics.py` 重跑 5/5 通过；Ruff/mypy/bandit 通过。
 - 第 5 轮复审（Minor 修复确认，2026-12-16）：**通过（0 Blocker / 0 Major / 0 Minor）**，可提交/开 PR。确认 `_TABLE_SEPARATOR` 单列带竖线分隔行匹配正确、无竖线横线不误匹配；单列表格 fail-closed/绑定/部分绑定行为与多列表格一致；多列表格无回归；文档与测试一致。
 - 合并（2026-12-16）：PR #193（squash `7764a68`）；PR CI backend/secrets 全绿；main push CI backend/secrets 全绿；功能分支已删除。
+
+### TD-526 faithfulness 被引上下文快照与零引用口径（2026-12-16，分支 feature/td526-faithfulness-context）
+
+- 审查对象：TD-526 初版暂存区 12 个文件（相对 `main@5b6a4c7`）；独立只读审查（不改文件、不执行 git 写操作）；`qa_collect.py` 保持 SHA-256 `e767f10a…` 与 TD-489 v5 fixture 绑定一致。
+- 首轮结论：**通过（0 Blocker / 0 Major / 5 Minor）**，可提交/开 PR。
+  - 核对点：快照两遍去重回填与原子性（失败不部分改写 turns、收集/回填失败不保存；同 chunk 跨引用/回合只抓一次）；`--score-only` 不读账号、不发起后端 HTTP，旧 collected 缺快照为 `context_unavailable:missing_context_snapshot` 且不重试/不当 0；N1 零引用 `expected_no_citations=1.0` / `no_citations=0.0`、测量失败仍 `value=None`，门禁期望分母 46/阈值 0.90/v3 契约不变；异常只含类型名，报告不落正文/回答/令牌/URL；测试未削弱既有契约断言。
+  - 5 项 Minor：① 简报数字/状态残留（3→4 条、补 citation-023、N1 不校验回答形态、状态/结论/§8/§9 对齐）与 `docs/test-plan.md` “纯拒答”措辞、README 未提示 collected 含正文 → 全部修文档；② Markdown 零引用“分母为 46”措辞不准确 → 改为“计入已评均值；门禁分母为 {expected}，未评条目仍判未定论”；③ `--backfill-contexts` 静默忽略冲突参数、`save_collected` 非原子写 → 显式拒绝 `--score-only/--collect-only/--full/--categories`，改同目录临时文件+`os.replace` 原子写并清理临时文件；④ `fetch_chunk_text` 对 `text_markdown` 的 `str(...)` 强转可写入伪正文 → 改为严格非空 `str` 校验，非法抛 `SeedError`；⑤ 缺收集回填失败不落盘、旧 collected 离线未评两条 CLI 级集成测试 → 已补。
+- 增量复核（2026-12-16）：**维持通过（0 Blocker / 0 Major），首轮 5 项 Minor 全部闭环，本轮增量未引入新 Minor**（0B/0M/0m）。复核范围：互斥检查先于输入/HTTP、原子失败保留旧文件且无临时残留、`fetch_chunk_text` 非法 payload 参数化、两条集成测试断言 `scored=4/missing=42`/metric 零调用/无 collected 落盘、文档一致性。
+- 验证：evals 全量 **629 passed**；`ruff check src tests scripts` 全过；`scripts/check_eval_cases.py` 227 条 OK；真实栈 46 条 `kb_qa,citation` 收集（40 条带引用、47 citation 全部有非空 `context_text`、20 唯一 chunk），停后端/删 `.e2e-accounts.json` 后离线 score-only：`context_unavailable=0`、`scored=40`、`expected_no_citations=2`、`no_citations=2`、`incomplete_turn=2`（citation-011/018），faithfulness 诊断均值 0.9216 但 `diagnostic_only=true` 且 2 条未评，不宣称 A12 达标。
+- 合并（2026-12-16）：PR #195（squash `6b0f5d0`）；PR CI evals `49778512285` pass、secrets-and-deps `49778512379` pass；main push CI evals `49778651988` success、security `49778652015` success；功能分支已删除。
