@@ -1,7 +1,7 @@
 # TD-538 citation-020 示例/占位电话号码输出拦截（设计简报）
 
 - 日期：2026-12-17
-- 状态：**已按方案 A + D1–D5 实施（2026-12-17；本地测试/静态门禁通过，审查与 PR 收口中）**
+- 状态：**已合并（PR #199 → squash `dfa3097`，2026-12-17；PR CI 与 main push CI 全绿）**
 - 起点：`main@c446622`（TD-525 收尾文档已合并）
 - 分支：`feature/td538-citation-placeholder`
 - 关联：`docs/evals/M4-A12-failure-audit-2026-12-15.md` §2.2、`evals/cases/citation.jsonl` `citation-020`、TD-487/TD-530 引用与输出定稿口径
@@ -158,3 +158,5 @@
 - 真实栈业务场景：`tests/business/test_bs_m4_06_ref_semantics.py` **6 passed**（真实 PG+Qdrant+TEI；新增用例首跑曾出现一次 `RETRIEVAL_FAILED` 5100，单独重跑及全模块重跑均通过，按已知测试栈偶发检索失败记录）。
 - 静态门禁：从 `backend` 目录 `ruff check app tests scripts` 通过；改动 4 个源文件 mypy 通过；`git diff --check` 通过。
 - 未跑 195 全量重评；本点不宣称 A12/M4 达标；未改 `evals/fixtures/sample_kb.md`（种子卫生 TD-539）。
+
+**合并与 CI（2026-12-17）**：PR #199（squash `dfa3097`）；PR CI backend `49879520567` pass 41m52s、secrets-and-deps `49879520581` pass 47s；main push CI backend `49888488700`/security `49888488630` 全绿；功能分支已删除。合并前因 `secrets-and-deps` 新披露 Vite critical 公告 GHSA-p4f5-76q4-ffq7 失败，先以独立 PR #200（squash `13ef390`）将 Vite 7.3.7→7.3.8（本地 `pnpm audit --audit-level high` exit 0、`pnpm build` 通过，PR CI frontend/e2e/secrets 与 main push frontend/security 全绿），再合并本 PR；审查记录见 `docs/review-log.md`（同上下文复核 0B/0M/3m 全部修复，未启用第二 review agent/上下文按流程记 Minor）。

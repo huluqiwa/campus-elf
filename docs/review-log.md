@@ -2098,3 +2098,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 结论：**0 Blocker / 0 Major / 3 Minor，可提交、可开 PR**。核对点：纯函数无 I/O、幂等；带 `示例/样例/占位/演示/虚构/测试` 标记与全零 ≥7 位两类规则均拒绝真实号码/时间/日期/学年/金额；替换位于成对括号内整段替换、保留 `[n]` 与标点；`format_evidence` 仅改 prompt 副本，原始 `ChatEvidence`/上下文快照/KB/提示词/评测契约未改；`finalize_kb_answer`、checker=None 与 `finalize_with_failopen` except 分支均净化并透传 `placeholder_redactions`；`output.placeholder_contact` guard 为 `redact/medium`、固定计数 reason 不含原文/号码、不改 `stop_reason`；双路径与真实 PG+Qdrant+TEI 业务场景覆盖 prompt/最终正文/citation/guard/真实 TEI 余弦 > 0.70。
 - Minor 与处置（均提交前修复）：① 无标签全零分支未复用号码形态校验，可能误伤超 15 位全零编号或 `0000-00-00` 日期 → 复用 `_looks_like_phone_number` 并补负例；② 括号整段替换未要求开闭括号同型 → 限定 `（）`/`()` 各自成对；③ `placeholder_contact.py` 缺文件尾换行 → 补齐。
 - 复核与验证：修复后受影响 harness 四文件 **188 passed**（22+71+34+61）、真实栈 `test_bs_m4_06_ref_semantics.py` **6/6 passed**、Ruff/mypy/`git diff --check` 通过；未跑 195 全量，不宣称 A12 达标。过程说明：本次未启用第二独立 review agent/第二上下文，按流程记为 Minor；同上下文复核未发现新 Blocker/Major。
+- 合并（2026-12-17）：PR #199（squash `dfa3097`）；PR CI backend `49879520567` pass 41m52s、secrets-and-deps `49879520581` pass 47s；main push CI backend `49888488700`/security `49888488630` 全绿；功能分支已删除。
+
+### Vite 审计补丁（2026-12-17，分支 fix/20261217-vite-audit，PR #200）
+
+- 审查对象：`frontend/apps/admin/package.json`、`frontend/apps/campus/package.json`、`frontend/pnpm-lock.yaml` 3 个文件（相对 `main@c446622`）；同上下文只读复核。
+- 结论：**0 Blocker / 0 Major / 0 Minor**。仅 Vite 7.3.7→7.3.8（修复 GHSA-p4f5-76q4-ffq7，critical），`specifier` 由 `^7.0.0` 收紧为 `^7.3.8`，无其它依赖漂移或 package.json 排序噪声。
+- 验证：`pnpm install --frozen-lockfile`、`pnpm audit --audit-level high`（3 moderate 低于 high 门槛，exit 0）、`pnpm build`（admin/campus 用 vite v7.3.8 均成功）；PR CI frontend pass 50s、e2e pass 3m43s、secrets-and-deps pass 33s；main push frontend `49879401729` success、security `49879401192` success。
+- 合并（2026-12-17）：PR #200（squash `13ef390`）；功能分支与仓库内临时工作树 `.git/wip/vite-audit` 已清理。
