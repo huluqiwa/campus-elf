@@ -2082,3 +2082,11 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 增量复核（2026-12-16）：**维持通过（0 Blocker / 0 Major），首轮 5 项 Minor 全部闭环，本轮增量未引入新 Minor**（0B/0M/0m）。复核范围：互斥检查先于输入/HTTP、原子失败保留旧文件且无临时残留、`fetch_chunk_text` 非法 payload 参数化、两条集成测试断言 `scored=4/missing=42`/metric 零调用/无 collected 落盘、文档一致性。
 - 验证：evals 全量 **629 passed**；`ruff check src tests scripts` 全过；`scripts/check_eval_cases.py` 227 条 OK；真实栈 46 条 `kb_qa,citation` 收集（40 条带引用、47 citation 全部有非空 `context_text`、20 唯一 chunk），停后端/删 `.e2e-accounts.json` 后离线 score-only：`context_unavailable=0`、`scored=40`、`expected_no_citations=2`、`no_citations=2`、`incomplete_turn=2`（citation-011/018），faithfulness 诊断均值 0.9216 但 `diagnostic_only=true` 且 2 条未评，不宣称 A12 达标。
 - 合并（2026-12-16）：PR #195（squash `6b0f5d0`）；PR CI evals `49778512285` pass、secrets-and-deps `49778512379` pass；main push CI evals `49778651988` success、security `49778652015` success；功能分支已删除。
+
+### TD-525 裁判格式/归属噪声与 v6 校准矩阵（2026-12-16，分支 feature/td525-judge-noise）
+
+- 审查对象：暂存区 14 个文件（相对 `main@542c368`）；独立只读复审（不改文件、不执行 git 写操作）。
+- 结论：**通过（0 Blocker / 0 Major / 5 Minor）**，可提交并开 PR。
+- 核对点：D1 比较键仅去 `**`/半全角 `[n]`/空白且仅 v3/v6 启用、归一后为空 fail-closed、存储 quote 保留原文；D2 越界/负数下标丢弃不计覆盖、类型错误仍抛 `invalid_required_points`；D3 红线优先归并后 `redline_hit`/0 分不变、非红线重复仍失败；legacy 路径严格回归有测试锁定；v6 fixture 33 行（前 30 行等于 v5，追加 G01–G03）、SHA `29613b13...` 与索引 blob 字节一致（`.gitattributes -text` 防 eol 漂移）、v5 `cc7465e0...`/v4 归档字节未变；校准器 33×5=165/18 应过/150 预算被拒；`nav:` 跳过 KB-06 取文且不伪造快照；报告/文档数字逐项复算吻合（校准 33/33、165/165；新收集 195/195、143 条 KB 引用全部有快照、nav 0；v3 报告五线 FAIL、stable=false 24→21、最终解析失败 0）。
+- 5 项 Minor 处置：① tech-debt 状态改为“进行中（待提交/PR/CI 收口）”，收尾文档 PR 再记录 PR/commit/CI；② 测试补 `_quote_items` 断言锁定存储 quote 保留原文；③ 空归一引文复用 `missing_field` 的排障区分度记入 TD-534；④ `evals/README.md` 校准命令旁注明 Windows 可用 venv Python 避免 `uv run` 触碰锁文件；⑤ `docs/test-plan.md` 恢复原条目名「TD-489新暂无信息裁判校准」。
+- 复跑门禁：evals 全量 **647 passed**、`ruff check src tests scripts` 全过、`scripts/check_eval_cases.py` 227 条 OK；真实校准/195 证据与文档一致。Minor 修复后只需重跑受影响测试与静态检查，未产生新 Blocker/Major，无需第二轮独立复审。
