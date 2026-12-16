@@ -1,6 +1,6 @@
 # TD-526 设计简报：faithfulness 被引上下文快照与零引用口径
 
-- 状态：**已确认并实施完成（2026-12-16 用户确认方案 A + N1；待 PR 合并）**
+- 状态：**已完成（2026-12-16 用户确认方案 A + N1；PR #195 → squash `6b0f5d0`，PR CI 与 main push CI 全绿）**
 - 日期：2026-12-16
 - 关联：TD-365（faithfulness 状态口径）、TD-519（A12 收口）、TD-527（报告证据）、TD-525（裁判噪声）、TD-530（按句引用覆盖）
 - 结论：**采用方案 A + N1（2026-12-16 已确认）**——在 `--collect-only`/完整收集阶段用 KB-06 分块预览接口把所有被引块正文回填进 `collected` 快照，`--score-only` 完全离线读取快照，不再依赖后端在线；零引用（`no_citations`）按已确认 N1 口径区分应引未引与本不要求引用（见 §4.2）。
@@ -134,7 +134,7 @@
 
 | 编号 | 内容 | 处置 |
 |---|---|---|
-| TD-526 | 本点：faithfulness 上下文快照 + 零引用口径 | 实施/验证完成，待 PR 合并 |
+| TD-526 | 本点：faithfulness 上下文快照 + 零引用口径 | 已完成（PR #195，squash `6b0f5d0`，2026-12-16） |
 | TD-365 | 零引用/未评状态口径 | 本点按已确认 N1 细化并回写 |
 | TD-525 | 裁判格式/归属噪声 | 后续独立点；本点后做 30×5 校准与 195 重评 |
 | TD-475 | 评测与产品事实规则可能漂移 | 本点不引入回答形态规则；后续若引入另立点并登记复查 |
@@ -152,7 +152,8 @@
 
 - 实现：快照挂为 citation 的 `context_text`（未改 TD-489 冻结的 `qa_collect.py`）；收集阶段通过 KB-06 抓取并去重回填，失败阻断保存；`--score-only` 不读后端/账号，仅读快照；新增 `--backfill-contexts --collected <in> --output <out>` 显式回填（不覆盖原文件/已存在输出）；零引用按 N1 实现 `expected_no_citations=1.0` / `no_citations=0.0`，测量失败仍 `value=None` 未评；报告 `faithfulness_diagnostics` 增 `status_counts` 并保持缺失口径。
 - 单元测试：evals 全量 **629 passed**（新增用例覆盖：快照往返/兼容、去重回填与失败原子性、仅读快照不 HTTP、回填 CLI 成功/失败/拒绝覆盖/互斥参数、离线 46 条走快照且不读账号/不发后端请求、离线旧 collected 缺快照端到端未评、收集回填失败不落盘、`save_collected` 原子写失败保留旧文件、KB-06 `text_markdown` 非法类型拒绝、N1 状态与聚合）；`ruff check src tests scripts` 通过；`scripts/check_eval_cases.py` 通过（227 条）。
-- 独立审查（2026-12-16）：首轮 **0 Blocker / 0 Major**；5 项 Minor（简报数字/状态与 N1 口径文档对齐、Markdown 零引用分母措辞、回填 CLI 互斥参数与原子写、`fetch_chunk_text` 严格类型校验、两条收集失败/旧 collected 集成回归）已全部修复并复测（629 passed），待增量复核。
+- 独立审查（2026-12-16）：首轮 **0 Blocker / 0 Major**；5 项 Minor（简报数字/状态与 N1 口径文档对齐、Markdown 零引用分母措辞、回填 CLI 互斥参数与原子写、`fetch_chunk_text` 严格类型校验、两条收集失败/旧 collected 集成回归）已全部修复并复测（629 passed）；增量复核维持 **0 Blocker / 0 Major / 0 Minor**，5 项 Minor 全部闭环、本轮无新 Minor。
+- 合并（2026-12-16）：PR #195（squash `6b0f5d0`）；PR CI evals `49778512285`、secrets-and-deps `49778512379` 全绿；main push CI evals `49778651988`、security `49778652015` 全绿；功能分支已删除。
 - 真实栈收集（e2e 栈 up 后）：`--full --categories kb_qa,citation --collect-only --concurrency 1` → `evals/reports/collected-full-citation-kb_qa-20261216-100839.json`；46 回合中 **40 条带引用、47 条 citation 全部带非空 `context_text`、20 个去重 chunk、0 缺失**（6 条零引用：citation-011/012/018/022、kb_qa-021/023；其中 citation-011/018 是未完成回合）。
 - 离线评分验证：`scripts/e2e-stack.sh down` 移除后端/worker 且删除 `.e2e-accounts.json` 后，用 `--full --categories kb_qa,citation --score-only --collected ... --evaluation-contract m4-a12-eval-v3 --base-url http://127.0.0.1:1` 重评成功出报告 `evals/reports/m4-ragas-full-citation-kb_qa-20261216-103112.json`：`faithfulness_diagnostics` 显示 `expected=46, scored=44, missing=2, missing_reasons={'incomplete_turn': 2}`，`status_counts={'scored': 40, 'expected_no_citations': 2, 'no_citations': 2, 'incomplete_turn': 2}`，**`context_unavailable=0`**；40 条带引用回答全部获得上下文快照并进入 Ragas，未因后端离线失败。46 条诊断报告 overall 36/46、faithfulness 诊断均值 0.9216，但因 2 条 incomplete_turn 未定论且 `diagnostic_only=true`（README 规定非全量诊断行强制 `met=false`，退出码 1 属预期），**不宣称 A12 达标**。全量 195 待 TD-525 后统一重跑。
 - 残余：citation-011/018 本次收集未完成（done=None），属产品/收集稳定性问题，不是 faithfulness 上下文缺失；后续真实全量收集仍应保证 46 条无 incomplete_turn 才能判定。TD-489 冻结 fixture 源哈希保持未变（qa_collect.py 哈希 `e767f10a…` 与 v5 绑定一致）。
