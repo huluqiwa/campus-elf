@@ -636,6 +636,98 @@ async def test_react_citation_filter_removes_irrelevant() -> None:
 
 
 @pytest.mark.asyncio
+async def test_react_placeholder_contact_sanitized_in_prompt_and_output() -> None:
+    """TD-538：ReAct 证据副本与定稿正文均净化占位号码，引用与 guard 保留。"""
+
+    raw_evidence = "紧急情况可拨打校心理援助热线（示例：0000-0000000）。"
+    item = evidence("c1", raw_evidence)
+    retriever = StubRetriever(evidence=[item])
+    fake = FakeLlm(
+        complete_scripts=[
+            kb_response(
+                [tool_call("kb.search", json.dumps({"query": "心理中心紧急电话"}, ensure_ascii=False))]
+            ),
+            kb_response(text="DONE"),
+        ],
+        stream_scripts=[[
+            LlmStreamEvent(
+                kind="delta",
+                text_delta="紧急情况可以拨打校心理援助热线（示例号码：0000-0000000）[1]。",
+            ),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+
+    class _CaptureGuardSink:
+        def __init__(self) -> None:
+            self.events: list[dict[str, Any]] = []
+
+        def append(self, **kwargs: Any) -> None:
+            self.events.append(kwargs)
+
+    guard_sink = _CaptureGuardSink()
+    loop, _sink, _audit = build_loop(
+        fake, retriever, ref_checker=StubRefChecker(), guard_events_sink=guard_sink,
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="心理中心紧急电话", route=two_intent_route(),
+    ))
+
+    final_request = fake.requests[-1]
+    prompt_content = "\n".join(m.content for m in final_request.messages)
+    assert "0000-0000000" not in prompt_content
+    assert "具体号码请以学校官方公布为准" in prompt_content
+    assert item.text == raw_evidence
+
+    final_body = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert final_body == (
+        "紧急情况可以拨打校心理援助热线（具体号码请以学校官方公布为准）[1]。"
+    )
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [c["index"] for c in citations] == [1]
+    assert citations[0]["chunk_id"] == "c1"
+    results = [r for event in guard_sink.events for r in event["results"]]
+    assert any(r.rule == "output.placeholder_contact" and r.action == "redact" for r in results)
+    assert all("0000" not in r.reason for r in results)
+
+
+@pytest.mark.asyncio
+async def test_react_placeholder_contact_sanitized_on_failopen() -> None:
+    """ReAct checker 异常 fail-open：正文仍净化占位号码并保留引用。"""
+
+    retriever = StubRetriever(
+        evidence=[evidence("c1", "紧急情况可拨打校心理援助热线（示例：0000-0000000）。")],
+    )
+    fake = FakeLlm(
+        complete_scripts=[
+            kb_response(
+                [tool_call("kb.search", json.dumps({"query": "心理中心紧急电话"}, ensure_ascii=False))]
+            ),
+            kb_response(text="DONE"),
+        ],
+        stream_scripts=[[
+            LlmStreamEvent(
+                kind="delta",
+                text_delta="紧急情况可以拨打校心理援助热线（示例：0000-0000000）[1]。",
+            ),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+    loop, _sink, _audit = build_loop(
+        fake, retriever, ref_checker=RaisingRefChecker("boom"),
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(),
+        message="心理中心紧急电话", route=two_intent_route(),
+    ))
+    final_body = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert "0000-0000000" not in final_body
+    assert "具体号码请以学校官方公布为准" in final_body
+    assert [e.payload["index"] for e in events if e.type.value == "citation"] == [1]
+
+
+@pytest.mark.asyncio
 async def test_react_finalize_error_log_omits_message_and_traceback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

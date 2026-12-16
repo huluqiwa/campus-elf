@@ -34,6 +34,10 @@ from typing import Protocol
 
 from app.harness.contracts import GuardResult
 from app.harness.guards.rules import REF_MARKER, ref_marker_index
+from app.harness.placeholder_contact import (
+    PLACEHOLDER_CONTACT_RULE,
+    sanitize_placeholder_contacts,
+)
 from app.harness.ref_semantics import (
     REF_IRRELEVANT_RULE,
     RefCheckResult,
@@ -188,6 +192,7 @@ class FinalizeOutcome:
     unbound_facts: tuple[SchoolFactSentence, ...] = ()
     stripped_indices: tuple[int, ...] = ()
     original_cited: tuple[int, ...] = ()
+    placeholder_redactions: int = 0
 
 
 def _trim(text: str, start: int, end: int) -> tuple[int, int]:
@@ -676,15 +681,20 @@ async def finalize_kb_answer(
     fail-closed；块外其他句子仍会补引（TD-530）。
 
     ``checker is None``（开发/测试替身）时不做语义校验与绑定，仅按正文解析，
-    保持既有「无 checker 不改写正文」的降级形态。
+    保持既有「无 checker 不改写正文」的降级形态；TD-538 的示例/占位联系方式
+    净化在 checker 为 None、正常定稿与 fail-open 路径均生效。
     """
 
+    sanitized = sanitize_placeholder_contacts(answer_text)
+    answer_text = sanitized.text
+    placeholder_redactions = sanitized.redactions
     original_cited = parse_cited(answer_text, len(evidence))
     if checker is None:
         return FinalizeOutcome(
             text=answer_text,
             kept_indices=list(original_cited),
             original_cited=tuple(original_cited),
+            placeholder_redactions=placeholder_redactions,
         )
 
     kept_indices: list[int] = list(original_cited)
@@ -721,6 +731,7 @@ async def finalize_kb_answer(
             removed_verdicts=list(removed_verdicts),
             stripped_indices=stripped_indices,
             original_cited=tuple(original_cited),
+            placeholder_redactions=placeholder_redactions,
         )
 
     similarities = await checker.similarity_to_evidence(
@@ -756,6 +767,7 @@ async def finalize_kb_answer(
             unbound_facts=unbound,
             stripped_indices=stripped_indices,
             original_cited=tuple(original_cited),
+            placeholder_redactions=placeholder_redactions,
         )
 
     # 补出的 [k] 必须再经语义校验；被剔除的新增绑定回退为 fail-closed。
@@ -817,6 +829,7 @@ async def finalize_kb_answer(
         unbound_facts=unbound,
         stripped_indices=final_stripped,
         original_cited=tuple(original_cited),
+        placeholder_redactions=placeholder_redactions,
     )
 
 
@@ -839,11 +852,13 @@ async def finalize_with_failopen(
     except Exception as exc:
         if on_error is not None:
             on_error(exc)
-        cited = parse_cited(answer_text, len(evidence))
+        sanitized = sanitize_placeholder_contacts(answer_text)
+        cited = parse_cited(sanitized.text, len(evidence))
         return FinalizeOutcome(
-            text=answer_text,
+            text=sanitized.text,
             kept_indices=list(cited),
             original_cited=tuple(cited),
+            placeholder_redactions=sanitized.redactions,
         )
 
 
@@ -864,6 +879,19 @@ def build_finalize_observations(
 
     guards: list[GuardResult] = []
     span_specs: list[tuple[str, dict[str, object]]] = []
+
+    if outcome.placeholder_redactions:
+        guards.append(
+            GuardResult(
+                action="redact",
+                rule=PLACEHOLDER_CONTACT_RULE,
+                severity="medium",
+                reason=(
+                    "已替换示例/占位联系方式"
+                    f"（{outcome.placeholder_redactions} 处）"
+                ),
+            )
+        )
 
     if outcome.stripped_indices:
         guards.append(

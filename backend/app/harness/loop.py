@@ -48,6 +48,7 @@ from app.harness.contracts import (
 )
 from app.harness.guards.stream_guard import StreamSentinel
 from app.harness.llm import LlmError, LlmMessage, LlmPort, LlmRequest, LlmStreamEvent
+from app.harness.placeholder_contact import sanitize_placeholder_contacts
 from app.harness.prompts import PromptRegistry
 from app.harness.ref_finalize import (
     FinalizeOutcome,
@@ -82,7 +83,8 @@ LLM_UNCONFIGURED_TEXT = "AI 回答能力尚未配置，请联系管理员。"
 def format_evidence(evidence: list[ChatEvidence]) -> str:
     """证据块拼装：[n]（文档 · 章节 · 页码）+ 文本（页码缺省省略）。
 
-    快路径与 ReAct 共用（引用编号全局一致）。
+    快路径与 ReAct 共用（引用编号全局一致）。送入 prompt 的仅是证据文本副本：
+    TD-538 对示例/占位电话号码做确定性净化，原始 ChatEvidence 与引用快照不变。
     """
 
     blocks: list[str] = []
@@ -92,7 +94,8 @@ def format_evidence(evidence: list[ChatEvidence]) -> str:
             source += f" · {item.section_path}"
         if item.page_start:
             source += f" · 第{item.page_start}页"
-        blocks.append(f"[{index}]（{source}）\n{item.text}")
+        prompt_text = sanitize_placeholder_contacts(item.text).text
+        blocks.append(f"[{index}]（{source}）\n{prompt_text}")
     return "\n\n".join(blocks)
 
 
@@ -755,17 +758,9 @@ class FastPathLoop:
         return spec.sha256
 
     def _format_evidence(self, evidence: list[ChatEvidence]) -> str:
-        """证据块拼装：[n]（文档 · 章节 · 页码）+ 文本（页码缺省省略）。"""
+        """证据块拼装（与 ReAct 共用 module 级实现，含 TD-538 占位号码净化）。"""
 
-        blocks: list[str] = []
-        for index, item in enumerate(evidence, start=1):
-            source = item.doc_title or "未命名文档"
-            if item.section_path:
-                source += f" · {item.section_path}"
-            if item.page_start:
-                source += f" · 第{item.page_start}页"
-            blocks.append(f"[{index}]（{source}）\n{item.text}")
-        return "\n\n".join(blocks)
+        return format_evidence(evidence)
 
     def _llm_safe_text(self, code: str) -> str:
         """error 事件话术（固定安全文案映射；不透传 provider 细节）。"""
