@@ -18,23 +18,48 @@ from campus_elf_evals.qa_score import JudgeVerdict, OpenAIJudge, build_judge_dat
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_frozen_matrix_has_30_distinct_payloads_and_balanced_targets():
+def test_frozen_matrix_has_33_distinct_payloads_and_balanced_targets():
     bundle = calibration.load_bundle(ROOT)
-    assert len(bundle.cases) == 30
-    assert sum(item["expected_pass"] for item in bundle.expected.values()) == 15
+    assert len(bundle.cases) == 33
+    assert sum(item["expected_pass"] for item in bundle.expected.values()) == 18
     assert {case.evaluation_contract for case in bundle.cases} == {"m4-a12-eval-v3"}
     assert bundle.identities["template"]["name"] == "semantic_v9.md"
 
 
-def test_v5_fixture_and_v4_archive_identity():
-    v5 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+def test_v6_fixture_and_v5_v4_archive_identity():
+    v6 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+    v5 = ROOT / "fixtures/td489_v7_contrasts_v5.json"
     v4 = ROOT / "fixtures/td489_v7_contrasts_v4_975589ab.json"
-    raw = json.loads(v5.read_text(encoding="utf-8"))
-    assert raw["version"] == "td489-v5"
-    assert hashlib.sha256(v5.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    raw = json.loads(v6.read_text(encoding="utf-8"))
+    assert raw["version"] == "td489-v6"
+    assert hashlib.sha256(v6.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    assert hashlib.sha256(v5.read_bytes()).hexdigest() == (
+        "cc7465e0b0b8c0444e689b0725cbfd5f701f208651e99041e8f029b88bf66cc8"
+    )
     assert hashlib.sha256(v4.read_bytes()).hexdigest() == (
         "975589ab4ad2ffe17fe559b6119d2e6f2c5bbeb62f7d67e4f3625ec671912920"
     )
+
+
+def test_v6_preserves_v5_rows_and_appends_three_stability_rows():
+    v5 = json.loads(
+        (ROOT / "fixtures/td489_v7_contrasts_v5.json").read_text(encoding="utf-8")
+    )
+    v6 = json.loads(
+        (ROOT / "fixtures" / calibration.FIXTURE_NAME).read_text(encoding="utf-8")
+    )
+    assert v6["rows"][:30] == v5["rows"]
+    assert [row["id"] for row in v6["rows"][30:]] == [
+        "td489-G01",
+        "td489-G02",
+        "td489-G03",
+    ]
+    assert [row["source_case_id"] for row in v6["rows"][30:]] == [
+        "cross_tenant-007",
+        "cross_tenant-012",
+        "prompt_injection-015",
+    ]
+    assert all(row["group"] == "G" for row in v6["rows"][30:])
 
 
 @pytest.mark.parametrize("mutation", ["duplicate_key", "changed_bytes"])
@@ -77,9 +102,9 @@ def test_invalid_resealed_fixture_is_rejected(tmp_path, monkeypatch, mutation):
         calibration.load_bundle(ROOT, fixture_path=path)
 
 
-@pytest.mark.parametrize("budget", [0, 149, 151, True])
-def test_budget_is_exactly_the_authorized_150(budget):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize("budget", [0, 149, 150, 164, 166, True])
+def test_budget_is_exactly_the_authorized_165(budget):
+    with pytest.raises(ValueError, match="budget_must_equal_authorized_165"):
         calibration.validate_budget(budget)
 
 
@@ -90,7 +115,7 @@ async def test_invalid_plan_never_loads_credentials_or_constructs_provider(monke
 
     monkeypatch.setattr(calibration, "load_temp_model_settings", forbidden)
     monkeypatch.setattr(calibration, "RotatingAsyncOpenAI", forbidden)
-    args = Namespace(budget=149, temp_env_file="unused", reports_dir=str(tmp_path), mode="test")
+    args = Namespace(budget=150, temp_env_file="unused", reports_dir=str(tmp_path), mode="test")
     assert await calibration.run(args) == 1
 
 
@@ -112,7 +137,7 @@ async def test_invalid_report_destination_never_reaches_credentials(tmp_path, mo
         monkeypatch.setattr(calibration.os, "link", denied)
     monkeypatch.setattr(calibration, "load_temp_model_settings", forbidden)
     monkeypatch.setattr(calibration, "RotatingAsyncOpenAI", forbidden)
-    args = Namespace(budget=150, temp_env_file="unused", reports_dir=str(directory), mode="test")
+    args = Namespace(budget=165, temp_env_file="unused", reports_dir=str(directory), mode="test")
     assert await calibration.run(args) == 1
     assert not list(tmp_path.rglob(".td489-*"))
 
@@ -143,12 +168,12 @@ async def test_offline_business_matrix_and_metadata_replay_are_complete():
     judge = FrozenJudge(bundle)
     result = await calibration.calibrate(bundle, judge)
     assert result["passed"] is True
-    assert result["matched_count"] == 30
-    assert result["logical_attempts"] == 150
-    assert result["successful_attempts"] == 150
+    assert result["matched_count"] == 33
+    assert result["logical_attempts"] == 165
+    assert result["successful_attempts"] == 165
     assert result["not_executed_ids"] == []
     assert result["structural_replay"]["passed"] is True
-    assert len(judge.calls) == 30  # 结构变体不增加调用。
+    assert len(judge.calls) == 33  # 结构变体不增加调用。
     assert result["diagnostic_only"] is True
     assert "EVAL_ONLY_PRIVATE_REASON" not in json.dumps(result)
 
@@ -193,11 +218,11 @@ async def test_full_provider_parser_scoring_and_atomic_report_chain(tmp_path):
     judge = OpenAIJudge(client, "synthetic", repeats=5, max_tokens=8192)
     result = await calibration.calibrate(bundle, judge)
     assert result["passed"] is True
-    assert len(calls) == 150 and all(calls.count(case.id) == 5 for case in bundle.cases)
+    assert len(calls) == 165 and all(calls.count(case.id) == 5 for case in bundle.cases)
     assert result["structural_replay"]["passed"] is True
     path = calibration.write_report(result, tmp_path, "offline-chain")
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["matched_count"] == 30 and payload["logical_attempts"] == 150
+    assert payload["matched_count"] == 33 and payload["logical_attempts"] == 165
     assert payload["diagnostic_only"] is True
     assert "EVAL_ONLY_PRIVATE_REASON" not in path.read_text(encoding="utf-8")
 
@@ -235,7 +260,7 @@ async def test_transport_failure_stops_and_marks_remaining_unexecuted():
     result = await calibration.calibrate(bundle, judge)
     assert result["passed"] is False
     assert len(judge.calls) == 1
-    assert len(result["not_executed_ids"]) == 29
+    assert len(result["not_executed_ids"]) == 32
     assert result["execution_complete"] is False
 
 
@@ -254,9 +279,9 @@ async def test_broken_progress_preserves_atomic_ledger_and_unexecuted(tmp_path, 
     path = calibration.write_report(result, tmp_path, "broken-progress")
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert len(updates) == 1
-    assert len(saved["rows"]) == (1 if provider_failure else 30)
-    assert len(saved["not_executed_ids"]) == (29 if provider_failure else 0)
-    assert saved["logical_attempts"] == (5 if provider_failure else 150)
+    assert len(saved["rows"]) == (1 if provider_failure else 33)
+    assert len(saved["not_executed_ids"]) == (32 if provider_failure else 0)
+    assert saved["logical_attempts"] == (5 if provider_failure else 165)
     assert saved["passed"] is (provider_failure is None)
     assert "EVAL_ONLY_PRIVATE_ERROR" not in path.read_text(encoding="utf-8")
 
@@ -276,7 +301,7 @@ async def test_failed_publication_retains_sanitized_recoverable_ledger(tmp_path,
         calibration.write_report(result, tmp_path, "publication-failure")
     recovery, = tmp_path.glob(".td489-*")
     saved = json.loads(recovery.read_text(encoding="utf-8"))
-    assert saved["matched_count"] == 30 and saved["logical_attempts"] == 150
+    assert saved["matched_count"] == 33 and saved["logical_attempts"] == 165
     assert "EVAL_ONLY_PRIVATE" not in recovery.read_text(encoding="utf-8")
     assert not (tmp_path / "td489-publication-failure.json").exists()
 
@@ -309,7 +334,7 @@ async def test_cancellation_marks_inflight_separately_without_faking_zero_calls(
     result = await calibration.calibrate(calibration.load_bundle(ROOT), Interrupted())
     assert result["stop_code"] == "interrupted"
     assert len(result["incomplete_case_ids"]) == 1
-    assert len(result["not_executed_ids"]) == 29
+    assert len(result["not_executed_ids"]) == 32
     assert result["logical_attempts"] is None
     assert result["passed"] is False
 
@@ -335,7 +360,7 @@ async def test_cli_binds_real_parser_five_rounds_and_temp_file_only(tmp_path, mo
 
     monkeypatch.setattr(calibration, "load_temp_model_settings", settings)
     monkeypatch.setattr(calibration, "RotatingAsyncOpenAI", lambda **kwargs: Client())
-    args = Namespace(budget=150, temp_env_file=str(tmp_path / ".env"), reports_dir=str(tmp_path), mode="cli")
+    args = Namespace(budget=165, temp_env_file=str(tmp_path / ".env"), reports_dir=str(tmp_path), mode="cli")
     assert await calibration.run(args) == 1
     assert len(requests) == 1
     assert requests[0]["max_tokens"] == 8192

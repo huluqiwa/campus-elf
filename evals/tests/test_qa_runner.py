@@ -1154,6 +1154,34 @@ async def test_td526_attach_context_snapshots_dedupes_across_citations_and_turns
 
 
 @pytest.mark.asyncio
+async def test_td525_attach_context_snapshots_skips_navigation_citations() -> None:
+    """nav: 业务入口引用不是 KB 分块，不取 KB-06 正文也不伪造快照。"""
+
+    nav = {"chunk_id": "nav:请假", "document": "业务入口", "index": 1}
+    turns = {
+        "leave_navigation-011": TurnResult(
+            answer="请假入口见业务入口。",
+            citations=[
+                dict(nav),
+                {"chunk_id": "ch1", "document": "请假办法", "index": 2},
+            ],
+        )
+    }
+    fetched: list[str] = []
+
+    async def fetch_text(chunk_id: str) -> str:
+        fetched.append(chunk_id)
+        return f"正文-{chunk_id}"
+
+    await attach_context_snapshots(turns, fetch_text)
+
+    assert fetched == ["ch1"]
+    assert turns["leave_navigation-011"].citations[0] == nav
+    assert "context_text" not in turns["leave_navigation-011"].citations[0]
+    assert turns["leave_navigation-011"].citations[1]["context_text"] == "正文-ch1"
+
+
+@pytest.mark.asyncio
 async def test_td526_attach_context_snapshots_failure_is_atomic() -> None:
     turns = {
         "kb_qa-001": TurnResult(

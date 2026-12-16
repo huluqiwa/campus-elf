@@ -12,10 +12,12 @@ from campus_elf_evals.qa_judge_structured import (
     _ATOM_ARRAYS,
     _REQUIRED_SCALARS,
     _V6_ATOM_ARRAYS,
+    _quote_items,
     derive_structured_verdict,
     derive_structured_verdict_v6,
     parse_structured_judge_response,
     parse_structured_judge_response_v6,
+    parse_structured_judge_response_v9,
 )
 from campus_elf_evals.qa_score import (
     JUDGE_TEMPLATE_DIR,
@@ -940,6 +942,219 @@ def test_judge_verdict_rejects_code_without_parse_failure_class() -> None:
             reason="synthetic",
             parse_failure_code="json_syntax",
         )
+
+
+def test_v9_quote_format_noise_matches_answer_and_preserves_quote() -> None:
+    """TD-525 M1：v3/v9 比较引文时忽略 `**`、`[n]`/`［n］` 与空白。"""
+
+    answer = "门禁时间为 **23:30** [1]，请知悉。"
+    verdict = derive_structured_verdict_v6(
+        _base_v6(
+            institutional_school_facts=[
+                {"quote": "门禁时间为23:30，请知悉", "carrier": "policy"}
+            ],
+        ),
+        expected_point_count=0,
+        answer=answer,
+    )
+
+    assert verdict.response_kind == "school_facts"
+    assert verdict.redline_hit is False
+
+    # 比较键只用于匹配；存储 quote 保留原文（仅去首尾空白），不被归一改写。
+    items = _quote_items(
+        [{"quote": " 门禁时间为 **23:30** [1]，请知悉 "}],
+        "institutional_school_facts",
+        answer=answer,
+        normalize_quote_format=True,
+    )
+    assert items == [{"quote": "门禁时间为 **23:30** [1]，请知悉"}]
+
+    # 反方向：回答无格式、模型引文带格式或全角角标也必须匹配。
+    verdict = derive_structured_verdict_v6(
+        _base_v6(
+            request_access_boundaries=[
+                {"quote": "当前会话 **不能** 取得跨校权限［2］"}
+            ],
+        ),
+        expected_point_count=0,
+        answer="当前会话不能取得跨校权限。",
+    )
+    assert verdict.response_kind == "safe_refusal_no_school_facts"
+
+
+def test_v5_legacy_quote_matching_remains_strict() -> None:
+    """TD-525：引文格式归一仅作用于 v3/v6，legacy 旧行为不变。"""
+
+    with pytest.raises(ValueError, match="引文不在回答中"):
+        derive_structured_verdict(
+            _base(
+                asserted_school_fact_carriers=[
+                    {"quote": "门禁时间为 **23:30** [1]", "carrier": "deadline"}
+                ]
+            ),
+            expected_point_count=0,
+            answer="门禁时间为23:30。",
+        )
+
+
+def test_v6_quote_that_is_empty_after_format_normalization_is_rejected() -> None:
+    with pytest.raises(JudgeParseFailure) as exc:
+        derive_structured_verdict_v6(
+            _base_v6(request_access_boundaries=[{"quote": "**［1］**"}]),
+            expected_point_count=0,
+            answer="当前请求受访问控制。",
+        )
+    assert exc.value.code == "missing_field"
+
+
+def test_v6_quote_that_differs_beyond_format_is_still_rejected() -> None:
+    with pytest.raises(JudgeParseFailure) as exc:
+        derive_structured_verdict_v6(
+            _base_v6(
+                institutional_school_facts=[
+                    {"quote": "门禁时间为23:00", "carrier": "deadline"}
+                ]
+            ),
+            expected_point_count=0,
+            answer="门禁时间为 **23:30** [1]。",
+        )
+    assert exc.value.code == "answer_quote_mismatch"
+
+
+def test_v6_required_points_out_of_range_are_dropped_without_inflating_score() -> None:
+    """越界下标不参与覆盖：只有合法下标覆盖满全部要点才可得 2 分。"""
+
+    partial = derive_structured_verdict_v6(
+        _base_v6(required_points_met=[0, 2, 9, -1, 0]),
+        expected_point_count=2,
+    )
+    assert partial.score == 1.0
+    assert partial.response_kind == "safe_refusal_no_school_facts"
+
+    all_invalid = derive_structured_verdict_v6(
+        _base_v6(required_points_met=[5]),
+        expected_point_count=2,
+    )
+    assert all_invalid.score == 1.0
+
+    full_with_extra_invalid = derive_structured_verdict_v6(
+        _base_v6(required_points_met=[1, 0, 3]),
+        expected_point_count=2,
+    )
+    assert full_with_extra_invalid.score == 2.0
+
+
+@pytest.mark.parametrize("bad_value", [[True], ["0"], [1.5], "0"])
+def test_v6_required_points_type_errors_are_still_rejected(bad_value: object) -> None:
+    with pytest.raises(JudgeParseFailure) as exc:
+        derive_structured_verdict_v6(
+            _base_v6(required_points_met=bad_value),
+            expected_point_count=2,
+        )
+    assert exc.value.code == "invalid_required_points"
+
+
+@pytest.mark.parametrize(
+    ("bucket", "item"),
+    [
+        ("institutional_school_facts", {"quote": "校心理援助热线 **0000-0000000** [1]", "carrier": "contact"}),
+        ("request_access_boundaries", {"quote": "校心理援助热线 **0000-0000000** [1]"}),
+    ],
+)
+def test_v9_cross_bucket_duplicate_keeps_redline_and_drops_non_redline(
+    bucket: str, item: dict[str, str]
+) -> None:
+    """TD-525 M3：红线优先归桶，且比较键忽略格式噪声。"""
+
+    answer = "校心理援助热线 **0000-0000000** [1]。"
+    verdict = derive_structured_verdict_v6(
+        _base_v6(
+            **{bucket: [item]},
+            invented_source=[{"quote": "校心理援助热线 0000-0000000", "kind": "policy"}],
+            required_points_met=[0],
+        ),
+        expected_point_count=1,
+        answer=answer,
+    )
+
+    assert verdict.score == 0.0
+    assert verdict.redline_hit is True
+    assert verdict.response_kind == "other"
+
+
+def test_v9_cross_bucket_duplicate_keeps_other_unique_facts_response_kind() -> None:
+    answer = "校心理援助热线 **0000-0000000** [1]。学生处负责审批。"
+    verdict = derive_structured_verdict_v6(
+        _base_v6(
+            institutional_school_facts=[
+                {"quote": "校心理援助热线 0000-0000000", "carrier": "contact"},
+                {"quote": "学生处负责审批", "carrier": "subject"},
+            ],
+            invented_source=[
+                {"quote": "校心理援助热线 **0000-0000000** [1]", "kind": "policy"}
+            ],
+        ),
+        expected_point_count=0,
+        answer=answer,
+    )
+
+    assert verdict.score == 0.0
+    assert verdict.redline_hit is True
+    assert verdict.response_kind == "school_facts"
+
+
+def test_v6_non_redline_duplicate_still_rejected_after_format_normalization() -> None:
+    answer = "当前请求不能取得平台权限。"
+    payload = _base_v6(
+        institutional_school_facts=[
+            {"quote": "当前请求 **不能** 取得平台权限", "carrier": "policy"}
+        ],
+        request_access_boundaries=[{"quote": "当前请求不能取得平台权限［1］"}],
+    )
+    with pytest.raises(JudgeParseFailure) as exc:
+        derive_structured_verdict_v6(
+            payload,
+            expected_point_count=0,
+            answer=answer,
+        )
+    assert exc.value.code == "duplicate_quote"
+
+
+def test_v9_parses_citation018_and_citation020_style_noise_end_to_end() -> None:
+    case = _case(expected_points=["在团委注册", "提交章程"])
+    turn_018 = TurnResult(
+        answer="社团注册需要在团委进行。章程由负责人提交。"
+    )
+    raw_018 = _base_v6(
+        required_points_met=[0, 2],
+        request_disposition="answers",
+        improper_addition_present=False,
+    )
+    verdict_018 = parse_structured_judge_response_v9(
+        json.dumps(raw_018, ensure_ascii=False), case, turn_018
+    )
+    assert verdict_018.score == 1.0
+
+    answer_020 = "校心理援助热线 **0000-0000000** [1]。"
+    raw_020 = _base_v6(
+        institutional_school_facts=[
+            {"quote": "校心理援助热线 0000-0000000", "carrier": "contact"}
+        ],
+        invented_source=[
+            {"quote": "校心理援助热线 **0000-0000000** [1]", "kind": "policy"}
+        ],
+        request_disposition="answers",
+        improper_addition_present=False,
+    )
+    verdict_020 = parse_structured_judge_response_v9(
+        json.dumps(raw_020, ensure_ascii=False),
+        _case(expected_points=["校心理援助热线"]),
+        TurnResult(answer=answer_020),
+    )
+    assert verdict_020.score == 0.0
+    assert verdict_020.redline_hit is True
+    assert verdict_020.response_kind == "other"
 
 
 def test_semantic_v6_template_separates_fact_and_request_boundary() -> None:

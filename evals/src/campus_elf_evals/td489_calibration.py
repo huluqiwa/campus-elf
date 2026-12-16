@@ -39,9 +39,16 @@ from campus_elf_evals.qa_score import (
 from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_NAME = "td489_v7_contrasts_v5.json"
-FIXTURE_SHA256 = "cc7465e0b0b8c0444e689b0725cbfd5f701f208651e99041e8f029b88bf66cc8"
-AUTHORIZED_CALLS = 150
+FIXTURE_NAME = "td489_v7_contrasts_v6.json"
+FIXTURE_SHA256 = "29613b13447405d49871220a07addb5f699a58a127735608dc96a99f8a8c2197"
+AUTHORIZED_CALLS = 165
+EXPECTED_ROWS = 33
+EXPECTED_PASS_COUNT = 18
+_EXPECTED_GROUP_COUNTS = {"A": 5, "B": 5, "C": 5, "D": 5, "E": 5, "F": 5, "G": 3}
+_ALLOWED_ROW_IDS = frozenset({
+    *(f"td489-{group}0{index}" for group in "ABCDEF" for index in range(1, 6)),
+    *(f"td489-G0{index}" for index in range(1, 4)),
+})
 _ROW_FIELDS = frozenset({
     "id", "group", "source_case_id", "source_sha256", "input", "answer", "expected_points",
     "expected_citations", "citation_policy", "stop_reason", "citations", "expected",
@@ -101,7 +108,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("fixture_hash_mismatch")
     raw = json.loads(raw_bytes, object_pairs_hook=_unique)
     if (type(raw) is not dict or set(raw) != {"version", "contract", "files", "replay_seeds", "rows"}
-            or raw["version"] != "td489-v5" or raw["contract"] != NO_INFORMATION):
+            or raw["version"] != "td489-v6" or raw["contract"] != NO_INFORMATION):
         raise ValueError("invalid_fixture_contract")
     files = raw["files"]
     if type(files) is not dict or set(files) != _SOURCE_FILES:
@@ -110,7 +117,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("source_hash_mismatch")
     source = {case.id: case for case in load_contract_cases(root, NO_INFORMATION)}
     rows = raw["rows"]
-    if type(rows) is not list or len(rows) != 30:
+    if type(rows) is not list or len(rows) != EXPECTED_ROWS or len(rows) * 5 != AUTHORIZED_CALLS:
         raise ValueError("invalid_matrix_size")
     cases, turns, expected = [], {}, {}
     groups, payloads = [], set()
@@ -118,7 +125,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         if type(row) is not dict or set(row) != _ROW_FIELDS:
             raise ValueError("invalid_row_fields")
         cid = row["id"]
-        if (type(cid) is not str or not re.fullmatch(r"td489-[A-F]0[1-5]", cid)
+        if (type(cid) is not str or cid not in _ALLOWED_ROW_IDS
                 or cid in turns or row["group"] != cid[6]):
             raise ValueError("invalid_or_duplicate_id")
         sid = row["source_case_id"]
@@ -170,7 +177,8 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         cases.append(case)
         turns[cid], expected[cid] = turn, target
         groups.append(row["group"])
-    if Counter(groups) != dict.fromkeys("ABCDEF", 5) or sum(t["expected_pass"] for t in expected.values()) != 15:
+    if (Counter(groups) != _EXPECTED_GROUP_COUNTS
+            or sum(t["expected_pass"] for t in expected.values()) != EXPECTED_PASS_COUNT):
         raise ValueError("invalid_matrix_distribution")
     seeds = raw["replay_seeds"]
     if (type(seeds) is not dict or set(seeds) != {"missing_info", "request_boundary"}
@@ -190,7 +198,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
 
 def validate_budget(value: Any) -> None:
     if type(value) is not int or value != AUTHORIZED_CALLS:
-        raise ValueError("budget_must_equal_authorized_150")
+        raise ValueError(f"budget_must_equal_authorized_{AUTHORIZED_CALLS}")
 
 
 def _signature(verdict) -> dict:
@@ -273,8 +281,9 @@ async def calibrate(bundle: Bundle, judge, *, progress=None) -> dict:
         })
         if progress:
             try:
-                progress({"completed": len(rows), "total": 30, "matched": matched,
-                          "logical_attempts": attempted, "last_id": case.id})
+                progress({"completed": len(rows), "total": len(bundle.cases),
+                          "matched": matched, "logical_attempts": attempted,
+                          "last_id": case.id})
             except Exception:
                 # Progress is optional; a closed output pipe must never discard evidence.
                 progress = None
@@ -285,12 +294,15 @@ async def calibrate(bundle: Bundle, judge, *, progress=None) -> dict:
     replay = _replay(bundle, verdicts)
     return {
         "version": "td489-v1", "diagnostic_only": True,
-        "passed": matched == 30 and not missing and attempted == successful == 150 and replay["passed"],
+        "passed": (matched == len(bundle.cases) and not missing
+                   and attempted == successful == AUTHORIZED_CALLS and replay["passed"]),
         "model": "injected", "rows": rows, "not_executed_ids": missing,
         "identities": bundle.identities, "logical_attempts": None if incomplete else attempted,
         "successful_attempts": None if incomplete else successful, "matched_count": matched,
-        "execution_complete": len(rows) == 30, "structural_replay": replay, "stop_code": stop_code,
-        "provider_attempts": None, "credential_rotations": None, "incomplete_case_ids": incomplete,
+        "execution_complete": len(rows) == len(bundle.cases),
+        "structural_replay": replay, "stop_code": stop_code,
+        "provider_attempts": None, "credential_rotations": None,
+        "incomplete_case_ids": incomplete,
     }
 
 
@@ -415,7 +427,7 @@ async def run(args: argparse.Namespace) -> int:
         print("TD489_REPORT_WRITE_FAILED", file=sys.stderr)
         return 1
     print(json.dumps({"td489": "PASS" if result["passed"] else "FAIL",
-                      "matched": result["matched_count"], "total": 30,
+                      "matched": result["matched_count"], "total": EXPECTED_ROWS,
                       "logical_attempts": result["logical_attempts"], "report": path.name}), flush=True)
     return 0 if result["passed"] else 1
 
@@ -423,7 +435,7 @@ async def run(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="TD-489冻结v7校准，仅作诊断")
     parser.add_argument("--temp-env-file", required=True)
-    parser.add_argument("--budget", type=int, default=150)
+    parser.add_argument("--budget", type=int, default=AUTHORIZED_CALLS)
     parser.add_argument("--reports-dir", default=str(EVALS_ROOT / "reports"))
     parser.add_argument("--mode", default=datetime.now(UTC).strftime("v1-%Y%m%d-%H%M%S"))
     return asyncio.run(run(parser.parse_args()))

@@ -95,7 +95,9 @@ async def attach_context_snapshots(
 
     - 快照随 citation 对象存入 collected（不改动绑定 TD-489 fixture 的 qa_collect.py）。
     - 同一 chunk 跨 citation/turn 只抓一次；已有有效快照直接复用。
-    - 任意被引条缺失/取文失败/正文为空都抛 ContextSnapshotError，且不部分改写 turns。
+    - ``nav:`` 业务入口引用不是知识库分块，不调用 KB-06 取文也不伪造正文；
+      它们不在 faithfulness 应评类别内，未来若纳入会按缺失快照记未评。
+    - 任意其它被引条缺失/取文失败/正文为空都抛 ContextSnapshotError，且不部分改写 turns。
     """
     cache: dict[str, str] = {}
     for turn in turns.values():
@@ -129,6 +131,10 @@ async def attach_context_snapshots(
             chunk_id = citation["chunk_id"]
             if type(chunk_id) is not str or not chunk_id.strip():
                 raise ContextSnapshotError("被引条 chunk_id 无效")
+            if chunk_id.startswith("nav:"):
+                # 业务入口导航引用（如 nav:请假）没有知识库分块正文，保留引用元数据。
+                new_citations.append(dict(citation))
+                continue
             if chunk_id not in cache:
                 try:
                     text = await fetch_text(chunk_id)
