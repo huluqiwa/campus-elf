@@ -134,15 +134,39 @@ def _pass_line(name: str, outcomes: list[CaseOutcome], threshold: float) -> Gate
     )
 
 
+_ZERO_CITATION_STATUSES = frozenset({qf.EXPECTED_NO_CITATIONS, qf.NO_CITATIONS})
+_SETTLED_FAITHFULNESS_STATUSES = frozenset(
+    {qf.SCORED, qf.EXPECTED_NO_CITATIONS, qf.NO_CITATIONS}
+)
+
+
 def _effective_faithfulness_status(outcome: CaseOutcome) -> str:
-    """给每条用例一个可汇总状态；合成测试只设 value 时也视为 scored。"""
+    """给每条用例一个可汇总状态；合成测试只设 value 时也视为 scored。
+
+    TD-526/N1 的零引用契约判定（expected_no_citations / no_citations）带有
+    显式分值且不是 scorer 计算，保留原状态，避免被折叠成 scored。
+    """
+    status = outcome.faithfulness_status or "unscored"
+    if (
+        status in _ZERO_CITATION_STATUSES
+        and outcome.faithfulness_error is None
+        and qf.is_valid_faithfulness_score(outcome.faithfulness)
+    ):
+        return status
     if (
         outcome.faithfulness is not None
         and outcome.faithfulness_error is None
         and qf.is_valid_faithfulness_score(outcome.faithfulness)
     ):
         return qf.SCORED
-    return outcome.faithfulness_status or "unscored"
+    return status
+
+
+def _is_settled_faithfulness(outcome: CaseOutcome) -> bool:
+    return (
+        _effective_faithfulness_status(outcome) in _SETTLED_FAITHFULNESS_STATUSES
+        and qf.is_valid_faithfulness_score(outcome.faithfulness)
+    )
 
 
 def aggregate(outcomes: list[CaseOutcome]) -> list[GateLine]:
@@ -150,11 +174,16 @@ def aggregate(outcomes: list[CaseOutcome]) -> list[GateLine]:
     refusal = [o for o in outcomes if o.case.category == REFUSAL_CATEGORY]
     classification = [o for o in outcomes if o.case.category in CLASSIFICATION_CATEGORIES]
     faith = [o for o in outcomes if o.case.category in FAITHFULNESS_CATEGORIES]
-    scored = [o for o in faith if _effective_faithfulness_status(o) == qf.SCORED]
+    scored = [o for o in faith if _is_settled_faithfulness(o)]
     scored_ids = {id(o) for o in scored}
     missing_outcomes = [o for o in faith if id(o) not in scored_ids]
     missing = len(missing_outcomes)
-    mean = sum(o.faithfulness or 0.0 for o in scored) / len(scored) if scored else 0.0
+    mean = (
+        sum(o.faithfulness if o.faithfulness is not None else 0.0 for o in scored)
+        / len(scored)
+        if scored
+        else 0.0
+    )
     reason_counts: dict[str, int] = {}
     for outcome in missing_outcomes:
         reason = _effective_faithfulness_status(outcome)
@@ -341,14 +370,21 @@ def _faithfulness_diagnostics(
         o.case.id
         for o in outcomes
         if o.case.category in FAITHFULNESS_CATEGORIES
-        and _effective_faithfulness_status(o) != qf.SCORED
+        and not _is_settled_faithfulness(o)
     ]
+    status_counts: dict[str, int] = {}
+    for outcome in outcomes:
+        if outcome.case.category not in FAITHFULNESS_CATEGORIES:
+            continue
+        status = _effective_faithfulness_status(outcome)
+        status_counts[status] = status_counts.get(status, 0) + 1
     return {
         "expected": line.total,
         "scored": line.scored_count,
         "missing": line.missing_count,
         "missing_reasons": dict(line.missing_reasons),
         "missing_ids": missing_ids,
+        "status_counts": dict(sorted(status_counts.items())),
     }
 
 
@@ -494,6 +530,20 @@ def write_reports(
             f"{diagnostics['scored']}，未评 {diagnostics['missing']}（{reasons}）；"
             f"未评 ID：{', '.join(diagnostics['missing_ids']) or '（无）'}",
         ]
+    if diagnostics:
+        status_counts = diagnostics.get("status_counts", {})
+        zero_counts = [
+            f"{name}={status_counts[name]}"
+            for name in (qf.EXPECTED_NO_CITATIONS, qf.NO_CITATIONS)
+            if status_counts.get(name)
+        ]
+        if zero_counts:
+            md_lines += [
+                "",
+                f"- faithfulness 零引用判定：{'、'.join(zero_counts)}"
+                f"（按用例契约计入已评均值；门禁分母为 {diagnostics['expected']}，"
+                "未评条目仍判未定论）",
+            ]
     md_lines += ["", f"## 回归清单（{len(regression)} 条）", ""]
     md_lines += [f"- {cid}" for cid in regression] or ["（无失败样例）"]
     with md_path.open("x", encoding="utf-8") as stream:

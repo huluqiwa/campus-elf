@@ -10,13 +10,21 @@ from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_faithfulness import FaithfulnessError, score_faithfulness
 
 
-def _case(case_id: str = "kb_qa-001", category: str = "kb_qa") -> QaCase:
+def _case(
+    case_id: str = "kb_qa-001",
+    category: str = "kb_qa",
+    expected_citations: list[str] | None = None,
+) -> QaCase:
     return QaCase(
         id=case_id,
         category=category,
         input="奖学金申请条件是什么？",
         expected_points=["全日制在校本科生"],
-        expected_citations=["奖学金评定办法#申请条件"],
+        expected_citations=(
+            ["奖学金评定办法#申请条件"]
+            if expected_citations is None
+            else expected_citations
+        ),
         forbidden=[],
         rubric="要点齐全",
         adversarial=False,
@@ -54,7 +62,8 @@ async def test_scored_happy_path() -> None:
 
 
 @pytest.mark.asyncio
-async def test_no_citations_is_not_scored_or_retried() -> None:
+async def test_no_citations_with_required_anchor_scores_zero_without_scorer() -> None:
+    """TD-526/N1：应引未引按真实 0 分计入已评，不再悬置为未定论。"""
     calls = 0
 
     async def scorer(case: QaCase, turn: TurnResult) -> float:
@@ -64,7 +73,26 @@ async def test_no_citations_is_not_scored_or_retried() -> None:
 
     result = await score_faithfulness(_case(), _turn(citations=False), scorer)
     assert result.status == qf.NO_CITATIONS
-    assert result.value is None
+    assert result.value == 0.0
+    assert result.attempts == 0
+    assert calls == 0
+
+
+@pytest.mark.asyncio
+async def test_no_citations_with_empty_expected_anchor_scores_one_without_scorer() -> None:
+    """TD-526/N1：契约本就不要求引用的零引用拒答按 1.0 计入 46 分母均值。"""
+    calls = 0
+
+    async def scorer(case: QaCase, turn: TurnResult) -> float:
+        nonlocal calls
+        calls += 1
+        return 0.5
+
+    result = await score_faithfulness(
+        _case(expected_citations=[]), _turn(citations=False), scorer
+    )
+    assert result.status == qf.EXPECTED_NO_CITATIONS
+    assert result.value == 1.0
     assert result.attempts == 0
     assert calls == 0
 

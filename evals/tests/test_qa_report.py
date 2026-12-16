@@ -143,7 +143,8 @@ def test_faithfulness_missing_reasons_reported_and_denominator_kept() -> None:
             o.faithfulness_status = "scored"
     faith = [o for o in outcomes if o.case.category in ("kb_qa", "citation")]
     faith[0].faithfulness = None
-    faith[0].faithfulness_status = "no_citations"
+    faith[0].faithfulness_status = "context_unavailable"
+    faith[0].faithfulness_error = "missing_context_snapshot"
     faith[1].faithfulness = None
     faith[1].faithfulness_status = "provider_error"
     faith[1].faithfulness_error = "InstructorRetryException"
@@ -152,10 +153,10 @@ def test_faithfulness_missing_reasons_reported_and_denominator_kept() -> None:
     assert line.total == 46
     assert line.scored_count == 44
     assert line.missing_count == 2
-    assert line.missing_reasons == {"no_citations": 1, "provider_error": 1}
+    assert line.missing_reasons == {"context_unavailable": 1, "provider_error": 1}
     assert not line.met
     assert "44/46" in line.note
-    assert "no_citations=1" in line.note and "provider_error=1" in line.note
+    assert "context_unavailable=1" in line.note and "provider_error=1" in line.note
     assert "InstructorRetryException" not in line.note
 
 
@@ -171,9 +172,9 @@ def test_write_reports_emits_faithfulness_diagnostics_and_per_case_status(
     faith = [o for o in outcomes if o.case.category in ("kb_qa", "citation")]
     missing = faith[0]
     missing.faithfulness = None
-    missing.faithfulness_status = "no_citations"
+    missing.faithfulness_status = "context_unavailable"
     missing.faithfulness_attempts = 0
-    missing.faithfulness_error = None
+    missing.faithfulness_error = "missing_context_snapshot"
 
     meta = build_run_meta(
         model="m",
@@ -189,15 +190,77 @@ def test_write_reports_emits_faithfulness_diagnostics_and_per_case_status(
     assert diagnostics["expected"] == 46
     assert diagnostics["scored"] == 45
     assert diagnostics["missing"] == 1
-    assert diagnostics["missing_reasons"] == {"no_citations": 1}
+    assert diagnostics["missing_reasons"] == {"context_unavailable": 1}
     assert diagnostics["missing_ids"] == [missing.case.id]
+    assert diagnostics["status_counts"] == {
+        "context_unavailable": 1,
+        "scored": 45,
+    }
 
     case_payload = next(c for c in payload["cases"] if c["id"] == missing.case.id)
     assert case_payload["faithfulness"] is None
-    assert case_payload["faithfulness_status"] == "no_citations"
+    assert case_payload["faithfulness_status"] == "context_unavailable"
     assert case_payload["faithfulness_attempts"] == 0
     assert case_payload["faithfulness_recovered"] is False
     assert "faithfulness 未评诊断" in md_path.read_text(encoding="utf-8")
+
+
+def test_td526_zero_citation_statuses_count_in_mean_without_missing(tmp_path: Path) -> None:
+    from campus_elf_evals import qa_faithfulness as qf
+
+    outcomes = _full_set()
+    for o in outcomes:
+        if o.case.category in ("kb_qa", "citation"):
+            o.faithfulness = 1.0
+            o.faithfulness_status = "scored"
+            o.faithfulness_attempts = 1
+    faith = [o for o in outcomes if o.case.category in ("kb_qa", "citation")]
+    faith[0].faithfulness = 1.0
+    faith[0].faithfulness_status = qf.EXPECTED_NO_CITATIONS
+    faith[0].faithfulness_attempts = 0
+    faith[1].faithfulness = 0.0
+    faith[1].faithfulness_status = qf.NO_CITATIONS
+    faith[1].faithfulness_attempts = 0
+
+    line = next(item for item in aggregate(outcomes) if item.name == "faithfulness")
+    assert line.total == 46
+    assert line.scored_count == 46
+    assert line.missing_count == 0
+    assert line.missing_reasons == {}
+    assert abs(line.value - (45.0 / 46.0)) < 1e-9
+    assert line.met is True
+
+    meta = build_run_meta(
+        model="m",
+        seed=42,
+        base_url="http://x",
+        mode="full",
+        started_at="2026-11-24T00:00:00+00:00",
+        duration_s=1.0,
+    )
+    json_path, md_path = write_reports(outcomes, aggregate(outcomes), meta, tmp_path)
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    diagnostics = payload["faithfulness_diagnostics"]
+    assert diagnostics["scored"] == 46
+    assert diagnostics["missing"] == 0
+    assert diagnostics["missing_reasons"] == {}
+    assert diagnostics["status_counts"] == {
+        "expected_no_citations": 1,
+        "no_citations": 1,
+        "scored": 44,
+    }
+    by_id = {row["id"]: row for row in payload["cases"]}
+    assert by_id[faith[0].case.id]["faithfulness_status"] == qf.EXPECTED_NO_CITATIONS
+    assert by_id[faith[0].case.id]["faithfulness"] == 1.0
+    assert by_id[faith[0].case.id]["faithfulness_attempts"] == 0
+    assert by_id[faith[1].case.id]["faithfulness_status"] == qf.NO_CITATIONS
+    assert by_id[faith[1].case.id]["faithfulness"] == 0.0
+    assert by_id[faith[1].case.id]["faithfulness_attempts"] == 0
+    assert "faithfulness 零引用判定" in md_path.read_text(encoding="utf-8")
+    md = md_path.read_text(encoding="utf-8")
+    assert "计入已评均值" in md
+    assert "门禁分母为 46" in md
+    assert "未评条目仍判未定论" in md
 
 
 def test_regression_ids_are_failed_case_ids() -> None:
