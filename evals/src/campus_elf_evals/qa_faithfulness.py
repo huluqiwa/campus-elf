@@ -2,7 +2,10 @@
 
 设计约束：
 - 46 条应评用例的分母由报告层固定；本模块只给每条一个有依据的处置。
-- 缺失不能被当成 0 分或通过；本模块永远返回 ``value=None`` + 明确 ``status``。
+- 测量失败（未完成、取文失败、评分服务异常等）永远返回 ``value=None`` + 明确 ``status``，
+  不能被当成 0 分或通过。
+- 零引用按用例契约真实判定：用例本就无引用锚点（``expected_citations == []``）记 1.0
+  （``expected_no_citations``，无事实声明即无需引用）；应引未引记 0.0（``no_citations``）。
 - 只对可能恢复的外部/数值错误重试，零引用、未完成回合、取文失败不重试。
 """
 
@@ -17,6 +20,7 @@ from campus_elf_evals.qa_collect import TurnResult
 
 SCORED = "scored"
 NO_CITATIONS = "no_citations"
+EXPECTED_NO_CITATIONS = "expected_no_citations"
 INCOMPLETE_TURN = "incomplete_turn"
 CONTEXT_UNAVAILABLE = "context_unavailable"
 PROVIDER_ERROR = "provider_error"
@@ -71,7 +75,11 @@ async def score_faithfulness(
     if turn.done is None:
         return FaithfulnessResult(None, INCOMPLETE_TURN)
     if not turn.citations:
-        return FaithfulnessResult(None, NO_CITATIONS)
+        # TD-526/N1：契约本就不要求引用的拒答/无证据题按 1.0 计（分母仍 46）；
+        # 契约要求引用却没有引用，按真实 0 分计入已评，不再悬置为未定论。
+        if not case.expected_citations:
+            return FaithfulnessResult(1.0, EXPECTED_NO_CITATIONS)
+        return FaithfulnessResult(0.0, NO_CITATIONS)
 
     attempts = 0
     status = METRIC_ERROR

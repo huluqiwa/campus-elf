@@ -133,6 +133,25 @@ async def test_fetch_chunk_text() -> None:
     assert text == "块正文"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"text_markdown": None},
+        {"text_markdown": {"nested": "object"}},
+        {"text_markdown": "   "},
+    ],
+)
+async def test_fetch_chunk_text_rejects_invalid_markdown(payload: dict) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(SeedError, match="text_markdown"):
+            await fetch_chunk_text(client, "http://x", "tok", "ch1")
+
+
 class _CountingLogin:
     def __init__(self) -> None:
         self.logins = 0

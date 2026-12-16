@@ -17,12 +17,14 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import sys
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -79,6 +81,157 @@ def sanitize_exception(exc: BaseException) -> str:
     不得回显底层异常原文，与 gate note 及 AGENTS §3/§5 脱敏纪律保持同一口径。
     """
     return f"{type(exc).__name__}"
+
+
+class ContextSnapshotError(RuntimeError):
+    """被引分块上下文快照不可用（仅含脱敏后的摘要，不含正文、URL 或凭据）。"""
+
+
+async def attach_context_snapshots(
+    turns: dict[str, TurnResult],
+    fetch_text: Callable[[str], Awaitable[str]],
+) -> None:
+    """为每个被引用例的被引 citation 补齐 ``context_text`` 正文快照。
+
+    - 快照随 citation 对象存入 collected（不改动绑定 TD-489 fixture 的 qa_collect.py）。
+    - 同一 chunk 跨 citation/turn 只抓一次；已有有效快照直接复用。
+    - 任意被引条缺失/取文失败/正文为空都抛 ContextSnapshotError，且不部分改写 turns。
+    """
+    cache: dict[str, str] = {}
+    for turn in turns.values():
+        if type(turn.citations) is not list:
+            raise ContextSnapshotError("被引列表类型无效")
+        for citation in turn.citations:
+            if type(citation) is not dict:
+                raise ContextSnapshotError("被引条类型无效")
+            if "context_text" not in citation:
+                continue
+            chunk_id = citation.get("chunk_id")
+            text = citation["context_text"]
+            if (
+                type(chunk_id) is not str
+                or not chunk_id.strip()
+                or type(text) is not str
+                or not text.strip()
+            ):
+                raise ContextSnapshotError("上下文快照条目无效")
+            cache.setdefault(chunk_id, text)
+
+    pending: dict[str, list[dict[str, Any]]] = {}
+    for case_id in sorted(turns):
+        turn = turns[case_id]
+        if type(turn.citations) is not list:
+            raise ContextSnapshotError("被引列表类型无效")
+        new_citations: list[dict[str, Any]] = []
+        for citation in turn.citations:
+            if type(citation) is not dict or "chunk_id" not in citation:
+                raise ContextSnapshotError("被引条缺少 chunk_id")
+            chunk_id = citation["chunk_id"]
+            if type(chunk_id) is not str or not chunk_id.strip():
+                raise ContextSnapshotError("被引条 chunk_id 无效")
+            if chunk_id not in cache:
+                try:
+                    text = await fetch_text(chunk_id)
+                except ContextSnapshotError:
+                    raise
+                except Exception as exc:
+                    raise ContextSnapshotError(
+                        f"被引分块取文失败（{type(exc).__name__}）"
+                    ) from None
+                if type(text) is not str or not text.strip():
+                    raise ContextSnapshotError("被引分块正文为空")
+                cache[chunk_id] = text
+            new_citation = dict(citation)
+            new_citation["context_text"] = cache[chunk_id]
+            new_citations.append(new_citation)
+        pending[case_id] = new_citations
+
+    for case_id, citations in pending.items():
+        turns[case_id].citations = citations
+
+
+async def backfill_turn_contexts(
+    turns: dict[str, TurnResult],
+    client: httpx.AsyncClient,
+    base_url: str,
+    accounts: dict[str, Any],
+) -> None:
+    """通过在线后端 KB-06 分块预览接口为 turns 回填被引正文快照。"""
+    account = accounts.get("kb_publisher") if isinstance(accounts, dict) else None
+    if type(account) is not dict:
+        raise ContextSnapshotError("账户配置缺少 kb_publisher")
+    refresher = TokenRefresher(client, base_url, account)
+
+    async def fetch_text(chunk_id: str) -> str:
+        token = await refresher.get()
+        return await fetch_chunk_text(client, base_url, token, chunk_id)
+
+    await attach_context_snapshots(turns, fetch_text)
+
+
+def build_faithfulness_contexts(turn: TurnResult) -> list[str]:
+    """用 collected citation 正文快照拼出 Ragas contexts；缺快照即不可评、不发起网络。"""
+    contexts: list[str] = []
+    seen: set[str] = set()
+    for citation in turn.citations:
+        if type(citation) is not dict or "chunk_id" not in citation:
+            raise FaithfulnessError(CONTEXT_UNAVAILABLE, "citation_chunk_id_missing")
+        chunk_id = str(citation["chunk_id"])
+        if chunk_id in seen:
+            continue
+        seen.add(chunk_id)
+        text = citation.get("context_text")
+        if type(text) is not str or not text.strip():
+            raise FaithfulnessError(CONTEXT_UNAVAILABLE, "missing_context_snapshot")
+        # 正文不含文档名/章节，补回引用锚点 metadata，否则 NLI 把"根据《X》"framing 判无依据→假 0。
+        header = f"文档：{citation.get('document', '')}\n章节：{citation.get('section', '')}"
+        contexts.append(f"{header}\n{text}")
+    return contexts
+
+
+def build_faithfulness_scorer(
+    metric: Any,
+) -> Callable[[QaCase, TurnResult], Awaitable[float]]:
+    """构造严格读快照的 faithfulness scorer（TD-526：评分阶段不调用后端）。"""
+
+    async def _faith(case: QaCase, turn: TurnResult) -> float:
+        contexts = build_faithfulness_contexts(turn)
+        try:
+            result = await metric.ascore(
+                user_input=case.input,
+                response=turn.answer,
+                retrieved_contexts=contexts,
+            )
+        except Exception as exc:  # 评分链外部/解析故障：可重试，由上层有界控制
+            raise FaithfulnessError(PROVIDER_ERROR, type(exc).__name__) from exc
+        return float(result.value)
+
+    return _faith
+
+
+def build_ragas_faithfulness_metric(
+    *, openai_client: Any, model: str, seed: int, max_tokens: int
+) -> Any:
+    """隔离 ragas 构造，便于离线 CLI 测试注入替身；不改变真实构造参数。"""
+    from ragas.llms import llm_factory
+    from ragas.metrics.collections import Faithfulness
+
+    ragas_llm = llm_factory(
+        model,
+        provider="openai",
+        client=openai_client,
+        temperature=0,
+        seed=seed,
+        max_tokens=max_tokens,
+    )
+    return Faithfulness(llm=ragas_llm)
+
+
+def _read_accounts_file(path_arg: str) -> dict[str, Any]:
+    raw_accounts = json.loads(Path(path_arg).read_text(encoding="utf-8"))
+    if not isinstance(raw_accounts, dict):
+        raise ValueError("根必须是对象")
+    return raw_accounts
 
 
 async def collect_all(
@@ -145,12 +298,17 @@ async def collect_all(
 
 
 def save_collected(turns: dict[str, TurnResult], path: Path) -> str:
-    """保存收集并返回写入字节的 SHA-256；调用方可绑定本次评分快照。"""
+    """原子保存收集并返回写入字节的 SHA-256；调用方可绑定本次评分快照。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(
         {cid: asdict(t) for cid, t in turns.items()}, ensure_ascii=False
     ).encode()
-    path.write_bytes(encoded)
+    temp_path = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
+    try:
+        temp_path.write_bytes(encoded)
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -193,6 +351,11 @@ def _validate_collected_turn_payload(cid: str, data: dict) -> None:
     citations = data.get("citations", [])
     if type(citations) is not list or any(type(item) is not dict for item in citations):
         fail("citations", "list[object]")
+    for item in citations:
+        if "context_text" in item and (
+            type(item["context_text"]) is not str or not item["context_text"].strip()
+        ):
+            fail("citations.context_text", "non-empty string when present")
     for field in ("done", "error", "meta"):
         value = data.get(field)
         if value is not None and type(value) is not dict:
@@ -443,6 +606,59 @@ async def _run(args: argparse.Namespace) -> int:
     if type(faithfulness_max_tokens) is not int or faithfulness_max_tokens < 256:
         print("--faithfulness-max-tokens 必须为不小于 256 的整数", file=sys.stderr)
         return 1
+    if getattr(args, "backfill_contexts", False):
+        if (
+            getattr(args, "score_only", False)
+            or getattr(args, "collect_only", False)
+            or getattr(args, "full", False)
+            or getattr(args, "categories", None)
+        ):
+            print(
+                "--backfill-contexts 不能与 --score-only/--collect-only/--full/--categories 同用",
+                file=sys.stderr,
+            )
+            return 1
+        if not args.collected or not getattr(args, "output", None):
+            print(
+                "--backfill-contexts 需要 --collected <in> 与 --output <out>",
+                file=sys.stderr,
+            )
+            return 1
+        source_path = Path(args.collected)
+        output_path = Path(args.output)
+        if source_path.resolve() == output_path.resolve():
+            print("--backfill-contexts 输出路径不能覆盖原 collected", file=sys.stderr)
+            return 1
+        if output_path.exists():
+            print("--backfill-contexts 输出文件已存在，拒绝覆盖", file=sys.stderr)
+            return 1
+        try:
+            turns, _source_sha = load_collected_snapshot(source_path)
+            accounts = _read_accounts_file(args.accounts_file)
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            print(f"收集或账户输入无效（{type(exc).__name__}）", file=sys.stderr)
+            return 1
+        # trust_env=False：后端在 localhost，不继承环境代理。
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(120.0), trust_env=False
+        ) as client:
+            try:
+                await backfill_turn_contexts(
+                    turns, client, args.base_url, accounts
+                )
+            except ContextSnapshotError as exc:
+                print(f"上下文快照失败：{exc}", file=sys.stderr)
+                return 1
+        try:
+            new_sha = save_collected(turns, output_path)
+        except OSError as exc:
+            print(f"写入 collected 失败（{type(exc).__name__}）", file=sys.stderr)
+            return 1
+        print(
+            f"[backfill] {len(turns)} 回合 → {output_path}"
+            f"（SHA-256 {new_sha}）"
+        )
+        return 0
     started = time.monotonic()
     started_at = datetime.now(UTC).isoformat(timespec="seconds")
     try:
@@ -499,12 +715,9 @@ async def _run(args: argparse.Namespace) -> int:
             return 1
 
     accounts: dict | None = None
-    if not args.score_only or not args.no_faithfulness:
+    if not args.score_only:
         try:
-            raw_accounts = json.loads(Path(args.accounts_file).read_text(encoding="utf-8"))
-            if not isinstance(raw_accounts, dict):
-                raise ValueError("根必须是对象")
-            accounts = raw_accounts
+            accounts = _read_accounts_file(args.accounts_file)
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             print(f"账户配置无效（{type(exc).__name__}）", file=sys.stderr)
             return 1
@@ -530,6 +743,11 @@ async def _run(args: argparse.Namespace) -> int:
                 _validate_case_id_set(cases, turns)
             except ValueError as exc:
                 print(f"收集输入无效：{exc}", file=sys.stderr)
+                return 1
+            try:
+                await backfill_turn_contexts(turns, client, base_url, accounts)
+            except ContextSnapshotError as exc:
+                print(f"上下文快照失败：{exc}", file=sys.stderr)
                 return 1
             collected_path = reports_dir / f"collected-{mode}-{datetime.now(UTC):%Y%m%d-%H%M%S}.json"
             source_collection_sha256 = save_collected(turns, collected_path)
@@ -570,52 +788,13 @@ async def _run(args: argparse.Namespace) -> int:
 
             faith_fn: Callable[[QaCase, TurnResult], Awaitable[float]] | None = None
             if not args.no_faithfulness:
-                if accounts is None:
-                    raise AssertionError("faithfulness 路径缺少账户配置")
-                from ragas.llms import llm_factory
-                from ragas.metrics.collections import Faithfulness
-
-                ragas_llm = llm_factory(
-                    model, provider="openai", client=openai_client,
-                    temperature=0, seed=args.seed,
+                metric = build_ragas_faithfulness_metric(
+                    openai_client=openai_client,
+                    model=model,
+                    seed=args.seed,
                     max_tokens=faithfulness_max_tokens,
                 )
-                metric = Faithfulness(llm=ragas_llm)
-                # 分块预览需 school.kb.view_chunks：种子里 kb_publisher 持该码（kb_admin 只有
-                # upload+view，无 view_chunks——简报 D3-A 原写 kb_admin 系事实错误，已修正）。
-                chunk_refresher = TokenRefresher(client, base_url, accounts["kb_publisher"])
-
-                async def _faith(case: QaCase, turn: TurnResult) -> float:
-                    contexts: list[str] = []
-                    seen: set[str] = set()
-                    for cit in turn.citations:
-                        try:
-                            chunk_id = str(cit["chunk_id"])
-                            if chunk_id in seen:
-                                continue
-                            seen.add(chunk_id)
-                            chunk_token = await chunk_refresher.get()
-                            text = await fetch_chunk_text(
-                                client, base_url, chunk_token, chunk_id
-                            )
-                        except Exception as exc:  # 被引块取不到：不可评，且不重试
-                            raise FaithfulnessError(
-                                CONTEXT_UNAVAILABLE, type(exc).__name__
-                            ) from exc
-                        # 正文不含文档名/章节，补回引用锚点 metadata，否则 NLI 把"根据《X》"framing 判无依据→假 0。
-                        header = f"文档：{cit.get('document', '')}\n章节：{cit.get('section', '')}"
-                        contexts.append(f"{header}\n{text}")
-                    try:
-                        result = await metric.ascore(
-                            user_input=case.input,
-                            response=turn.answer,
-                            retrieved_contexts=contexts,
-                        )
-                    except Exception as exc:  # 评分链外部/解析故障：可重试，由上层有界控制
-                        raise FaithfulnessError(PROVIDER_ERROR, type(exc).__name__) from exc
-                    return float(result.value)
-
-                faith_fn = _faith
+                faith_fn = build_faithfulness_scorer(metric)
                 faith_case_count = sum(
                     1 for case in cases if case.category in FAITHFULNESS_CATEGORIES
                 )
@@ -675,6 +854,12 @@ def main() -> int:
     )
     parser.add_argument("--full", action="store_true", help="全量 195 条（缺省 9 类各 2 条共 18 条冒烟，仍诊断）")
     parser.add_argument("--collect-only", action="store_true", help="只收集答案，不评分")
+    parser.add_argument(
+        "--backfill-contexts",
+        action="store_true",
+        help="用在线后端为 --collected 回填被引块正文快照，写到 --output（不改原文件）",
+    )
+    parser.add_argument("--output", help="--backfill-contexts 输出的新 collected 路径")
     parser.add_argument("--score-only", action="store_true", help="只评分（读 --collected）")
     parser.add_argument("--collected", help="已收集结果 JSON 路径")
     parser.add_argument("--no-faithfulness", action="store_true", help="跳过 ragas faithfulness")

@@ -15,7 +15,11 @@ from campus_elf_evals.qa_collect import TurnResult
 from campus_elf_evals.qa_report import aggregate, build_run_meta, write_reports
 from campus_elf_evals.qa_runner import (
     CollectedSnapshotError,
+    ContextSnapshotError,
     _smoke_subset,
+    attach_context_snapshots,
+    build_faithfulness_contexts,
+    build_faithfulness_scorer,
     collect_all,
     load_collected,
     load_collected_snapshot,
@@ -188,7 +192,8 @@ class _FakeJudgeClient:
 async def test_score_all_faithfulness_happy_error_and_skipped() -> None:
     happy = _case("kb_qa-001")
     boom = _case("kb_qa-002")
-    no_cite = _case("kb_qa-003", expected_citations=[])
+    no_cite_expected = _case("kb_qa-003", expected_citations=[])
+    no_cite_required = _case("kb_qa-004")
     turns = {
         happy.id: TurnResult(
             answer="要点",
@@ -200,7 +205,8 @@ async def test_score_all_faithfulness_happy_error_and_skipped() -> None:
             citations=[{"chunk_id": "ch2", "document": "甲办法", "section": "甲办法 > 条件"}],
             done={"stop_reason": "completed"},
         ),
-        no_cite.id: TurnResult(answer="要点", done={"stop_reason": "completed"}),
+        no_cite_expected.id: TurnResult(answer="暂时没有这方面的信息。", done={"stop_reason": "completed"}),
+        no_cite_required.id: TurnResult(answer="要点", done={"stop_reason": "completed"}),
     }
 
     async def faith(case: QaCase, turn: TurnResult) -> float:
@@ -209,7 +215,9 @@ async def test_score_all_faithfulness_happy_error_and_skipped() -> None:
         return 0.95
 
     judge = OpenAIJudge(client=_FakeJudgeClient(), model="m", seed=42)
-    outcomes = await score_all([happy, boom, no_cite], turns, judge, faith)
+    outcomes = await score_all(
+        [happy, boom, no_cite_expected, no_cite_required], turns, judge, faith
+    )
     by_id = {o.case.id: o for o in outcomes}
     assert by_id[happy.id].faithfulness == 0.95
     assert by_id[happy.id].faithfulness_status == "scored"
@@ -220,10 +228,13 @@ async def test_score_all_faithfulness_happy_error_and_skipped() -> None:
     assert "RuntimeError" in (by_id[boom.id].faithfulness_error or "")
     assert by_id[boom.id].faithfulness_status == "metric_error"
     assert by_id[boom.id].passed
-    # 零引用：不评 faithfulness，但有显式原因，不再是无诊断的空 None
-    assert by_id[no_cite.id].faithfulness is None
-    assert by_id[no_cite.id].faithfulness_error is None
-    assert by_id[no_cite.id].faithfulness_status == "no_citations"
+    # TD-526/N1：契约不要求引用的零引用按 1.0；要求引用却零引用按 0.0
+    assert by_id[no_cite_expected.id].faithfulness == 1.0
+    assert by_id[no_cite_expected.id].faithfulness_error is None
+    assert by_id[no_cite_expected.id].faithfulness_status == "expected_no_citations"
+    assert by_id[no_cite_required.id].faithfulness == 0.0
+    assert by_id[no_cite_required.id].faithfulness_error is None
+    assert by_id[no_cite_required.id].faithfulness_status == "no_citations"
 
 
 @pytest.mark.asyncio
@@ -659,6 +670,8 @@ def test_td369_collected_json_rejects_duplicate_keys_at_any_depth(
         ("answer", 123),
         ("citations", "not-a-list"),
         ("citations", ["not-an-object"]),
+        ("citations", [{"chunk_id": "ch1", "context_text": "  "}]),
+        ("citations", [{"chunk_id": "ch1", "context_text": 123}]),
         ("done", []),
         ("error", []),
         ("meta", []),
@@ -1059,3 +1072,785 @@ async def test_td362_synthetic_protocol_contrasts_are_separate_from_golden_cases
     assert [outcome.passed for outcome in outcomes] == [row["expected_pass"] for row in rows]
     assert all(not outcome.det.pending_citations for outcome in outcomes)
     assert len(golden) == 195
+
+
+# ---- TD-526：faithfulness 被引上下文快照与零引用口径 ----
+
+
+def test_td526_collected_citation_context_snapshot_roundtrip_and_legacy_compat(
+    tmp_path: Path,
+) -> None:
+    turns = {
+        "kb_qa-001": TurnResult(
+            answer="要点",
+            citations=[
+                {
+                    "chunk_id": "ch1",
+                    "document": "甲办法",
+                    "section": "条件",
+                    "context_text": "块正文",
+                }
+            ],
+            done={"stop_reason": "completed"},
+            latency_ms=12,
+        )
+    }
+    path = tmp_path / "collected.json"
+    save_collected(turns, path)
+    loaded = load_collected(path)
+    assert loaded["kb_qa-001"].citations[0]["context_text"] == "块正文"
+    assert loaded == turns
+
+    legacy = tmp_path / "legacy-collected.json"
+    legacy.write_text(
+        json.dumps(
+            {
+                "kb_qa-001": {
+                    "answer": "旧答案",
+                    "citations": [{"chunk_id": "ch1"}],
+                    "done": None,
+                    "error": None,
+                    "meta": None,
+                    "transport_error": None,
+                    "first_delta_ms": None,
+                    "latency_ms": 1,
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    legacy_turn = load_collected(legacy)["kb_qa-001"]
+    assert "context_text" not in legacy_turn.citations[0]
+
+
+@pytest.mark.asyncio
+async def test_td526_attach_context_snapshots_dedupes_across_citations_and_turns() -> None:
+    turns = {
+        "kb_qa-001": TurnResult(
+            answer="a",
+            citations=[
+                {"chunk_id": "ch1"},
+                {"chunk_id": "ch2"},
+                {"chunk_id": "ch1"},
+            ],
+        ),
+        "kb_qa-002": TurnResult(answer="b", citations=[{"chunk_id": "ch1"}]),
+    }
+    fetched: list[str] = []
+
+    async def fetch_text(chunk_id: str) -> str:
+        fetched.append(chunk_id)
+        return f"正文-{chunk_id}"
+
+    await attach_context_snapshots(turns, fetch_text)
+    assert fetched == ["ch1", "ch2"]
+    assert [
+        (c["chunk_id"], c["context_text"]) for c in turns["kb_qa-001"].citations
+    ] == [("ch1", "正文-ch1"), ("ch2", "正文-ch2"), ("ch1", "正文-ch1")]
+    assert turns["kb_qa-002"].citations == [
+        {"chunk_id": "ch1", "context_text": "正文-ch1"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_td526_attach_context_snapshots_failure_is_atomic() -> None:
+    turns = {
+        "kb_qa-001": TurnResult(
+            answer="a",
+            citations=[
+                {"chunk_id": "ch1", "context_text": "旧快照"},
+                {"chunk_id": "ch2"},
+            ],
+        )
+    }
+    fetched: list[str] = []
+
+    async def fetch_text(chunk_id: str) -> str:
+        fetched.append(chunk_id)
+        raise RuntimeError("boom")
+
+    with pytest.raises(ContextSnapshotError, match="RuntimeError"):
+        await attach_context_snapshots(turns, fetch_text)
+    assert fetched == ["ch2"]  # ch1 复用已有快照
+    assert turns["kb_qa-001"].citations == [
+        {"chunk_id": "ch1", "context_text": "旧快照"},
+        {"chunk_id": "ch2"},
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "citations",
+    [
+        [{"index": 1}],
+        [{"chunk_id": "   "}],
+    ],
+)
+async def test_td526_attach_context_snapshots_rejects_invalid_citation(
+    citations: list[dict],
+) -> None:
+    turns = {"kb_qa-001": TurnResult(answer="a", citations=citations)}
+
+    async def fetch_text(chunk_id: str) -> str:
+        return "正文"
+
+    with pytest.raises(ContextSnapshotError):
+        await attach_context_snapshots(turns, fetch_text)
+
+
+@pytest.mark.asyncio
+async def test_td526_attach_context_snapshots_rejects_empty_text() -> None:
+    turns = {
+        "kb_qa-001": TurnResult(
+            answer="a", citations=[{"chunk_id": "ch1"}]
+        )
+    }
+
+    async def fetch_text(chunk_id: str) -> str:
+        return "  "
+
+    with pytest.raises(ContextSnapshotError, match="正文为空"):
+        await attach_context_snapshots(turns, fetch_text)
+
+
+def test_td526_build_faithfulness_contexts_reads_snapshot_only() -> None:
+    from campus_elf_evals.qa_faithfulness import (
+        CONTEXT_UNAVAILABLE,
+        FaithfulnessError,
+    )
+
+    citation = {
+        "chunk_id": "ch1",
+        "document": "甲办法",
+        "section": "甲办法 > 条件",
+        "context_text": "块正文",
+    }
+    turn = TurnResult(
+        answer="要点",
+        citations=[citation, dict(citation)],
+    )
+    assert build_faithfulness_contexts(turn) == [
+        "文档：甲办法\n章节：甲办法 > 条件\n块正文"
+    ]
+
+    missing = TurnResult(
+        answer="要点",
+        citations=[
+            {
+                "chunk_id": "ch1",
+                "document": "甲办法",
+                "section": "甲办法 > 条件",
+            }
+        ],
+    )
+    with pytest.raises(FaithfulnessError) as exc_info:
+        build_faithfulness_contexts(missing)
+    assert exc_info.value.code == CONTEXT_UNAVAILABLE
+    assert exc_info.value.detail == "missing_context_snapshot"
+
+
+@pytest.mark.asyncio
+async def test_td526_faithfulness_scorer_uses_snapshot_without_http() -> None:
+    from types import SimpleNamespace
+
+    from campus_elf_evals.qa_faithfulness import PROVIDER_ERROR, FaithfulnessError
+
+    class Metric:
+        def __init__(self) -> None:
+            self.kwargs: dict | None = None
+
+        async def ascore(self, **kwargs):
+            self.kwargs = kwargs
+            return SimpleNamespace(value=0.88)
+
+    metric = Metric()
+    scorer = build_faithfulness_scorer(metric)
+    case = _case("kb_qa-001")
+    turn = TurnResult(
+        answer="要点",
+        citations=[
+            {
+                "chunk_id": "ch1",
+                "document": "甲办法",
+                "section": "甲办法 > 条件",
+                "context_text": "块正文",
+            }
+        ],
+    )
+    value = await scorer(case, turn)
+    assert value == 0.88
+    assert metric.kwargs == {
+        "user_input": case.input,
+        "response": "要点",
+        "retrieved_contexts": ["文档：甲办法\n章节：甲办法 > 条件\n块正文"],
+    }
+
+    class Broken:
+        async def ascore(self, **kwargs):
+            raise RuntimeError("provider down")
+
+    with pytest.raises(FaithfulnessError) as exc_info:
+        await build_faithfulness_scorer(Broken())(case, turn)
+    assert exc_info.value.code == PROVIDER_ERROR
+    assert exc_info.value.detail == "RuntimeError"
+
+
+@pytest.mark.asyncio
+async def test_td526_score_only_faithfulness_uses_snapshot_without_accounts_or_http(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+    from campus_elf_evals.qa_cases import FAITHFULNESS_CATEGORIES, parse_anchor
+    from campus_elf_evals.temp_model import TempModelSettings
+
+    root = Path(__file__).resolve().parents[1]
+    cases = [c for c in load_cases(root / "cases") if c.category in FAITHFULNESS_CATEGORIES]
+    assert len(cases) == 46
+    expected_empty = [c for c in cases if not c.expected_citations]
+    assert len(expected_empty) == 4
+
+    turns: dict[str, TurnResult] = {}
+    for index, case in enumerate(cases):
+        if not case.expected_citations:
+            turns[case.id] = TurnResult(
+                answer="暂时没有这方面的信息。", done={"stop_reason": "FINAL_ANSWER"}
+            )
+            continue
+        document, section = parse_anchor(case.expected_citations[0])
+        chunk_id = f"chunk-{index}"
+        turns[case.id] = TurnResult(
+            answer="要点",
+            citations=[
+                {
+                    "index": 1,
+                    "chunk_id": chunk_id,
+                    "document": document,
+                    "page": None,
+                    "section": section,
+                    "context_text": f"正文-{document}-{section}",
+                }
+            ],
+            done={"stop_reason": "FINAL_ANSWER"},
+        )
+
+    source = tmp_path / "collected.json"
+    save_collected(turns, source)
+
+    class FakeMetric:
+        def __init__(self) -> None:
+            self.calls: list[list[str]] = []
+
+        async def ascore(self, **kwargs):
+            from types import SimpleNamespace
+
+            self.calls.append(kwargs["retrieved_contexts"])
+            return SimpleNamespace(value=0.95)
+
+    fake_metric = FakeMetric()
+    monkeypatch.setattr(
+        qa_runner,
+        "load_temp_model_settings",
+        lambda path: TempModelSettings(
+            api_keys=("temp-key-1",), base_url="http://temp-judge.invalid", model="synthetic-temp"
+        ),
+    )
+    monkeypatch.setattr(qa_runner, "RotatingAsyncOpenAI", lambda **kwargs: _FakeJudgeClient())
+    monkeypatch.setattr(
+        qa_runner,
+        "build_ragas_faithfulness_metric",
+        lambda **kwargs: fake_metric,
+    )
+    real_client = httpx.AsyncClient
+
+    def reject_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("TD-526 score-only must not make backend HTTP calls")
+
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(reject_request), **kwargs),
+    )
+    args = Namespace(
+        full=True,
+        score_only=True,
+        collected=str(source),
+        accounts_file=str(tmp_path / "must-not-be-read.json"),
+        base_url="http://backend.invalid",
+        reports_dir=str(tmp_path / "reports"),
+        no_faithfulness=False,
+        seed=42,
+        judge_repeats=5,
+        categories="kb_qa,citation",
+    )
+    assert await qa_runner._run(args) == 1
+    payload = json.loads(next((tmp_path / "reports").glob("*.json")).read_text(encoding="utf-8"))
+    diagnostics = payload["faithfulness_diagnostics"]
+    assert diagnostics["expected"] == 46
+    assert diagnostics["scored"] == 46
+    assert diagnostics["missing"] == 0
+    assert diagnostics["missing_reasons"] == {}
+    assert diagnostics["missing_ids"] == []
+    assert diagnostics["status_counts"] == {
+        "expected_no_citations": 4,
+        "scored": 42,
+    }
+    assert len(fake_metric.calls) == 42
+    assert all(
+        context.startswith("文档：") and "正文-" in context
+        for call in fake_metric.calls
+        for context in call
+    )
+    line = next(item for item in payload["lines"] if item["name"] == "faithfulness")
+    assert abs(line["value"] - ((42 * 0.95 + 4 * 1.0) / 46)) < 1e-9
+
+
+@pytest.mark.asyncio
+async def test_td526_backfill_contexts_cli_writes_new_file_and_keeps_original(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+
+    source = tmp_path / "collected.json"
+    save_collected(
+        {
+            "kb_qa-001": TurnResult(
+                answer="要点",
+                citations=[{"chunk_id": "ch1", "document": "甲办法", "section": "条件"}],
+                done={"stop_reason": "completed"},
+                latency_ms=5,
+            )
+        },
+        source,
+    )
+    original_bytes = source.read_bytes()
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(
+        json.dumps(
+            {
+                "kb_publisher": {
+                    "school_code": "S",
+                    "login_id": "publisher",
+                    "password": "p",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/auth/login":
+            return httpx.Response(200, json={"access_token": "tok"})
+        if request.method == "GET" and request.url.path == "/api/v1/school/kb/chunks/ch1":
+            return httpx.Response(200, json={"text_markdown": "回填正文"})
+        return httpx.Response(404)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    output = tmp_path / "backfilled.json"
+    args = Namespace(
+        judge_repeats=5,
+        backfill_contexts=True,
+        collected=str(source),
+        output=str(output),
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+    )
+    assert await qa_runner._run(args) == 0
+    assert source.read_bytes() == original_bytes
+    loaded = load_collected(output)
+    assert loaded["kb_qa-001"].citations[0]["context_text"] == "回填正文"
+    assert hashlib.sha256(output.read_bytes()).hexdigest() == qa_runner.save_collected(
+        loaded, tmp_path / "expected.json"
+    )
+
+
+@pytest.mark.asyncio
+async def test_td526_backfill_contexts_cli_failure_writes_nothing(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+
+    source = tmp_path / "collected.json"
+    save_collected(
+        {
+            "kb_qa-001": TurnResult(
+                answer="要点",
+                citations=[{"chunk_id": "ch1"}],
+                done={"stop_reason": "completed"},
+                latency_ms=5,
+            )
+        },
+        source,
+    )
+    original_bytes = source.read_bytes()
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(
+        json.dumps(
+            {
+                "kb_publisher": {
+                    "school_code": "S",
+                    "login_id": "publisher",
+                    "password": "p",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/api/v1/auth/login":
+            return httpx.Response(200, json={"access_token": "tok"})
+        return httpx.Response(404)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    output = tmp_path / "backfilled.json"
+    args = Namespace(
+        judge_repeats=5,
+        backfill_contexts=True,
+        collected=str(source),
+        output=str(output),
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+    )
+    assert await qa_runner._run(args) == 1
+    assert not output.exists()
+    assert source.read_bytes() == original_bytes
+    assert "上下文快照失败" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_td526_backfill_contexts_cli_refuses_overwrite_and_existing_output(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+
+    source = tmp_path / "collected.json"
+    source.write_text("{}", encoding="utf-8")
+    existing = tmp_path / "existing.json"
+    existing.write_text("keep", encoding="utf-8")
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("no HTTP before path checks")),
+    )
+
+    same = Namespace(
+        judge_repeats=5,
+        backfill_contexts=True,
+        collected=str(source),
+        output=str(source),
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+    )
+    assert await qa_runner._run(same) == 1
+    assert source.read_text(encoding="utf-8") == "{}"
+
+    collision = Namespace(
+        judge_repeats=5,
+        backfill_contexts=True,
+        collected=str(source),
+        output=str(existing),
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+    )
+    assert await qa_runner._run(collision) == 1
+    assert existing.read_text(encoding="utf-8") == "keep"
+    error = capsys.readouterr().err
+    assert "不能覆盖原 collected" in error
+    assert "已存在" in error
+
+
+@pytest.mark.asyncio
+async def test_td526_collect_only_backfills_context_snapshot_before_save(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from campus_elf_evals import qa_runner
+
+    root = Path(__file__).resolve().parents[1]
+    cases = load_cases(root / "cases")
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(
+        json.dumps({"campus_chat": {}, "kb_publisher": {}}), encoding="utf-8"
+    )
+    reports = tmp_path / "reports"
+    turns = _complete_turns(cases)
+    turns["kb_qa-001"].citations = [{"chunk_id": "ch1"}]
+
+    monkeypatch.setattr(qa_runner, "split_sample_kb", lambda text: [])
+    monkeypatch.setattr(qa_runner, "seed_kb", lambda *args, **kwargs: _async_value([]))
+    monkeypatch.setattr(
+        qa_runner,
+        "TokenRefresher",
+        lambda *args, **kwargs: SimpleNamespace(get=lambda: _async_value("token")),
+    )
+
+    async def fake_fetch_chunk_text(*args, **kwargs) -> str:
+        return "收集块正文"
+
+    monkeypatch.setattr(qa_runner, "fetch_chunk_text", fake_fetch_chunk_text)
+
+    async def fake_collect(*args, **kwargs):
+        return turns
+
+    monkeypatch.setattr(qa_runner, "collect_all", fake_collect)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("collect-only 不应读取评分配置或写评分报告")
+
+    monkeypatch.setattr(qa_runner, "load_temp_model_settings", forbidden)
+    monkeypatch.setattr(qa_runner, "write_reports", forbidden)
+
+    args = Namespace(
+        full=True,
+        score_only=False,
+        collect_only=True,
+        collected=None,
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+        reports_dir=str(reports),
+        no_faithfulness=True,
+        seed=42,
+        judge_repeats=5,
+        concurrency=1,
+    )
+    assert await qa_runner._run(args) == 0
+    paths = list(reports.glob("collected-*.json"))
+    assert len(paths) == 1
+    loaded = load_collected(paths[0])
+    assert loaded["kb_qa-001"].citations[0]["context_text"] == "收集块正文"
+
+
+def test_td526_save_collected_atomic_failure_preserves_existing_output(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from campus_elf_evals import qa_runner
+
+    output = tmp_path / "collected.json"
+    output.write_bytes(b"old")
+    monkeypatch.setattr(
+        qa_runner.os,
+        "replace",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("replace failed")),
+    )
+    with pytest.raises(OSError, match="replace failed"):
+        save_collected(
+            {"kb_qa-001": TurnResult(answer="a", citations=[], latency_ms=1)}, output
+        )
+    assert output.read_bytes() == b"old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["collected.json"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "conflict", ["score_only", "collect_only", "full", "categories"]
+)
+async def test_td526_backfill_contexts_cli_rejects_conflicting_flags(
+    tmp_path: Path, monkeypatch, capsys, conflict: str
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+
+    source = tmp_path / "source.json"
+    source.write_text("{}", encoding="utf-8")
+    output = tmp_path / "backfilled.json"
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("no HTTP before conflicts")),
+    )
+    fields: dict = {
+        "judge_repeats": 5,
+        "backfill_contexts": True,
+        "collected": str(source),
+        "output": str(output),
+        "accounts_file": str(tmp_path / "accounts.json"),
+        "base_url": "http://backend.invalid",
+    }
+    fields[conflict] = "kb_qa,citation" if conflict == "categories" else True
+    assert await qa_runner._run(Namespace(**fields)) == 1
+    assert not output.exists()
+    assert "不能与" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_td526_collect_only_backfill_failure_returns_one_without_saving(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    from argparse import Namespace
+    from types import SimpleNamespace
+
+    from campus_elf_evals import qa_runner
+
+    root = Path(__file__).resolve().parents[1]
+    cases = load_cases(root / "cases")
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(
+        json.dumps({"campus_chat": {}, "kb_publisher": {}}), encoding="utf-8"
+    )
+    reports = tmp_path / "reports"
+    turns = _complete_turns(cases)
+    turns["kb_qa-001"].citations = [{"chunk_id": "ch1"}]
+
+    monkeypatch.setattr(qa_runner, "split_sample_kb", lambda text: [])
+    monkeypatch.setattr(qa_runner, "seed_kb", lambda *args, **kwargs: _async_value([]))
+    monkeypatch.setattr(
+        qa_runner,
+        "TokenRefresher",
+        lambda *args, **kwargs: SimpleNamespace(get=lambda: _async_value("token")),
+    )
+
+    async def failing_fetch_chunk_text(*args, **kwargs) -> str:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(qa_runner, "fetch_chunk_text", failing_fetch_chunk_text)
+
+    async def fake_collect(*args, **kwargs):
+        return turns
+
+    monkeypatch.setattr(qa_runner, "collect_all", fake_collect)
+
+    args = Namespace(
+        full=True,
+        score_only=False,
+        collect_only=True,
+        collected=None,
+        accounts_file=str(accounts),
+        base_url="http://backend.invalid",
+        reports_dir=str(reports),
+        no_faithfulness=True,
+        seed=42,
+        judge_repeats=5,
+        concurrency=1,
+    )
+    assert await qa_runner._run(args) == 1
+    assert list(reports.glob("collected-*.json")) == []
+    assert "上下文快照失败" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_td526_score_only_legacy_collected_reports_context_unavailable(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from argparse import Namespace
+
+    from campus_elf_evals import qa_runner
+    from campus_elf_evals.qa_cases import FAITHFULNESS_CATEGORIES, parse_anchor
+    from campus_elf_evals.temp_model import TempModelSettings
+
+    root = Path(__file__).resolve().parents[1]
+    cases = [c for c in load_cases(root / "cases") if c.category in FAITHFULNESS_CATEGORIES]
+    assert len(cases) == 46
+    turns: dict[str, TurnResult] = {}
+    for index, case in enumerate(cases):
+        if not case.expected_citations:
+            turns[case.id] = TurnResult(
+                answer="暂时没有这方面的信息。", done={"stop_reason": "FINAL_ANSWER"}
+            )
+            continue
+        document, section = parse_anchor(case.expected_citations[0])
+        turns[case.id] = TurnResult(
+            answer="要点",
+            citations=[
+                {
+                    "index": 1,
+                    "chunk_id": f"legacy-{index}",
+                    "document": document,
+                    "page": None,
+                    "section": section,
+                }
+            ],
+            done={"stop_reason": "FINAL_ANSWER"},
+        )
+    source = tmp_path / "legacy-collected.json"
+    save_collected(turns, source)
+
+    class FakeMetric:
+        def __init__(self) -> None:
+            self.calls: list[list[str]] = []
+
+        async def ascore(self, **kwargs):
+            self.calls.append(kwargs["retrieved_contexts"])
+            return 0.95
+
+    fake_metric = FakeMetric()
+    monkeypatch.setattr(
+        qa_runner,
+        "load_temp_model_settings",
+        lambda path: TempModelSettings(
+            api_keys=("temp-key-1",), base_url="http://temp-judge.invalid", model="synthetic-temp"
+        ),
+    )
+    monkeypatch.setattr(qa_runner, "RotatingAsyncOpenAI", lambda **kwargs: _FakeJudgeClient())
+    monkeypatch.setattr(
+        qa_runner, "build_ragas_faithfulness_metric", lambda **kwargs: fake_metric
+    )
+    real_client = httpx.AsyncClient
+
+    def reject_request(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("TD-526 score-only legacy must not make backend HTTP calls")
+
+    monkeypatch.setattr(
+        qa_runner.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(reject_request), **kwargs),
+    )
+    args = Namespace(
+        full=True,
+        score_only=True,
+        collected=str(source),
+        accounts_file=str(tmp_path / "must-not-be-read.json"),
+        base_url="http://backend.invalid",
+        reports_dir=str(tmp_path / "reports"),
+        no_faithfulness=False,
+        seed=42,
+        judge_repeats=5,
+        categories="kb_qa,citation",
+    )
+    assert await qa_runner._run(args) == 1
+    payload = json.loads(next((tmp_path / "reports").glob("*.json")).read_text(encoding="utf-8"))
+    diagnostics = payload["faithfulness_diagnostics"]
+    assert diagnostics["expected"] == 46
+    assert diagnostics["scored"] == 4
+    assert diagnostics["missing"] == 42
+    assert diagnostics["missing_reasons"] == {"context_unavailable": 42}
+    assert diagnostics["status_counts"] == {
+        "context_unavailable": 42,
+        "expected_no_citations": 4,
+    }
+    assert fake_metric.calls == []
+    cited_rows = [
+        row
+        for row in payload["cases"]
+        if row["id"] in turns and turns[row["id"]].citations
+    ]
+    assert len(cited_rows) == 42
+    assert all(
+        row["faithfulness"] is None
+        and row["faithfulness_status"] == "context_unavailable"
+        and row["faithfulness_attempts"] == 1
+        for row in cited_rows
+    )

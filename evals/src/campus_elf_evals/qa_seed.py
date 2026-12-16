@@ -277,4 +277,7 @@ async def fetch_chunk_text(
         f"/school/kb/chunks/{chunk_id}",
         step="分块详情", expect=(200,),
     )
-    return str(detail["text_markdown"])
+    text = detail.get("text_markdown")
+    if type(text) is not str or not text.strip():
+        raise SeedError("分块详情缺少有效 text_markdown")
+    return text
