@@ -760,6 +760,90 @@ async def test_citation_fail_open_when_checker_result_is_malformed() -> None:
 
 
 @pytest.mark.asyncio
+async def test_placeholder_contact_sanitized_in_prompt_and_output() -> None:
+    """TD-538：证据副本先净化，最终正文再兜底；引用保留、原证据对象不变。"""
+
+    raw_evidence = "紧急情况可拨打校心理援助热线（示例：0000-0000000）。"
+    item = evidence("c1", raw_evidence, title="心理咨询预约")
+    retriever = StubRetriever(evidence=[item])
+    fake = FakeLlm(
+        stream_scripts=[[
+            LlmStreamEvent(
+                kind="delta",
+                text_delta="紧急情况可以拨打校心理援助热线（示例号码：0000-0000000）[1]。",
+            ),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+    guard_sink = CaptureGuardSink()
+    checker = StubRefChecker()
+    loop, _sink = _build_loop_with(
+        fake, retriever, ref_checker=checker, guard_sink=guard_sink,
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="心理中心紧急电话",
+    ))
+
+    prompt = fake.requests[-1].messages[-1].content
+    assert "0000-0000000" not in prompt
+    assert "具体号码请以学校官方公布为准" in prompt
+    assert item.text == raw_evidence
+
+    final_text = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert final_text == (
+        "紧急情况可以拨打校心理援助热线（具体号码请以学校官方公布为准）[1]。"
+    )
+    assert "0000-0000000" not in final_text
+    assert checker.checked[-1] == final_text
+    citations = [e.payload for e in events if e.type.value == "citation"]
+    assert [c["index"] for c in citations] == [1]
+    assert citations[0]["chunk_id"] == "c1"
+
+    rules = [r.rule for event in guard_sink.events for r in event["results"]]
+    assert "output.placeholder_contact" in rules
+    result = next(
+        r for event in guard_sink.events for r in event["results"]
+        if r.rule == "output.placeholder_contact"
+    )
+    assert result.action == "redact"
+    assert result.severity == "medium"
+    assert "0000" not in result.reason
+
+
+@pytest.mark.asyncio
+async def test_placeholder_contact_sanitized_when_checker_fails_open() -> None:
+    """checker 故障 fail-open 时仍保留引用并净化占位号码。"""
+
+    retriever = StubRetriever(
+        evidence=[evidence("c1", "紧急情况可拨打校心理援助热线（示例：0000-0000000）。")],
+    )
+    fake = FakeLlm(
+        stream_scripts=[[
+            LlmStreamEvent(
+                kind="delta",
+                text_delta="紧急情况可以拨打校心理援助热线（示例：0000-0000000）[1]。",
+            ),
+            LlmStreamEvent(kind="finish", finish_reason="stop"),
+        ]],
+    )
+    guard_sink = CaptureGuardSink()
+    loop, _sink = _build_loop_with(
+        fake, retriever, ref_checker=StubRefChecker(fail=True), guard_sink=guard_sink,
+    )
+    events = await collect(loop.run(
+        tenant_id=uuid4(), user_id=uuid4(), turn_id=uuid4(), message="心理中心紧急电话",
+    ))
+    final_text = "".join(e.payload["text"] for e in events if e.type.value == "delta")
+    assert "0000-0000000" not in final_text
+    assert "具体号码请以学校官方公布为准" in final_text
+    assert [e.payload["index"] for e in events if e.type.value == "citation"] == [1]
+    assert any(
+        r.rule == "output.placeholder_contact"
+        for event in guard_sink.events for r in event["results"]
+    )
+
+
+@pytest.mark.asyncio
 async def test_citation_zero_refs_emits_no_citation() -> None:
     """正文零引用（A2 头条行为）→ 零 citation 事件（绝不回退全量证据）。"""
 

@@ -1177,3 +1177,57 @@ async def test_observations_for_unbound_fact() -> None:
     attrs = spans[0][1]
     assert attrs["bound_count"] == 0
     assert attrs["unbound_fact_count"] == 1
+
+
+# ---- TD-538：示例/占位联系方式 ----
+
+
+@pytest.mark.asyncio
+async def test_finalize_sanitizes_placeholder_contact_without_checker() -> None:
+    """checker=None 时也净化占位号码，保留引用并产生脱敏 guard 事件。"""
+
+    answer = "紧急情况可以拨打校心理援助热线（示例号码：0000-0000000）[1]。"
+    evidence = [ev("c1", "紧急情况可拨打校心理援助热线（示例：0000-0000000）。")]
+    outcome = await finalize_kb_answer(answer, evidence, checker=None)
+    assert outcome.text == "紧急情况可以拨打校心理援助热线（具体号码请以学校官方公布为准）[1]。"
+    assert outcome.kept_indices == [1]
+    assert outcome.placeholder_redactions == 1
+
+    guards, spans = build_finalize_observations(
+        outcome, answer_text=answer, evidence=evidence, min_similarity=None,
+    )
+    assert [guard.rule for guard in guards] == ["output.placeholder_contact"]
+    assert guards[0].action == "redact"
+    assert guards[0].severity == "medium"
+    assert "0000" not in guards[0].reason
+    assert "1 处" in guards[0].reason
+    assert spans == []
+
+
+@pytest.mark.asyncio
+async def test_finalize_semantic_check_sees_sanitized_placeholder_text() -> None:
+    """引用定稿在净化后的正文上走 checker，原证据对象不被改写。"""
+
+    answer = "紧急情况可以拨打校心理援助热线（示例号码：0000-0000000）[1]。"
+    raw_evidence = "紧急情况可拨打校心理援助热线（示例：0000-0000000）。"
+    evidence = [ev("c1", raw_evidence)]
+    checker = StubChecker()
+    outcome = await finalize_kb_answer(answer, evidence, checker=checker)
+    assert outcome.text == "紧急情况可以拨打校心理援助热线（具体号码请以学校官方公布为准）[1]。"
+    assert outcome.kept_indices == [1]
+    assert outcome.placeholder_redactions == 1
+    assert checker.check_calls == [outcome.text]
+    assert evidence[0].text == raw_evidence
+
+
+@pytest.mark.asyncio
+async def test_failopen_still_sanitizes_placeholder_contact() -> None:
+    """checker 异常 fail-open 时只保留可解析引用，但占位号码仍必须净化。"""
+
+    answer = "紧急情况可以拨打校心理援助热线（示例：0000-0000000）[1]。"
+    evidence = [ev("c1", "紧急情况可拨打校心理援助热线（示例：0000-0000000）。")]
+    outcome = await finalize_with_failopen(answer, evidence, checker=_RaisingChecker())
+    assert outcome.text == "紧急情况可以拨打校心理援助热线（具体号码请以学校官方公布为准）[1]。"
+    assert outcome.kept_indices == [1]
+    assert outcome.placeholder_redactions == 1
+    assert "0000-0000000" not in outcome.text

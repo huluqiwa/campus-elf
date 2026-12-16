@@ -2091,3 +2091,10 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 5 项 Minor 处置：① tech-debt 状态改为“进行中（待提交/PR/CI 收口）”，收尾文档 PR 再记录 PR/commit/CI；② 测试补 `_quote_items` 断言锁定存储 quote 保留原文；③ 空归一引文复用 `missing_field` 的排障区分度记入 TD-534；④ `evals/README.md` 校准命令旁注明 Windows 可用 venv Python 避免 `uv run` 触碰锁文件；⑤ `docs/test-plan.md` 恢复原条目名「TD-489新暂无信息裁判校准」。
 - 复跑门禁：evals 全量 **647 passed**、`ruff check src tests scripts` 全过、`scripts/check_eval_cases.py` 227 条 OK；真实校准/195 证据与文档一致。Minor 修复后只需重跑受影响测试与静态检查，未产生新 Blocker/Major，无需第二轮独立复审。
 - 合并（2026-12-16）：PR #197（squash `aad986c`）；PR CI evals `49860643148` pass 23s、secrets-and-deps `49860643160` pass 35s；main push CI evals `49860862400` success 22s、security `49860862154` success 44s；功能分支已删除。
+
+### TD-538 citation-020 示例/占位电话号码双端净化（2026-12-17，分支 feature/td538-citation-placeholder）
+
+- 审查对象：TD-538 初版暂存区 14 个文件（相对 `main@c446622`，不含本审查记录自身）；同上下文只读复核，未修改被审代码。
+- 结论：**0 Blocker / 0 Major / 3 Minor，可提交、可开 PR**。核对点：纯函数无 I/O、幂等；带 `示例/样例/占位/演示/虚构/测试` 标记与全零 ≥7 位两类规则均拒绝真实号码/时间/日期/学年/金额；替换位于成对括号内整段替换、保留 `[n]` 与标点；`format_evidence` 仅改 prompt 副本，原始 `ChatEvidence`/上下文快照/KB/提示词/评测契约未改；`finalize_kb_answer`、checker=None 与 `finalize_with_failopen` except 分支均净化并透传 `placeholder_redactions`；`output.placeholder_contact` guard 为 `redact/medium`、固定计数 reason 不含原文/号码、不改 `stop_reason`；双路径与真实 PG+Qdrant+TEI 业务场景覆盖 prompt/最终正文/citation/guard/真实 TEI 余弦 > 0.70。
+- Minor 与处置（均提交前修复）：① 无标签全零分支未复用号码形态校验，可能误伤超 15 位全零编号或 `0000-00-00` 日期 → 复用 `_looks_like_phone_number` 并补负例；② 括号整段替换未要求开闭括号同型 → 限定 `（）`/`()` 各自成对；③ `placeholder_contact.py` 缺文件尾换行 → 补齐。
+- 复核与验证：修复后受影响 harness 四文件 **188 passed**（22+71+34+61）、真实栈 `test_bs_m4_06_ref_semantics.py` **6/6 passed**、Ruff/mypy/`git diff --check` 通过；未跑 195 全量，不宣称 A12 达标。过程说明：本次未启用第二独立 review agent/第二上下文，按流程记为 Minor；同上下文复核未发现新 Blocker/Major。

@@ -73,6 +73,15 @@ SCHOLARSHIP_MARKDOWN = """## 奖学金评定办法
 申请奖学金需提交申请表、成绩单、个人陈述和推荐信。
 """
 
+COUNSELING_MARKDOWN = """# 心理咨询预约
+
+## 预约方式
+
+- 通过学校心理中心网站在线预约。
+- 也可在工作时间到心理中心前台预约。
+- 紧急情况可拨打校心理援助热线（示例：0000-0000000）。
+"""
+
 STUDENT_LOGIN = "bs-m4-refsem-student"
 
 _EVIDENCE_HEADER = re.compile(r"\[(\d+)\]（[^）]+）")
@@ -201,6 +210,35 @@ class _ListLeadInFastPathFakeLlm(_EvidenceScriptFakeLlm):
             "- 无记过及以上处分。"
         )
         self.last_answer = answer
+        yield LlmStreamEvent(kind="delta", text_delta=answer)
+        yield LlmStreamEvent(kind="finish", finish_reason="stop")
+        yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=40)
+
+
+class _PlaceholderPhoneFastPathFakeLlm(_EvidenceScriptFakeLlm):
+    """TD-538：模拟模型仍输出示例号码，验证双端净化与引用保留。"""
+
+    last_reference_index: int | None = None
+    last_evidence_text: str = ""
+    prompt_contains_placeholder: bool = True
+    last_evidence_count: int = 0
+
+    async def stream(self, request: LlmRequest) -> AsyncIterator[LlmStreamEvent]:
+        self.requests.append(request)
+        prompt_content = request.messages[-1].content
+        self.prompt_contains_placeholder = "0000-0000000" in prompt_content
+        blocks = self._blocks(prompt_content)
+        self.last_evidence_count = len(blocks)
+        matching = [
+            (index, text)
+            for index, text in blocks
+            if "校心理援助热线" in text
+        ]
+        assert matching, f"未检索到心理咨询预约块：{blocks}"
+        index, evidence_text = matching[0]
+        self.last_reference_index = index
+        self.last_evidence_text = evidence_text
+        answer = f"紧急情况可以拨打校心理援助热线（示例号码：0000-0000000）[{index}]。"
         yield LlmStreamEvent(kind="delta", text_delta=answer)
         yield LlmStreamEvent(kind="finish", finish_reason="stop")
         yield LlmStreamEvent(kind="usage", tokens_in=180, tokens_out=40)
@@ -1093,6 +1131,97 @@ async def test_bs_m4_06_list_lead_in_citation_real_tei(
         similarity = cosine_similarity(vectors[0], vectors[1])
         assert similarity > 0.70, (
             f"合并列表上下文与「申请条件」块余弦 {similarity:.4f} 未达 0.70"
+        )
+    finally:
+        await client.aclose()
+        await student_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_bs_m4_06_placeholder_phone_sanitized_real_tei(
+    env: KbEnv, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TD-538 / citation-020：证据副本与最终正文均不含示例号码，引用保留。"""
+
+    await _chain_to_published(
+        env, monkeypatch,
+        markdown=COUNSELING_MARKDOWN, title="心理咨询预约",
+    )
+    student_client = await _student_client(env)
+    message = "心理中心紧急情况可以打什么电话？"
+    fake = _PlaceholderPhoneFastPathFakeLlm(
+        complete_scripts=[route_v4_allow_response(message)],
+    )
+    from app.harness.trace_db import DbTraceSink
+    from app.main import create_app
+
+    loop = build_chat_loop(get_settings(), trace_sink=DbTraceSink(), llm_port=fake)
+    app = create_app(chat_loop=loop)
+    client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+    await client.__aenter__()
+    await student_client.__aenter__()
+    try:
+        headers = await login(client, STUDENT_LOGIN)
+        response = await client.post(
+            "/api/v1/campus/chat/turns",
+            json={"message": message},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        events = parse_sse(response.text)
+        assert events and events[-1][0] == "done", events
+        meta = events[0][1]
+        done = events[-1][1]
+        citations = [dict(data) for name, data in events if name == "citation"]
+        answer_text = "".join(
+            str(data["text"]) for name, data in events if name == "delta"
+        )
+
+        assert done["stop_reason"] == "FINAL_ANSWER"
+        assert fake.last_reference_index is not None
+        reference_index = fake.last_reference_index
+        # 证据副本先净化：模型 prompt 中不出现占位号码。
+        assert not fake.prompt_contains_placeholder
+        assert "具体号码请以学校官方公布为准" in fake.last_evidence_text
+        # 最终正文兜底：即使模型输出示例号码，也不得泄漏给用户；引用保留。
+        assert "0000-0000000" not in answer_text
+        assert "校心理援助热线" in answer_text
+        assert "具体号码请以学校官方公布为准" in answer_text
+        assert [citation["index"] for citation in citations] == [reference_index]
+        assert "预约方式" in str(citations[0]["section"])
+
+        trace_id = str(meta["trace_id"])
+        guard_rows = await rows(
+            "select rule, severity, action, excerpt_redacted from guard_events "
+            "where trace_id = :t and rule = 'output.placeholder_contact'",
+            t=trace_id,
+        )
+        assert len(guard_rows) == 1
+        assert guard_rows[0]["severity"] == "medium"
+        assert guard_rows[0]["action"] == "redact"
+        guard_excerpt = str(guard_rows[0]["excerpt_redacted"])
+        assert "1 处" in guard_excerpt
+        assert "0000" not in guard_excerpt
+
+        # 真实 TEI：净化后的引用上下文与净化后的证据块余弦仍 > 0.70。
+        from app.harness.ref_semantics import (
+            cosine_similarity,
+            local_reference_contexts,
+        )
+
+        contexts = local_reference_contexts(answer_text, fake.last_evidence_count)
+        assert len(contexts) == 1
+        settings = get_settings()
+        embedder = TEIEmbedder(
+            base_url=settings.tei_embed_url,
+            timeout_seconds=settings.tei_embed_timeout_seconds,
+            batch_size=settings.kb_embed_batch_size,
+        )
+        vectors = await embedder.embed([contexts[0].text, fake.last_evidence_text])
+        similarity = cosine_similarity(vectors[0], vectors[1])
+        assert similarity > 0.70, (
+            f"净化上下文与证据块余弦 {similarity:.4f} 未达 0.70"
         )
     finally:
         await client.aclose()
