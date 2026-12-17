@@ -394,13 +394,17 @@ async def test_knowledge_only_plan_cannot_open_navigation_through_think() -> Non
     assert not any(e.type.value == "citation" and e.payload.get("document") == "业务入口" for e in events)
 
 
-@pytest.mark.parametrize("target,answer,success", [
-    ("请假", "请假入口是 /leave。[1]", True),
-    ("不存在的入口", "暂时没有这方面的信息。", False),
+@pytest.mark.parametrize("target,error_code", [
+    ("请假", "NAVIGATE_TARGET_UNAVAILABLE"),
+    ("课表", "NAVIGATE_TARGET_UNAVAILABLE"),
+    ("成绩", "NAVIGATE_TARGET_UNAVAILABLE"),
+    ("不存在的入口", "NAVIGATE_TARGET_UNKNOWN"),
 ])
-async def test_navigation_uses_actual_executor(target: str, answer: str, success: bool) -> None:
+async def test_navigation_uses_actual_executor_fails_closed(target: str, error_code: str) -> None:
+    """TD-496：导航执行器仍按计划调用，但未上线/未知入口失败且不得形成引用。"""
+
     items = [intent("查看业务入口", "operation", "campus.navigate", "navigate")]
-    obj, _, answer_llm, _ = assembled(items, answer=answer)
+    obj, _, answer_llm, sink = assembled(items)
     answer_llm._complete_scripts = [LlmResponse(text="", tool_calls=[{
         "id": "navigate", "type": "function", "function": {
             "name": "campus.navigate", "arguments": json.dumps({"target": target}),
@@ -409,8 +413,15 @@ async def test_navigation_uses_actual_executor(target: str, answer: str, success
     events = await run_turn(obj, items)
     assert {spec["function"]["name"] for spec in answer_llm.requests[0].tool_specs} == {"campus.navigate"}
     result = next(e for e in events if e.type.value == "tool_result")
-    assert (result.payload["status"] == "ok") is success
-    assert any(e.type.value == "citation" for e in events) is success
+    assert result.payload["status"] == "error"
+    assert not any(e.type.value == "citation" for e in events)
+    assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    assert any(
+        span.span_type == "tool"
+        and span.name == "campus.navigate"
+        and span.attributes.get("error_code") == error_code
+        for span in sink.spans
+    )
 
 
 async def test_unauthorized_navigation_is_not_a_valid_candidate() -> None:

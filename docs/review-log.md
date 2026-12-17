@@ -2106,3 +2106,10 @@ TD-501独立实施审查：0 Blocker / 0 Major / 0 Minor，PASS。只读核对�
 - 结论：**0 Blocker / 0 Major / 0 Minor**。仅 Vite 7.3.7→7.3.8（修复 GHSA-p4f5-76q4-ffq7，critical），`specifier` 由 `^7.0.0` 收紧为 `^7.3.8`，无其它依赖漂移或 package.json 排序噪声。
 - 验证：`pnpm install --frozen-lockfile`、`pnpm audit --audit-level high`（3 moderate 低于 high 门槛，exit 0）、`pnpm build`（admin/campus 用 vite v7.3.8 均成功）；PR CI frontend pass 50s、e2e pass 3m43s、secrets-and-deps pass 33s；main push frontend `49879401729` success、security `49879401192` success。
 - 合并（2026-12-17）：PR #200（squash `13ef390`）；功能分支与仓库内临时工作树 `.git/wip/vite-audit` 已清理。
+
+### TD-496 leave_navigation-011 未上线导航入口收口（2026-12-17，分支 fix/td-496-navigation-availability）
+
+- 审查对象：暂存区 11 个文件（相对 `main@a4a2c96`，不含本审查记录自身）；同上下文只读复核，未修改被审代码。
+- 结论：**0 Blocker / 0 Major / 1 Minor，可提交、可开 PR**。核对点：`_DECLARED_NAV_ENTRIES` 仅作内部规划元数据，`_AVAILABLE_NAV_ENTRIES` 在 M4 为空；`请假`/`课表`/`成绩` 返回 `NAVIGATE_TARGET_UNAVAILABLE`、未知目标保持 `NAVIGATE_TARGET_UNKNOWN`，全部 `ok=False` 且无 `data`（不泄露 route/label）；`ToolSpec.supported_results`/权限码 `campus.nav` 与只读边界不变，仅公开描述如实收窄；失败时 `react_loop.navigate_evidence` 与 `merge_evidence` 不可达，不产生 `nav:` 证据/业务入口 citation，导航单意图走既有 `暂时没有这方面的信息。`/`CAPABILITY_FALLBACK`，多意图 KB 回答与真实引用保留；新增前端路由同源契约测试（M4 空集合通过，未来启用需对真实 `path:`）。业务场景构建侧改用真实 `TEIEmbedder` 修复 TD-516 的证据顺序敏感性（与聊天检索同源，固定 `[1]`差旅/`[2]`招待），未改生产检索/阈值；未改 `evals/`、旧报告、评测契约/分母，文档未宣称 `leave_navigation-011` 转绿或 A12/M4 达标；TD-542/TD-543/TD-516 台账已登记。
+- 验证：`tests/harness` 全量 **1269 passed / 24.56s**；真实 PG+Qdrant+TEI 业务场景 `test_bs_m4_03_react.py` **2 passed / 43.60s**；Ruff（app/tests/scripts/alembic）通过；mypy app/tests **370 files**、scripts **6 files** 通过；`alembic check`（测试库连接）无新迁移；`git diff --check` 通过。本地 `.venv` 无 bandit，交由 PR security CI 覆盖。
+- Minor：本次未启用独立第二 review agent/第二上下文，按流程记 Minor（不宣称独立审查 PASS）；同上下文复核未发现 Blocker/Major。合并与 PR/CI 记录待收尾文档回写。
