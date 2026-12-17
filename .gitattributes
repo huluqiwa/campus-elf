@@ -14,3 +14,5 @@ docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.md -text
 evals/fixtures/td489_v7_contrasts_v6.json -text
 # TD-542 校准 fixture v7 同样为字节级身份证据，禁止 eol 转换
 evals/fixtures/td489_v7_contrasts_v7.json -text
+# TD-544 校准 fixture v8 同样为字节级身份证据，禁止 eol 转换
+evals/fixtures/td489_v8_contrasts_v8.json -text

@@ -1,5 +1,13 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-544 裁判“不当追加”口径澄清与 TD-489 v8（2026-12-17，分支 `fix/td-544-judge-addition-boundary`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，不复用实现上下文；未修改文件。
+- 范围：`semantic_v10.md`（v9 字节冻结）、`eval_contract.py` 模板绑定、`td489_v8_contrasts_v8.json`（33 行与 v7 一致，仅源清单/版本更新）、`td489_calibration.py` 与测试、`.gitattributes`、简报与 README/handoff/test-plan/tech-debt；不改 cases、金标、阈值/分母、旧报告或产品代码。
+- 预检证据：evals 全量 **650 passed**（首轮审查时）/ **652 passed**（补身份负例测试后）、Ruff 通过、check_eval_cases 227 通过；v8 真实校准 **33/33 PASS、165/165 逻辑调用与成功解析、五轮签名一致、结构回放通过**，报告 `evals/reports/td489-td544-v8-20261217.json`；未真实重收 195，不宣称 A12/M4 达标。
+- 结论：**0 Blocker / 0 Major / 6 Minor — PASS**。独立审查确认：v10 只做通用口径澄清、未写死 fixture 行/种子事实，反面约束保留；v9 字节未改、v8 与 v7 行数据逐字节一致、v4–v7 保留、19 个源哈希与磁盘一致；`template_for` 仅 v3 切 v10、legacy 仍 v2；报告身份/结果/红线（4 条期望红线均命中）/结构回放核对一致；文档数字无冲突。
+- Minor 修复：补旧模板/旧 fixture 身份拒绝负例测试；简报改“红线命中与冻结预期一致”并注明 CRLF fixture 的 `git diff --staged --check` 提示与 v6/v7 同类；清理 `evals/README.md` 重复措辞并补 TD-544 简报引用；本记录回填结论；`tech-debt.md` TD-544 状态保持待 PR/合并后回填。
+
 ### TD-542 评测种子与 TD-489 v7 fixture（2026-12-17，分支 `test/TD-542-leave-seed-fixture-v7`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，不复用实现上下文；未修改文件。
