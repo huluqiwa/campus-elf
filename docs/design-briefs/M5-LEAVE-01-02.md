@@ -204,4 +204,5 @@
 - 本地静态门禁：`ruff check app tests scripts alembic` 通过；`mypy app tests` 379 文件通过；bandit app/alembic 通过；`alembic check` 无漂移；迁移 `downgrade a7b8c9d0e1f2 → upgrade head` 回环通过。
 - 独立复审第 2 轮（2026-12-18）：**0 Blocker / 0 Major / 4 Minor，通过**。4 Minor 全部处置：入口门禁改 `ensure_any_permission` 并统一拒绝审计动作（通用 `school.approval.denied`，LEAVE 保留 `school.leave.approval.denied`）；TD-550 扩围为 approve/reject/cancel 跨类型 404/403 差异；两个拒绝审计 helper 加 `flushed` 标志避免失败指标重复计数；迁移/模型补 `ck_leave_requests_days_max` 并补未分班清空快照集成用例。修复后上述 65+39 测试与静态门禁/迁移回环全通过。
 - 文档回写：`docs/design.md` §4.5/§5.10、`docs/handoff.md` §1、`README.md`、`docs/test-plan.md` BS-27、`docs/tech-debt.md` TD-547..TD-550、`docs/review-log.md`。
+- PR #208 CI 全绿（backend `50135193879` 40m31s / 2631 passed + 52 skipped、关键包覆盖率全过；secrets-and-deps `50135193875` 39s；`.gitleaks.toml` 精确放行测试幂等键假值），待合并。
 - 差异说明：`approval_actions` 额外新增可空 `idempotency_key` 以支持审批动作幂等重放与同键异载荷 409；幂等键在业务表落键+请求指纹，不新建全局幂等表（D6-A 允许）。

@@ -18,6 +18,7 @@
   - 复审 m3 指标重复计数：两个拒绝审计 helper 增加 `flushed` 标志，仅 `append_audit` 已成功 flush 后提交失败才补记 `record_audit_write_failure`，避免一次失败重复计数。
   - 复审 m4 纵深与用例：迁移与模型新增 `ck_leave_requests_days_max`（`days IS NULL OR days <= 366`）；新增 `test_update_draft_clears_stale_class_snapshot_when_unassigned`（学生变为未分班后 PATCH 清空旧班级快照并提交 422 `LEAVE_CLASS_NOT_ASSIGNED`）。
 - 第 2 轮修复后最终验证：请假集成 **13 passed** + 请假业务 **2 passed** + 审批职责分离/状态机/守卫/路由清单/SoD 单测（组内共 **65 passed**）；KB 审批集成/业务 + RLS 覆盖/隔离 **39 passed**；`ruff`、`mypy`（379 文件）、`bandit`、`alembic check` 通过；迁移 `downgrade a7b8c9d0e1f2 → upgrade head` 回环通过。**最终结论：0 Blocker / 0 Major，可提交并开 PR。**
+- PR #208 CI（2026-12-18）：backend run `50135193879` pass 40m31s（2631 passed / 52 skipped；关键包覆盖率全过：app/rbac 80.00%、app/auth 82.42%、app/tenant 81.25%、app/audit 66.67%）；secrets-and-deps run `50135193875` pass 39s。gitleaks 曾把业务测试幂等键字面量误报为 generic-api-key（全历史扫描），现行代码改为拼接并在 `.gitleaks.toml` 按精确字符串放行后通过。PR 待合并。
 
 ### TD-544 裁判“不当追加”口径澄清与 TD-489 v8（2026-12-17，分支 `fix/td-544-judge-addition-boundary`）
 
