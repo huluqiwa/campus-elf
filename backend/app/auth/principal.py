@@ -351,6 +351,60 @@ async def get_optional_principal(
 OptionalPrincipal = Annotated[Principal | None, Depends(get_optional_principal)]
 
 
+async def ensure_permission(
+    principal: Principal, code: str, request: Request, *, realm: Realm = "tenant"
+) -> None:
+    """命令式权限检查（供按审批类型动态分发等场景复用同一拒绝审计口径）。
+
+    与 `require_permission` 依赖检查保持同一行为：realm 不符或缺少权限码时，
+    记录 `auth.permission.denied` 审计（best-effort）并抛出 403。
+    """
+
+    if principal.realm != realm:
+        await _audit_denied(principal, code, request, reason="realm_mismatch")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="当前身份不允许访问该接口",
+        )
+    if not principal.has_permission(code):
+        await _audit_denied(principal, code, request, reason="missing_permission")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"缺少权限：{code}",
+        )
+
+
+async def ensure_any_permission(
+    principal: Principal,
+    codes: Sequence[str],
+    request: Request,
+    *,
+    realm: Realm = "tenant",
+) -> None:
+    """命令式"任一权限码"检查（用于按审批类型动态分发前的入口门禁）。
+
+    与 `ensure_permission` 同一拒绝审计口径；拒绝时把候选码以 `|` 连接作为
+    `resource_id`，表明需要其中任意一个权限。
+    """
+
+    candidates = tuple(codes)
+    if not candidates:
+        raise ValueError("codes 不能为空")
+    audit_code = "|".join(candidates)
+    if principal.realm != realm:
+        await _audit_denied(principal, audit_code, request, reason="realm_mismatch")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="当前身份不允许访问该接口",
+        )
+    if not any(principal.has_permission(code) for code in candidates):
+        await _audit_denied(principal, audit_code, request, reason="missing_permission")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"缺少权限：{' 或 '.join(candidates)}",
+        )
+
+
 def require_permission(code: str, *, realm: Realm) -> object:
     """构造"需要某权限码且限定 realm"的依赖。
 
@@ -366,18 +420,7 @@ def require_permission(code: str, *, realm: Realm) -> object:
     """
 
     async def _dependency(request: Request, principal: CurrentPrincipal) -> Principal:
-        if principal.realm != realm:
-            await _audit_denied(principal, code, request, reason="realm_mismatch")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="当前身份不允许访问该接口",
-            )
-        if not principal.has_permission(code):
-            await _audit_denied(principal, code, request, reason="missing_permission")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"缺少权限：{code}",
-            )
+        await ensure_permission(principal, code, request, realm=realm)
         return principal
 
     _dependency.__rbac_permission__ = code  # type: ignore[attr-defined]

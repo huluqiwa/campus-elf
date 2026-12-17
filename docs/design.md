@@ -256,12 +256,12 @@ LLM-05-CampusCompanionElf/
 | 表 | 关键字段 | 说明 |
 |---|---|---|
 | `approval_types` | id, code, name, schema_json, enabled | 类型注册 |
-| `approval_requests` | id, tenant_id, type, submitter_id, status, current_step, title, payload_json, result, reject_reason, created_at, completed_at, **document_version_id（KB-02，可空，仅 KB_DOCUMENT 类型；部分唯一索引 `(tenant_id, document_version_id) WHERE status='PENDING'` 兜底「一版本一活跃单」）** | 审批单；版本历史按 `document_version_id` 正向查询，不建版本表反向指针 |
-| `approval_steps` | id, request_id, step_no, approver_role/approver_id, status, acted_at, comment | 步骤 |
-| `approval_actions` | id, request_id, step_id, actor_id, action, reason, created_at | 动作审计 |
-| `approval_attachments` | id, request_id, object_key, filename, mime, size, checksum | 附件 |
-| `leave_requests` | id, tenant_id, student_id, approver_id, reason, days, start_date, end_date, status, submitted_at, decided_at | 请假 |
-| `leave_status_history` | id, leave_id, from_status, to_status, actor_id, reason, created_at | 状态历史 |
+| `approval_requests` | id, tenant_id, type_id, submitter_id, status, current_step, title, payload_json, result, reject_reason, created_at, completed_at, **document_version_id（KB-02，可空，仅 KB_DOCUMENT 类型；部分唯一索引 `(tenant_id, document_version_id) WHERE status='PENDING'` 兜底「一版本一活跃单」）, leave_request_id（M5，可空，仅 LEAVE 类型；复合 FK + 部分唯一索引 `(tenant_id, leave_request_id) WHERE status='PENDING'` 兜底「一请假单一活跃单」；与 `document_version_id` 互斥 CHECK）** | 审批单；版本/请假历史按对应外键正向查询，不建业务表反向指针 |
+| `approval_steps` | id, request_id, step_no, **approver_id（M5，可空：LEAVE 为目标班主任/辅导员；KB 遗留为 NULL 走权限池）**, status, acted_by, acted_at, comment | 步骤 |
+| `approval_actions` | id, request_id, step_id, actor_id, action, reason, **idempotency_key（M5，可空；同租户同操作者唯一，用于审批动作幂等重放）**, created_at | 动作审计 |
+| `approval_attachments` | id, request_id, object_key, filename, mime, size, checksum | 附件（仍按 TD-286 未建） |
+| `leave_requests` | id, tenant_id, student_id, approver_id, **student_name, student_no, class_id, class_name（提交时服务端档案/班级快照）**, reason, days, start_date, end_date, status, submitted_at, decided_at, **create_idempotency_key/create_request_hash, submit_idempotency_key** | 请假；status ∈ DRAFT/PENDING/APPROVED/REJECTED/WITHDRAWN；草稿允许部分字段，提交完整校验；创建/提交幂等键分别部分唯一；DRAFT 可物理删除 |
+| `leave_status_history` | id, tenant_id, leave_id, from_status, to_status, actor_id, reason, created_at | 状态历史；随草稿删除级联清理，终态记录保留 |
 | `message_threads` | id, tenant_id, channel(PLATFORM/TENANT), subject, created_by, created_at | 会话 |
 | `messages` | id, tenant_id, thread_id, sender_id, receiver_id, content, read_at, created_at | 站内信 |
 | `message_templates` | id, code, channel, subject, body, version | 模板 |
@@ -657,17 +657,21 @@ GET  /api/v1/platform/tenants/{id}/review-records
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/school/approvals/todo` | 待办 |
-| GET | `/school/approvals/done` | 已办 |
-| GET | `/school/approvals/{id}` | 详情（含附件） |
-| POST | `/school/approvals/{id}/approve` | 通过 |
-| POST | `/school/approvals/{id}/reject` | 驳回（理由必填） |
-| POST | `/school/approvals/{id}/cancel` | 提交人撤销自己的 PENDING 单（KB-02；`school.kb.upload` 自助路径，引擎强校验 submitter） |
+| GET | `/school/approvals/todo` | 待办（KB 维持租户全量；LEAVE 仅目标审批人可见，M5） |
+| GET | `/school/approvals/done` | 已办（LEAVE 仅返回当前用户有动作往来的单） |
+| GET | `/school/approvals/{id}` | 详情（含步骤/动作留痕；KB 租户口径，LEAVE 仅目标审批人可见，其他人 404） |
+| POST | `/school/approvals/{id}/approve` | 通过（按 `type_code` 分发：KB→`school.kb.approval` 原逻辑；LEAVE→`school.approval.leave` + 指定审批人 + 可选 `Idempotency-Key`） |
+| POST | `/school/approvals/{id}/reject` | 驳回（理由必填；分发同 approve） |
+| POST | `/school/approvals/{id}/cancel` | 提交人撤销自己的 PENDING 单（KB-02；`school.kb.upload` 自助路径，引擎强校验 submitter；M5 对 LEAVE 返回 409 `APPROVAL_TYPE_UNSUPPORTED`，请假走 C 端撤回） |
 
 **M3 KB-02B 已实现（前端，2026-11-07）**：审批中心页 `/approvals`（挂 `school.approval.todo`；待办/已办两 tab 游标分页 + 详情抽屉：版本快照、步骤与动作留痕、驳回理由）；通过/驳回挂 `school.kb.approval`（通过一次确认、驳回理由前端先拦 strip 非空 + ≤500 码点）、撤销挂 `school.kb.upload` 自助（提交人判据）；自批**不做前端预判**（前端无版本归属数据，403 交后端裁决）。KB 文档抽屉入口：按状态+权限给「提交审批」（仅 `PENDING_APPROVAL`）/「创建构建」（仅 `APPROVED`），重复动作吃后端 409（服务端是唯一门禁）；REJECTED 文档给「到审批中心 → 已办查看」指引（文档维度直显理由挂 TD-291 → KB-03）；`kb-logic` 补 `APPROVED/REJECTED` 文案。mock 判据以函数名锚点手抄后端（TD-253 口径），全栈链路缺口登记 TD-292。
-| POST | `/campus/leaves` | 学生提交请假 |
-| GET | `/campus/leaves` | 我的请假 |
-| POST | `/campus/leaves/{id}/withdraw` | 撤回 |
+| POST | `/campus/leaves` | 创建请假草稿（可部分字段；`campus.leave.create`；必填 `Idempotency-Key`，201 新建/200 重放） |
+| GET | `/campus/leaves` | 我的请假列表（本人；游标分页） |
+| GET | `/campus/leaves/{id}` | 本人详情/只读预览（他人/跨租 404） |
+| PATCH | `/campus/leaves/{id}` | 编辑本人 DRAFT（部分字段；非 DRAFT 409） |
+| DELETE | `/campus/leaves/{id}` | 物理删除本人 DRAFT（删历史+审计保留；非 DRAFT 409；重复删除 404） |
+| POST | `/campus/leaves/{id}/submit` | 提交请假（完整校验；DRAFT→PENDING + 建 LEAVE 审批单；必填 `Idempotency-Key`；`campus.leave.create`） |
+| POST | `/campus/leaves/{id}/withdraw` | 撤回本人 PENDING（PENDING→WITHDRAWN + 审批单 CANCELLED；`campus.leave.withdraw`） |
 | GET | `/school/messages` | B 端消息 |
 | POST | `/school/messages` | 发送消息 |
 | POST | `/school/messages/{id}/read` | B 端已读 |

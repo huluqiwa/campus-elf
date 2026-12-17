@@ -16,7 +16,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, StringConstraints
 
 from app.api.pagination import PageResponse
@@ -25,10 +25,18 @@ from app.approval.service import (
     ApprovalError,
     ApprovalRequestView,
     get_request_detail,
+    get_request_type_code,
     list_done,
     list_todo,
 )
-from app.auth.principal import Principal, require_permission
+from app.auth.principal import (
+    CurrentPrincipal,
+    Principal,
+    ensure_any_permission,
+    ensure_permission,
+    require_permission,
+)
+from app.db.models.approval import APPROVAL_TYPE_KB_DOCUMENT, APPROVAL_TYPE_LEAVE
 from app.db.session import db_session
 from app.kb.service import (
     ApprovalOutcome,
@@ -36,12 +44,43 @@ from app.kb.service import (
     cancel_version_approval,
     decide_version_approval,
 )
+from app.leave.service import (
+    LeaveError,
+    decide_leave_approval,
+    record_leave_approval_denied,
+)
 
 router = APIRouter(prefix="/school/approvals", tags=["school-approvals"])
 
 TodoDep = require_permission("school.approval.todo", realm="tenant")
 KbApproverDep = require_permission("school.kb.approval", realm="tenant")
 UploaderDep = require_permission("school.kb.upload", realm="tenant")
+
+
+async def _approval_actor(request: Request, principal: CurrentPrincipal) -> Principal:
+    """审批动作入口门禁：租户上下文且至少持一种审批权限，之后才查库按类型分发。
+
+    先挡住无任何审批权限的普通账号，避免通过 404/409/403 差异探测审批单存在性与类型；
+    平台 realm / 缺权限统一走 `ensure_any_permission` 写 `auth.permission.denied` 后 403。
+    """
+
+    await ensure_any_permission(
+        principal,
+        ("school.kb.approval", "school.approval.leave"),
+        request,
+        realm="tenant",
+    )
+    return principal
+
+
+# 路由鉴权清单声明：具体动作所需权限按审批类型动态校验（KB→school.kb.approval，
+# LEAVE→school.approval.leave），两者均属租户域；不能在此固定要求其中一种。
+_approval_actor.__rbac_permissions__ = (  # type: ignore[attr-defined]
+    "school.kb.approval",
+    "school.approval.leave",
+)
+_approval_actor.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
+ApprovalActorDep = Depends(_approval_actor)
 
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 20
@@ -53,6 +92,7 @@ class ApprovalStepResponse(BaseModel):
     id: UUID
     step_no: int
     status: str
+    approver_id: UUID | None = None
     acted_by: UUID | None
     acted_at: datetime | None
     comment: str | None
@@ -79,6 +119,7 @@ class ApprovalRequestResponse(BaseModel):
     reject_reason: str | None
     submitter_id: UUID
     document_version_id: UUID | None
+    leave_request_id: UUID | None = None
     payload: dict[str, Any] | None
     current_step: int
     created_at: datetime
@@ -105,11 +146,11 @@ def _tenant_or_403(principal: Principal) -> UUID:
     return principal.tenant_id
 
 
-def _http_error(error: ApprovalError | KbError) -> HTTPException:
-    return HTTPException(
-        status_code=error.http_status,
-        detail={"code": error.code, "message": error.message},
-    )
+def _http_error(error: ApprovalError | KbError | LeaveError) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code, "message": error.message}
+    if isinstance(error, LeaveError) and error.field is not None:
+        detail["field"] = error.field
+    return HTTPException(status_code=error.http_status, detail=detail)
 
 
 def _request_response(view: ApprovalRequestView) -> ApprovalRequestResponse:
@@ -122,6 +163,7 @@ def _request_response(view: ApprovalRequestView) -> ApprovalRequestResponse:
         reject_reason=view.reject_reason,
         submitter_id=view.submitter_id,
         document_version_id=view.document_version_id,
+        leave_request_id=view.leave_request_id,
         payload=view.payload,
         current_step=view.current_step,
         created_at=view.created_at,
@@ -137,6 +179,7 @@ def _detail_response(detail: ApprovalDetail) -> ApprovalDetailResponse:
                 id=step.id,
                 step_no=step.step_no,
                 status=step.status,
+                approver_id=step.approver_id,
                 acted_by=step.acted_by,
                 acted_at=step.acted_at,
                 comment=step.comment,
@@ -168,7 +211,11 @@ async def list_approval_todo(
     async with db_session(tenant_id=tenant_id) as session:
         try:
             rows, next_cursor = await list_todo(
-                session, tenant_id=tenant_id, limit=limit, cursor=cursor
+                session,
+                tenant_id=tenant_id,
+                actor_id=viewer.user_id,
+                limit=limit,
+                cursor=cursor,
             )
         except ApprovalError as exc:
             raise _http_error(exc) from exc
@@ -204,15 +251,28 @@ async def list_approval_done(
 async def get_approval_detail(
     approval_request_id: UUID,
     viewer: Annotated[Principal, TodoDep],
+    request: Request,
 ) -> ApprovalDetailResponse:
     """审批单详情（跨租/不存在一律 404）。"""
 
     tenant_id = _tenant_or_403(viewer)
     async with db_session(tenant_id=tenant_id) as session:
         detail = await get_request_detail(
-            session, tenant_id=tenant_id, request_id=approval_request_id
+            session,
+            tenant_id=tenant_id,
+            request_id=approval_request_id,
+            viewer_id=viewer.user_id,
         )
     if detail is None:
+        await record_leave_approval_denied(
+            tenant_id=tenant_id,
+            actor_id=viewer.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code="APPROVAL_NOT_FOUND",
+            approval_request_id=approval_request_id,
+            action="view",
+            audit_action="school.approval.denied",
+        )
         raise HTTPException(
             status_code=404,
             detail={"code": "APPROVAL_NOT_FOUND", "message": "审批单不存在"},
@@ -220,52 +280,123 @@ async def get_approval_detail(
     return _detail_response(detail)
 
 
-@router.post("/{approval_request_id}/approve", response_model=ApprovalRequestResponse)
-async def approve_kb_approval(
+async def _decide_approval(
+    *,
     approval_request_id: UUID,
-    approver: Annotated[Principal, KbApproverDep],
+    approver: Principal,
     request: Request,
-    payload: KbApprovalDecidePayload | None = None,
+    action: str,
+    payload: KbApprovalDecidePayload | None,
+    idempotency_key: str | None,
 ) -> ApprovalRequestResponse:
-    """通过一个 KB_DOCUMENT 审批单（提交人/上传者自批恒 403）。"""
+    """按审批类型分发（固定顺序：租户→单存在→类型支持→类型权限→业务状态）。"""
 
     tenant_id = _tenant_or_403(approver)
+    request_id = getattr(request.state, "request_id", None)
+    async with db_session(tenant_id=tenant_id) as session:
+        type_code = await get_request_type_code(
+            session, tenant_id=tenant_id, request_id=approval_request_id
+        )
+    if type_code is None:
+        await record_leave_approval_denied(
+            tenant_id=tenant_id,
+            actor_id=approver.user_id,
+            request_id=request_id,
+            code="APPROVAL_NOT_FOUND",
+            approval_request_id=approval_request_id,
+            action=action,
+            audit_action="school.approval.denied",
+        )
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "APPROVAL_NOT_FOUND", "message": "审批单不存在"},
+        )
+    if type_code not in (APPROVAL_TYPE_KB_DOCUMENT, APPROVAL_TYPE_LEAVE):
+        await record_leave_approval_denied(
+            tenant_id=tenant_id,
+            actor_id=approver.user_id,
+            request_id=request_id,
+            code="APPROVAL_TYPE_UNSUPPORTED",
+            approval_request_id=approval_request_id,
+            action=action,
+            audit_action="school.approval.denied",
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "APPROVAL_TYPE_UNSUPPORTED",
+                "message": "该审批单类型暂不支持在审批中心决定",
+            },
+        )
+    reason = payload.reason if payload is not None else None
+    if type_code == APPROVAL_TYPE_KB_DOCUMENT:
+        await ensure_permission(approver, "school.kb.approval", request, realm="tenant")
+        try:
+            outcome = await decide_version_approval(
+                tenant_id=tenant_id,
+                approval_request_id=approval_request_id,
+                actor_id=approver.user_id,
+                action=action,
+                reason=reason,
+                request_id=request_id,
+            )
+        except KbError as exc:
+            raise _http_error(exc) from exc
+        return _outcome_request(outcome)
+    await ensure_permission(approver, "school.approval.leave", request, realm="tenant")
     try:
-        outcome = await decide_version_approval(
+        view = await decide_leave_approval(
             tenant_id=tenant_id,
             approval_request_id=approval_request_id,
             actor_id=approver.user_id,
-            action="approve",
-            reason=payload.reason if payload is not None else None,
-            request_id=getattr(request.state, "request_id", None),
+            action=action,
+            reason=reason,
+            request_id=request_id,
+            idempotency_key=idempotency_key,
         )
-    except KbError as exc:
+    except LeaveError as exc:
         raise _http_error(exc) from exc
-    return _outcome_request(outcome)
+    return _request_response(view)
+
+
+@router.post("/{approval_request_id}/approve", response_model=ApprovalRequestResponse)
+async def approve_approval(
+    approval_request_id: UUID,
+    approver: Annotated[Principal, ApprovalActorDep],
+    request: Request,
+    payload: KbApprovalDecidePayload | None = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> ApprovalRequestResponse:
+    """通过审批单（按类型分发；KB 自批恒 403；LEAVE 仅指定审批人可动作）。"""
+
+    return await _decide_approval(
+        approval_request_id=approval_request_id,
+        approver=approver,
+        request=request,
+        action="approve",
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.post("/{approval_request_id}/reject", response_model=ApprovalRequestResponse)
-async def reject_kb_approval(
+async def reject_approval(
     approval_request_id: UUID,
-    approver: Annotated[Principal, KbApproverDep],
+    approver: Annotated[Principal, ApprovalActorDep],
     request: Request,
     payload: KbApprovalDecidePayload | None = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> ApprovalRequestResponse:
-    """驳回一个 KB_DOCUMENT 审批单（理由必填；理由随审批单与审计留痕）。"""
+    """驳回审批单（按类型分发；KB/LEAVE 驳回理由均必填）。"""
 
-    tenant_id = _tenant_or_403(approver)
-    try:
-        outcome = await decide_version_approval(
-            tenant_id=tenant_id,
-            approval_request_id=approval_request_id,
-            actor_id=approver.user_id,
-            action="reject",
-            reason=payload.reason if payload is not None else None,
-            request_id=getattr(request.state, "request_id", None),
-        )
-    except KbError as exc:
-        raise _http_error(exc) from exc
-    return _outcome_request(outcome)
+    return await _decide_approval(
+        approval_request_id=approval_request_id,
+        approver=approver,
+        request=request,
+        action="reject",
+        payload=payload,
+        idempotency_key=idempotency_key,
+    )
 
 
 @router.post("/{approval_request_id}/cancel", response_model=ApprovalRequestResponse)
@@ -274,9 +405,49 @@ async def cancel_kb_approval(
     submitter: Annotated[Principal, UploaderDep],
     request: Request,
 ) -> ApprovalRequestResponse:
-    """提交人撤销自己的 PENDING 审批单（版本保持 PENDING_APPROVAL 可再提交）。"""
+    """提交人撤销自己的 PENDING KB 审批单（LEAVE 走 C 端撤回，返回 409）。"""
 
     tenant_id = _tenant_or_403(submitter)
+    request_id = getattr(request.state, "request_id", None)
+    async with db_session(tenant_id=tenant_id) as session:
+        type_code = await get_request_type_code(
+            session, tenant_id=tenant_id, request_id=approval_request_id
+        )
+    if type_code is None:
+        await record_leave_approval_denied(
+            tenant_id=tenant_id,
+            actor_id=submitter.user_id,
+            request_id=request_id,
+            code="APPROVAL_NOT_FOUND",
+            approval_request_id=approval_request_id,
+            action="cancel",
+            audit_action="school.approval.denied",
+        )
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "APPROVAL_NOT_FOUND", "message": "审批单不存在"},
+        )
+    if type_code != APPROVAL_TYPE_KB_DOCUMENT:
+        await record_leave_approval_denied(
+            tenant_id=tenant_id,
+            actor_id=submitter.user_id,
+            request_id=request_id,
+            code="APPROVAL_TYPE_UNSUPPORTED",
+            approval_request_id=approval_request_id,
+            action="cancel",
+            audit_action=(
+                "school.leave.approval.denied"
+                if type_code == APPROVAL_TYPE_LEAVE
+                else "school.approval.denied"
+            ),
+        )
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "APPROVAL_TYPE_UNSUPPORTED",
+                "message": "该审批单类型不支持在审批中心撤销（请假请走 C 端撤回）",
+            },
+        )
     try:
         view = await cancel_version_approval(
             tenant_id=tenant_id,

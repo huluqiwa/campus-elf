@@ -26,7 +26,14 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 # 允许清理的租户级表（顺序：先子表后主表）
 TENANT_TABLES = (
-    # 子表在前：kb_document_versions → kb_documents → kb_upload_batches → import_row_errors → ...
+    # 子表在前：leave_status_history → approval_actions → approval_steps → approval_requests
+    # → leave_requests → approval_types → kb_document_versions → ... → users
+    "leave_status_history",
+    "approval_actions",
+    "approval_steps",
+    "approval_requests",
+    "leave_requests",
+    "approval_types",
     "kb_document_versions",
     "kb_documents",
     "kb_upload_batches",
