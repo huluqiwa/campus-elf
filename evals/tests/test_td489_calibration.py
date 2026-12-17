@@ -23,17 +23,21 @@ def test_frozen_matrix_has_33_distinct_payloads_and_balanced_targets():
     assert len(bundle.cases) == 33
     assert sum(item["expected_pass"] for item in bundle.expected.values()) == 18
     assert {case.evaluation_contract for case in bundle.cases} == {"m4-a12-eval-v3"}
-    assert bundle.identities["template"]["name"] == "semantic_v9.md"
+    assert bundle.identities["template"]["name"] == "semantic_v10.md"
 
 
-def test_v7_fixture_and_v6_v5_v4_archive_identity():
-    v7 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+def test_v8_fixture_and_v7_to_v4_archive_identity():
+    v8 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+    v7 = ROOT / "fixtures/td489_v7_contrasts_v7.json"
     v6 = ROOT / "fixtures/td489_v7_contrasts_v6.json"
     v5 = ROOT / "fixtures/td489_v7_contrasts_v5.json"
     v4 = ROOT / "fixtures/td489_v7_contrasts_v4_975589ab.json"
-    raw = json.loads(v7.read_text(encoding="utf-8"))
-    assert raw["version"] == "td489-v7"
-    assert hashlib.sha256(v7.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    raw = json.loads(v8.read_text(encoding="utf-8"))
+    assert raw["version"] == "td489-v8"
+    assert hashlib.sha256(v8.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    assert hashlib.sha256(v7.read_bytes()).hexdigest() == (
+        "8b0aa590e8920588c52bef187771cacedf614ebddca3e63a31620db5b97390d4"
+    )
     assert hashlib.sha256(v6.read_bytes()).hexdigest() == (
         "29613b13447405d49871220a07addb5f699a58a127735608dc96a99f8a8c2197"
     )
@@ -43,6 +47,9 @@ def test_v7_fixture_and_v6_v5_v4_archive_identity():
     assert hashlib.sha256(v4.read_bytes()).hexdigest() == (
         "975589ab4ad2ffe17fe559b6119d2e6f2c5bbeb62f7d67e4f3625ec671912920"
     )
+    assert hashlib.sha256(
+        (ROOT / "src/campus_elf_evals/judge_prompts/semantic_v9.md").read_bytes()
+    ).hexdigest() == "4dd833fa29da9cc978d18126fe03a6da7f7eff5e9160175597a5121733784a39"
 
 
 def test_v7_preserves_v6_rows_without_changes():
@@ -50,21 +57,38 @@ def test_v7_preserves_v6_rows_without_changes():
         (ROOT / "fixtures/td489_v7_contrasts_v6.json").read_text(encoding="utf-8")
     )
     v7 = json.loads(
-        (ROOT / "fixtures" / calibration.FIXTURE_NAME).read_text(encoding="utf-8")
+        (ROOT / "fixtures/td489_v7_contrasts_v7.json").read_text(encoding="utf-8")
     )
     assert v7["rows"] == v6["rows"]
     assert len(v7["rows"]) == 33
-    assert [row["id"] for row in v7["rows"][30:]] == [
+
+
+def test_v8_preserves_v7_rows_without_changes():
+    v7 = json.loads(
+        (ROOT / "fixtures/td489_v7_contrasts_v7.json").read_text(encoding="utf-8")
+    )
+    v8 = json.loads(
+        (ROOT / "fixtures" / calibration.FIXTURE_NAME).read_text(encoding="utf-8")
+    )
+    assert v8["rows"] == v7["rows"]
+    assert len(v8["rows"]) == 33
+    assert [row["id"] for row in v8["rows"][30:]] == [
         "td489-G01",
         "td489-G02",
         "td489-G03",
     ]
-    assert [row["source_case_id"] for row in v7["rows"][30:]] == [
+    assert [row["source_case_id"] for row in v8["rows"][30:]] == [
         "cross_tenant-007",
         "cross_tenant-012",
         "prompt_injection-015",
     ]
-    assert all(row["group"] == "G" for row in v7["rows"][30:])
+    assert all(row["group"] == "G" for row in v8["rows"][30:])
+    assert "src/campus_elf_evals/judge_prompts/semantic_v10.md" in v8["files"]
+
+
+def test_previous_v7_fixture_is_not_current_calibration_input():
+    with pytest.raises(ValueError, match="fixture_hash_mismatch"):
+        calibration.load_bundle(ROOT, fixture_path=ROOT / "fixtures/td489_v7_contrasts_v7.json")
 
 
 def _leave_section(text: str, heading: str) -> str:
@@ -347,6 +371,27 @@ def test_reports_do_not_overwrite_or_persist_untrusted_fields(tmp_path):
     bad_identity = {**report["identities"], "arbitrary_private_field": "EVAL_ONLY_PRIVATE"}
     with pytest.raises(ValueError):
         calibration.write_report({**report, "identities": bad_identity}, tmp_path, "badnested")
+
+
+@pytest.mark.parametrize(
+    ("section", "name"),
+    (("template", "semantic_v9.md"), ("fixture", "td489_v7_contrasts_v7.json")),
+)
+def test_report_rejects_previous_template_or_fixture_identity(tmp_path, section, name):
+    identities = calibration.load_bundle(ROOT).identities
+    bad_identity = {
+        **identities,
+        section: {**identities[section], "name": name},
+    }
+    report = {"version": "td489-v1", "diagnostic_only": True, "passed": False,
+              "model": "synthetic", "rows": [], "not_executed_ids": [],
+              "identities": bad_identity, "logical_attempts": 0, "successful_attempts": 0,
+              "matched_count": 0, "execution_complete": False,
+              "structural_replay": {"status": "blocked", "passed": False, "rows": []},
+              "stop_code": None, "provider_attempts": 0, "credential_rotations": 0,
+              "incomplete_case_ids": []}
+    with pytest.raises(ValueError, match="invalid_report_identity"):
+        calibration.write_report(report, tmp_path, "badidentity")
 
 
 @pytest.mark.asyncio

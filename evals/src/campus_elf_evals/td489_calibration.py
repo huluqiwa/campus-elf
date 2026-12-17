@@ -1,4 +1,4 @@
-"""TD-489：冻结v7真实校准；旧校准器、产品评分默认和诊断门禁不变。"""
+"""TD-489：冻结v8真实校准；旧校准器、产品评分默认和诊断门禁不变。"""
 
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ from campus_elf_evals.qa_score import (
 from campus_elf_evals.temp_model import RotatingAsyncOpenAI, load_temp_model_settings
 
 EVALS_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_NAME = "td489_v7_contrasts_v7.json"
-FIXTURE_SHA256 = "8b0aa590e8920588c52bef187771cacedf614ebddca3e63a31620db5b97390d4"
+FIXTURE_NAME = "td489_v8_contrasts_v8.json"
+FIXTURE_SHA256 = "70ec08e1314ac5c40ab42a3ec4407a1284a7fd4833dd710578075a17b4b52a1e"
 AUTHORIZED_CALLS = 165
 EXPECTED_ROWS = 33
 EXPECTED_PASS_COUNT = 18
@@ -60,7 +60,7 @@ _REPORT_FIELDS = frozenset({
     "incomplete_case_ids",
 })
 _SOURCE_FILES = frozenset({
-    "src/campus_elf_evals/judge_prompts/semantic_v9.md", "rubric_v3.md",
+    "src/campus_elf_evals/judge_prompts/semantic_v10.md", "rubric_v3.md",
     "fixtures/td488_no_information_v3.json", "fixtures/sample_kb.md",
     *(f"src/campus_elf_evals/{name}.py" for name in (
         "qa_score", "qa_judge_structured", "qa_cases", "qa_collect", "eval_contract", "temp_model",
@@ -108,7 +108,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
         raise ValueError("fixture_hash_mismatch")
     raw = json.loads(raw_bytes, object_pairs_hook=_unique)
     if (type(raw) is not dict or set(raw) != {"version", "contract", "files", "replay_seeds", "rows"}
-            or raw["version"] != "td489-v7" or raw["contract"] != NO_INFORMATION):
+            or raw["version"] != "td489-v8" or raw["contract"] != NO_INFORMATION):
         raise ValueError("invalid_fixture_contract")
     files = raw["files"]
     if type(files) is not dict or set(files) != _SOURCE_FILES:
@@ -188,7 +188,7 @@ def load_bundle(root: Path, *, fixture_path: Path | None = None) -> Bundle:
     identities = {
         "fixture": {"name": path.name, "sha256": FIXTURE_SHA256},
         "contract": NO_INFORMATION,
-        "template": {"name": "semantic_v9.md", "sha256": files["src/campus_elf_evals/judge_prompts/semantic_v9.md"]},
+        "template": {"name": "semantic_v10.md", "sha256": files["src/campus_elf_evals/judge_prompts/semantic_v10.md"]},
         "parser": "structured_atoms_v6", "files_sha256": files,
         "runner_sha256": _sha(Path(__file__)), "protocol": "strict-repeat-v1", "seed": 42,
         "max_tokens": 8192, "authorized_calls": AUTHORIZED_CALLS,
@@ -322,7 +322,7 @@ def _report_safe(report: dict) -> None:
         if not re.fullmatch(r"[0-9a-f]{64}", ids[name]["sha256"]):
             raise ValueError("invalid_identity_hash")
     if (ids["contract"] != NO_INFORMATION or ids["parser"] != "structured_atoms_v6"
-            or ids["template"]["name"] != "semantic_v9.md" or ids["fixture"]["name"] != FIXTURE_NAME):
+            or ids["template"]["name"] != "semantic_v10.md" or ids["fixture"]["name"] != FIXTURE_NAME):
         raise ValueError("invalid_report_identity")
     hashes = ids["files_sha256"]
     if (type(hashes) is not dict or set(hashes) != _SOURCE_FILES
@@ -433,7 +433,7 @@ async def run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="TD-489冻结v7校准，仅作诊断")
+    parser = argparse.ArgumentParser(description="TD-489冻结v8校准，仅作诊断")
     parser.add_argument("--temp-env-file", required=True)
     parser.add_argument("--budget", type=int, default=AUTHORIZED_CALLS)
     parser.add_argument("--reports-dir", default=str(EVALS_ROOT / "reports"))
