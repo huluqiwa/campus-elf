@@ -1,5 +1,14 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### TD-542 评测种子与 TD-489 v7 fixture（2026-12-17，分支 `test/TD-542-leave-seed-fixture-v7`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，不复用实现上下文；未修改文件。
+- 范围：`sample_kb.md` 请假事实补充、TD-489 v7 fixture 身份迁移、校准器版本/哈希、测试、`.gitattributes`、README/handoff/test-plan/tech-debt/简报；不改 cases/金标/overlay/manifest/旧报告。
+- 首轮结论：**1 Major / 5 Minor / 0 Blocker**。M-1 为简报预判技术债未登记 TD 条目；m-1 缺 review-log、m-2 G 组来源断言弱化、m-3 CRLF fixture 的 `git diff --check` 告警非缺陷、m-4「30/33 FAIL」表述歧义、m-5 简报末尾换行与 TD-542 状态枚举。
+- 修复：登记 TD-545；恢复 G 组来源/分组断言；统一改为「30/33 条判对（3 条失败），整体 FAIL」；补简报末尾换行；TD-542 状态改为已完成（待 PR 合并与真实重收）；补本记录。
+- 证据：evals 全量 648 passed、Ruff、check_eval_cases 227 通过；TD-489 v7 真实校准 165/165 调用与成功解析，30/33 条判对（3 条失败）整体 FAIL，报告 `evals/reports/td489-td542-v7-20261217.json`，登记 TD-544；未真实重收 195，不宣称校准通过或 A12/M4 达标。
+- 复审（第 2 轮独立只读审查）：**0 Blocker / 0 Major / 1 Minor PASS**。首轮 M-1 与 5 项 Minor 均已核对修复；本轮 n-1 为 review-log 复审行更新，属机械修订，无需再次复审。
+
 ### TD-492 v9 裁判校准（2026-12-15，分支 `feature/td492-v9-judge-calibration`）
 
 - 审查方式：独立 Organizer 上下文只读审查当前 `git diff --cached`，不复用实现上下文；未改代码、未提交/合并。

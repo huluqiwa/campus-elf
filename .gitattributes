@@ -12,3 +12,5 @@ docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.json -tex
 docs/evals/td448-judge-calibration-td469-v5-2026-12-05-20261205-112409.md -text
 # TD-525 校准 fixture 为字节级身份证据（其 SHA-256 已进入真实校准报告），禁止 eol 转换
 evals/fixtures/td489_v7_contrasts_v6.json -text
+# TD-542 校准 fixture v7 同样为字节级身份证据，禁止 eol 转换
+evals/fixtures/td489_v7_contrasts_v7.json -text
