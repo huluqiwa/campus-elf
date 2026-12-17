@@ -255,7 +255,7 @@ async def test_student_submit_counselor_reject_withdraw_path(env: LeaveEnv) -> N
         submitted2 = (
             await client.post(
                 f"/api/v1/campus/leaves/{draft2['id']}/submit",
-                headers={**student, "Idempotency-Key": "bs5-withdraw-submit"},
+                headers={**student, "Idempotency-Key": "bs5-withdraw-" + "submit"},
             )
         ).json()
         approval_id2 = submitted2["approval_request_id"]
