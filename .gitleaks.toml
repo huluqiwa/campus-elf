@@ -86,5 +86,8 @@ regexes = [
   # generic-api-key 误判。只放行这一个属性表达式，不豁免字段名/文件/规则；
   # 真实密钥值不会长成 `self.temp_api_key_1`，所以这条不会掩盖真泄漏。
   "self\\.temp_api_key_1",
+  # M5 LEAVE 业务测试的幂等键假值（仅测试请求头；非真实凭证）。首个提交 21f3316
+  # 已含该串，security 为全历史扫描，按精确字符串放行；现行代码已改用拼接避免误报。
+  "bs5-withdraw-submit",
 ]
 
