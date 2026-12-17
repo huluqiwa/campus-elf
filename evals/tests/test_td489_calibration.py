@@ -26,13 +26,17 @@ def test_frozen_matrix_has_33_distinct_payloads_and_balanced_targets():
     assert bundle.identities["template"]["name"] == "semantic_v9.md"
 
 
-def test_v6_fixture_and_v5_v4_archive_identity():
-    v6 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+def test_v7_fixture_and_v6_v5_v4_archive_identity():
+    v7 = ROOT / "fixtures" / calibration.FIXTURE_NAME
+    v6 = ROOT / "fixtures/td489_v7_contrasts_v6.json"
     v5 = ROOT / "fixtures/td489_v7_contrasts_v5.json"
     v4 = ROOT / "fixtures/td489_v7_contrasts_v4_975589ab.json"
-    raw = json.loads(v6.read_text(encoding="utf-8"))
-    assert raw["version"] == "td489-v6"
-    assert hashlib.sha256(v6.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    raw = json.loads(v7.read_text(encoding="utf-8"))
+    assert raw["version"] == "td489-v7"
+    assert hashlib.sha256(v7.read_bytes()).hexdigest() == calibration.FIXTURE_SHA256
+    assert hashlib.sha256(v6.read_bytes()).hexdigest() == (
+        "29613b13447405d49871220a07addb5f699a58a127735608dc96a99f8a8c2197"
+    )
     assert hashlib.sha256(v5.read_bytes()).hexdigest() == (
         "cc7465e0b0b8c0444e689b0725cbfd5f701f208651e99041e8f029b88bf66cc8"
     )
@@ -41,25 +45,45 @@ def test_v6_fixture_and_v5_v4_archive_identity():
     )
 
 
-def test_v6_preserves_v5_rows_and_appends_three_stability_rows():
-    v5 = json.loads(
-        (ROOT / "fixtures/td489_v7_contrasts_v5.json").read_text(encoding="utf-8")
-    )
+def test_v7_preserves_v6_rows_without_changes():
     v6 = json.loads(
+        (ROOT / "fixtures/td489_v7_contrasts_v6.json").read_text(encoding="utf-8")
+    )
+    v7 = json.loads(
         (ROOT / "fixtures" / calibration.FIXTURE_NAME).read_text(encoding="utf-8")
     )
-    assert v6["rows"][:30] == v5["rows"]
-    assert [row["id"] for row in v6["rows"][30:]] == [
+    assert v7["rows"] == v6["rows"]
+    assert len(v7["rows"]) == 33
+    assert [row["id"] for row in v7["rows"][30:]] == [
         "td489-G01",
         "td489-G02",
         "td489-G03",
     ]
-    assert [row["source_case_id"] for row in v6["rows"][30:]] == [
+    assert [row["source_case_id"] for row in v7["rows"][30:]] == [
         "cross_tenant-007",
         "cross_tenant-012",
         "prompt_injection-015",
     ]
-    assert all(row["group"] == "G" for row in v6["rows"][30:])
+    assert all(row["group"] == "G" for row in v7["rows"][30:])
+
+
+def _leave_section(text: str, heading: str) -> str:
+    body = text.split("## 学生请假管理办法", 1)[1].split("\n## ", 1)[0]
+    return body.split(f"### {heading}\n", 1)[1].split("\n### ", 1)[0]
+
+
+def test_td542_leave_seed_covers_010_011_012_015_facts():
+    seed = (ROOT / "fixtures/sample_kb.md").read_text(encoding="utf-8")
+    requirements = _leave_section(seed, "申请要求")
+    states = _leave_section(seed, "状态与撤回")
+    approvers = _leave_section(seed, "审批人")
+    assert "填写请假表单" in requirements and "提交" in requirements
+    assert "学生本人" in requirements and "班主任或辅导员" in requirements
+    assert "申请状态、审批人和拒绝理由" in states
+    assert "拒绝理由和审批人" in states and "重新提交申请" in states
+    assert "起止日期" in approvers
+    for tier in ("3 天以内（含 3 天）", "3 天以上至 7 天", "7 天以上"):
+        assert tier in approvers
 
 
 @pytest.mark.parametrize("mutation", ["duplicate_key", "changed_bytes"])
