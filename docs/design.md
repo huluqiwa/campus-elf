@@ -880,7 +880,7 @@ simple=true → 快路径管道（事件序不变）；否则 THINK（complete+t
 （逐意图小节/全局引用编号/某意图零证据兜底小节）。预算（Settings 化）：5 决策/3 工具/
 2 检索/12k token——任一耗尽 → 带已有证据 GENERATE（降级不报错）+ budget span。
 `TURN_TIMEOUT=30s`（默认，TD-354 起经 `LLM_TURN_TIMEOUT_SECONDS` 可配）包循环全程 + GENERATE 首事件（delta 后按客户端节奏）。
-navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派生（TD-334）。
+navigate 仅返回当前已上线的前端业务路由：M4 C 端没有业务页面，可用入口表为空，`请假`/`课表`/`成绩` 返回 `NAVIGATE_TARGET_UNAVAILABLE`、未知目标返回 `NAVIGATE_TARGET_UNKNOWN`（`ok=False`、不返回 route/label）；失败不生成 `nav:` 证据、不进入 citations，路由仍按既有暂无信息安全兜底（TD-496）。M5 启用真实页面前须先通过前端路由同源契约测试；成功入口的 citation 展示与核验口径另评（TD-543）。ctx 权限从 principal 派生（TD-334）。
 ```
 
 - `MAX_MODEL_DECISIONS=5`、`MAX_TOOL_CALLS=3`、`MAX_RETRIEVALS=2`、`TURN_TIMEOUT=30s`（默认；`LLM_TURN_TIMEOUT_SECONDS` 可配，TD-354）、`TOKEN_BUDGET=12000`。
@@ -893,7 +893,7 @@ navigate 结果作为入口证据并入 citations。ctx 权限从 principal 派�
 |---|---|---|
 | `kb.search` | `campus.chat.use`（MVP，M4-AI01b） | 混合检索（人群过滤）；只读；工具面无证据文本 |
 | `kb.read_chunk` | `campus.chat.use`（MVP） | 读取本轮证据集内分块（白名单守卫，防 ACL 旁路）；只读 |
-| `campus.navigate` | `campus.nav` | 返回前端路由/入口；不写 |
+| `campus.navigate` | `campus.nav` | 仅返回当前已上线前端路由（M4 可用表为空；未上线/未知目标结构化失败，不返回 route/label）；不写 |
 
 > 权限注记（M4-AI01b D2 / M4-AI01c 更新 / **M4-AI04 改判**）：三工具 MVP 挂既有码（端点已强制 `campus.chat.use`，ctx 从 principal 权限派生——TD-334 收口）；navigate 已随 ReAct 激活；`campus.kb.qa` 独立码**继续延后至 C 端聊天 UI 点**（原「延后 AI-04」经用户 2026-11-22 拍板改判：权限码消费方是前端菜单/按钮，AI-04 为纯后端校验，二者零耦合；新码=目录+落库迁移+角色授予）。
 

@@ -1,11 +1,14 @@
 """chat 只读工具校验（M4-AI01b 步 2）。
 
 三工具 spec（只读/权限/超时）、kb.search 命中元数据形状、kb.read_chunk 证据
-白名单守卫（防凭 id 越过人群过滤读任意块）、campus.navigate 静态入口。
+白名单守卫（防凭 id 越过人群过滤读任意块）、campus.navigate 可用性边界。
 """
 
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
+
+import pytest
 
 from app.harness.audit import InMemoryAuditSink
 from app.harness.chat_tools import (
@@ -13,6 +16,7 @@ from app.harness.chat_tools import (
     KB_READ_CHUNK,
     KB_SEARCH,
     TurnToolState,
+    available_navigation_routes,
     build_turn_tools,
 )
 from app.harness.contracts import TenantContext, ToolCall, ToolResult, ToolSpec
@@ -188,19 +192,45 @@ async def test_kb_read_chunk_allows_only_turn_evidence() -> None:
     assert malformed.error_code == "CHUNK_NOT_IN_EVIDENCE"
 
 
-async def test_navigate_returns_static_entry() -> None:
-    """campus.navigate：静态入口映射，未知目标结构化拒绝。"""
+@pytest.mark.parametrize("target", ["请假", "课表", "成绩"])
+async def test_navigate_rejects_unavailable_declared_targets(target: str) -> None:
+    """TD-496：已登记但 C 端尚未上线的入口不得返回成功或 route/label。"""
 
     registry = build_turn_tools(retriever=StubRetriever(), state=TurnToolState())
     handler = registry.get_handler(CAMPUS_NAVIGATE)
-    known = await handler(ToolCall(tool=CAMPUS_NAVIGATE, args={"target": "请假"}), tenant_ctx())
-    assert known.ok is True
-    assert known.data["route"]
+    result = await handler(ToolCall(tool=CAMPUS_NAVIGATE, args={"target": target}), tenant_ctx())
+    assert result.ok is False
+    assert result.error_code == "NAVIGATE_TARGET_UNAVAILABLE"
+    assert result.data is None
+
+
+async def test_navigate_unknown_target_still_rejected() -> None:
+    """未知目标保持既有结构化拒绝码。"""
+
+    registry = build_turn_tools(retriever=StubRetriever(), state=TurnToolState())
+    handler = registry.get_handler(CAMPUS_NAVIGATE)
     unknown = await handler(
         ToolCall(tool=CAMPUS_NAVIGATE, args={"target": "不存在入口"}), tenant_ctx()
     )
     assert unknown.ok is False
     assert unknown.error_code == "NAVIGATE_TARGET_UNKNOWN"
+
+
+def test_available_navigation_routes_are_empty_in_m4_and_contract_checked() -> None:
+    """TD-496：M4 C 端无业务页面，可用入口必须为空；未来启用须能对上真实路由。"""
+
+    assert available_navigation_routes() == frozenset()
+    router_source = (
+        Path(__file__).resolve().parents[3]
+        / "frontend"
+        / "apps"
+        / "campus"
+        / "src"
+        / "router"
+        / "index.ts"
+    ).read_text(encoding="utf-8")
+    for route in available_navigation_routes():
+        assert f'path: "{route}"' in router_source
 
 
 def test_turn_tool_state_defaults_empty() -> None:

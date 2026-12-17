@@ -2,7 +2,7 @@
 
 Given 已发布知识库（财务报销手册）+ 学生身份；When 多意图提问
 （知识库问答 + 入口查询）；Then 路由→ReAct→合并作答全链：分段小节、
-引用全局编号（KB 文档 + 业务入口）、navigate 工具真实执行、trace route_path=react。
+仅 KB 引用、未上线 navigate 失败无入口引用、trace route_path=react。
 MinerU 不需要（MD + FakeParser）；TEI 不可达即整模块 skip（CI 无容器）。
 """
 
@@ -116,9 +116,21 @@ async def env(
 async def _chain_to_published(env: KbEnv, monkeypatch: pytest.MonkeyPatch) -> UUID:
     """上传 → 审批 → 人群配置 → 真实构建 → 脚手架置 TEST_PASSED → 发布（HTTP 全链）。"""
 
+    from app.kb import build_task
+    from app.kb.embedding import TEIEmbedder
     from app.main import create_app
 
     patch_ports(monkeypatch, FakeParser(ParsedDocument(markdown=MARKDOWN)))
+    settings = get_settings()
+    monkeypatch.setattr(
+        build_task,
+        "_build_embedder",
+        lambda _settings: TEIEmbedder(
+            base_url=settings.tei_embed_url,
+            timeout_seconds=settings.tei_embed_timeout_seconds,
+            batch_size=settings.kb_embed_batch_size,
+        ),
+    )
     chain_app = create_app()
     client = AsyncClient(transport=ASGITransport(app=chain_app), base_url="http://test")
     uploader_headers = await login(client, UPLOADER)
@@ -245,7 +257,7 @@ def parse_sse(text_body: str) -> list[tuple[str, dict[str, Any]]]:
 async def test_bs_m4_03_multi_intent_react_full_stream(
     env: KbEnv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Given 已发布 KB；When 多意图提问；Then 路由→ReAct→合并作答（分段+全局引用+入口）。"""
+    """Given 已发布 KB；When 多意图含未上线入口；Then 路由→ReAct→KB 分段作答，不生成假入口引用。"""
 
     await _chain_to_published(env, monkeypatch)
     student_client = await _student_client(env)
@@ -313,10 +325,8 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
             [
                 LlmStreamEvent(
                     kind="delta",
-                    # AI-04：citation=被引子集——每个 [n] 的句子必须与被引块语义对齐
-                    # （[1]=差旅块 [2]=招待块 [3]=nav:请假 入口豁免通道；第 1 轮审查
-                    # Major-1：错位引用曾以 0.0098 余量漏过阈值，勿回退）
-                    text_delta="差旅报销需要发票和审批单 [1]。招待费需注明事由 [2]。请假办理入口 [3]。",
+                    # TD-496：未上线导航入口不再产生 nav: 证据/引用，只保留 KB 引用。
+                    text_delta="差旅报销需要发票和审批单 [1]。招待费需注明事由 [2]。暂未获取到可用的请假入口信息。",
                 ),
                 LlmStreamEvent(kind="finish", finish_reason="stop"),
                 LlmStreamEvent(kind="usage", tokens_in=300, tokens_out=30),
@@ -350,15 +360,22 @@ async def test_bs_m4_03_multi_intent_react_full_stream(
         "campus.navigate",
     ]
     tool_results = [data for name, data in events if name == "tool_result"]
-    assert all(data["status"] == "ok" for data in tool_results)
-    # GENERATE：分段回答 + 全局引用（KB 文档 + 业务入口）
+    assert [data["status"] for data in tool_results] == ["ok", "ok", "error"]
+    assert any(
+        span.span_type == "tool"
+        and span.name == "campus.navigate"
+        and span.attributes.get("error_code") == "NAVIGATE_TARGET_UNAVAILABLE"
+        for span in sink.spans
+    )
+    # GENERATE：只保留真实 KB 引用，不产生业务入口 nav: 引用或 /leave 路由
     summaries = [data.get("summary", "") for name, data in events if name == "reasoning_summary"]
     assert any("识别到 2 个问题" in summary for summary in summaries)
     citations = [data for name, data in events if name == "citation"]
-    assert [data["index"] for data in citations] == [1, 2, 3]  # KB 两子块 + 业务入口（全局编号）
-    assert citations[0]["document"] == "财务报销手册"
-    assert citations[-1]["document"] == "业务入口"
-    assert citations[-1]["section"] is None  # 入口证据无章节
+    assert [data["index"] for data in citations] == [1, 2]
+    assert all(data["document"] == "财务报销手册" for data in citations)
+    assert all(data["document"] != "业务入口" for data in citations)
+    assert all(not str(data["chunk_id"]).startswith("nav:") for data in citations)
+    assert "/leave" not in response.text
     done = events[-1][1]
     assert done["stop_reason"] == "FINAL_ANSWER"
     assert done["tokens_in"] == 300

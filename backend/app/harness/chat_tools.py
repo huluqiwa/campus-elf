@@ -13,8 +13,9 @@
 `ChatRetriever.load_texts` 回查，不进工具/审计面）；原始命中（payload 内嵌）
 只在 loop 内部流转，SSE 只外发计数。
 
-`campus.navigate`：静态入口映射（route/label），MVP 内置于代码（不含敏感
-信息）；未知目标结构化拒绝。
+`campus.navigate`：已登记入口与当前可上线入口分离；M4 C 端没有业务页面，
+可用入口表为空，未上线目标返回 `NAVIGATE_TARGET_UNAVAILABLE`，未知目标返回
+`NAVIGATE_TARGET_UNKNOWN`，均不返回 route/label（TD-496）。
 """
 
 from typing import Any
@@ -27,12 +28,23 @@ KB_SEARCH = "kb.search"
 KB_READ_CHUNK = "kb.read_chunk"
 CAMPUS_NAVIGATE = "campus.navigate"
 
-# 静态入口映射（AI-08 能力兜底的入口语义随后续点扩展；route 为前端路由）
-_NAV_ENTRIES: dict[str, dict[str, str]] = {
+# 已登记入口（规划元数据，仅内部；不代表 C 端页面已上线）
+_DECLARED_NAV_ENTRIES: dict[str, dict[str, str]] = {
     "请假": {"route": "/leave", "label": "请假申请"},
     "课表": {"route": "/timetable", "label": "我的课表"},
     "成绩": {"route": "/scores", "label": "成绩查询"},
 }
+
+# 当前真实可上线的业务入口（route 为前端路由）。
+# TD-496：M4 C 端只有登录/首页/聊天/会话路由，没有业务页面，因此为空；
+# M5 页面落地后由契约测试确认前端路由存在再启用，不得提前暴露未上线入口。
+_AVAILABLE_NAV_ENTRIES: dict[str, dict[str, str]] = {}
+
+
+def available_navigation_routes() -> frozenset[str]:
+    """返回当前可上线导航入口的前端路由集合（供契约测试/诊断使用）。"""
+
+    return frozenset(entry["route"] for entry in _AVAILABLE_NAV_ENTRIES.values())
 
 
 def _kb_search_spec() -> ToolSpec:
@@ -106,8 +118,8 @@ def _navigate_spec() -> ToolSpec:
         name=CAMPUS_NAVIGATE,
         supported_results=("page_entry",),
         version="1",
-        description="返回业务入口的前端路由（只读）",
-        public_description="我可以查询已登记的业务入口；具体目标能否使用以实际查询结果为准。",
+        description="返回已上线业务入口的前端路由（只读）",
+        public_description="我可以查询当前已上线的业务入口；未上线或未知目标不会返回具体入口。",
         input_schema={
             "type": "object",
             "properties": {"target": {"type": "string", "minLength": 1, "maxLength": 64}},
@@ -201,14 +213,16 @@ def _kb_read_chunk_handler(state: TurnToolState) -> ToolHandler:
 
 
 def _navigate_handler() -> ToolHandler:
-    """campus.navigate：静态入口映射；未知目标结构化拒绝。"""
+    """campus.navigate：只返回当前已上线入口；未上线/未知目标结构化拒绝。"""
 
     async def handler(call: ToolCall, ctx: TenantContext) -> ToolResult:
         target = str(call.args["target"]).strip()
-        entry = _NAV_ENTRIES.get(target)
-        if entry is None:
-            return ToolResult(ok=False, error_code="NAVIGATE_TARGET_UNKNOWN")
-        return ToolResult(ok=True, data=dict(entry), redacted_summary=f"入口：{target}")
+        entry = _AVAILABLE_NAV_ENTRIES.get(target)
+        if entry is not None:
+            return ToolResult(ok=True, data=dict(entry), redacted_summary=f"入口：{target}")
+        if target in _DECLARED_NAV_ENTRIES:
+            return ToolResult(ok=False, error_code="NAVIGATE_TARGET_UNAVAILABLE")
+        return ToolResult(ok=False, error_code="NAVIGATE_TARGET_UNKNOWN")
 
     return handler
 

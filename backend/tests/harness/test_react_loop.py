@@ -168,8 +168,8 @@ def types_of(events: list[Any]) -> list[str]:
     return [event.type.value for event in events]
 
 
-async def test_react_happy_path_search_then_navigate() -> None:
-    """全链：THINK search → OBSERVE → THINK navigate → GENERATE → citations（全局编号）。"""
+async def test_react_happy_path_search_then_unavailable_navigate() -> None:
+    """TD-496：THINK search → OBSERVE → THINK navigate 不可用 → GENERATE（只有 KB 引用）。"""
 
     retriever = StubRetriever(evidence=[evidence("c1", "报销需发票。", title="财务手册")])
     fake = FakeLlm(
@@ -179,7 +179,7 @@ async def test_react_happy_path_search_then_navigate() -> None:
         ],
         stream_scripts=[
             [
-                LlmStreamEvent(kind="delta", text_delta="报销需发票 [1]；请假入口 [2]。"),
+                LlmStreamEvent(kind="delta", text_delta="报销需发票 [1]；暂时没有请假入口信息。"),
                 LlmStreamEvent(kind="finish", finish_reason="stop"),
                 LlmStreamEvent(kind="usage", tokens_in=200, tokens_out=20),
             ]
@@ -202,22 +202,27 @@ async def test_react_happy_path_search_then_navigate() -> None:
     assert names[-1] == "done"
     # THINK 决策 2 次；预取已占 1 次工具预算，第二次 THINK 工具后预算耗尽
     tool_results = [event.payload for event in events if event.type.value == "tool_result"]
-    assert tool_results[0]["status"] == "ok"
-    assert tool_results[1]["status"] == "ok"
+    assert [item["status"] for item in tool_results] == ["ok", "ok", "error"]
     citations = [event.payload for event in events if event.type.value == "citation"]
-    assert [item["index"] for item in citations] == [1, 2]
+    assert [item["index"] for item in citations] == [1]
     assert citations[0]["document"] == "财务手册"
-    assert citations[1]["document"] == "业务入口"  # navigate 结果作为入口证据
     done = events[-1].payload
     assert done["stop_reason"] == "FINAL_ANSWER"
-    # GENERATE prompt 含逐意图小节要求与证据
+    # GENERATE prompt 含逐意图小节要求与证据，但不含未上线入口
     generate_prompt = fake.requests[-1].messages[-1].content
     assert "差旅报销怎么办理？" in generate_prompt
     assert "[1]" in generate_prompt
+    assert "/leave" not in generate_prompt
     assert audit.flushed == 1
-    # trace：route_path=react + budget span
+    # trace：route_path=react + 工具失败码 + budget span
     assert sink.turns[-1].route_path == "react"
     assert sink.turns[-1].intents == ["kb_qa", "navigate"]
+    assert any(
+        span.span_type == "tool"
+        and span.name == "campus.navigate"
+        and span.attributes.get("error_code") == "NAVIGATE_TARGET_UNAVAILABLE"
+        for span in sink.spans
+    )
     budget_spans = [span for span in sink.spans if span.span_type == "budget"]
     # TD-367：确定性预取 1 次 + THINK 工具 2 次，全部计入工具预算
     assert budget_spans and budget_spans[-1].attributes["tool_calls"] == 3
@@ -339,26 +344,37 @@ async def test_read_chunk_outside_evidence_feedback_continues() -> None:
     assert types_of(events)[-1] == "done"
 
 
-async def test_navigate_unknown_target_falls_back() -> None:
-    """navigate 未知入口：观察反馈 → 证据空 → 兜底 CAPABILITY_FALLBACK。"""
+@pytest.mark.parametrize(
+    ("target", "expected_error"),
+    [
+        ("不存在入口", "NAVIGATE_TARGET_UNKNOWN"),
+        ("请假", "NAVIGATE_TARGET_UNAVAILABLE"),
+        ("课表", "NAVIGATE_TARGET_UNAVAILABLE"),
+        ("成绩", "NAVIGATE_TARGET_UNAVAILABLE"),
+    ],
+)
+async def test_navigate_unavailable_or_unknown_target_falls_back(
+    target: str, expected_error: str
+) -> None:
+    """TD-496：已登记未上线/未知入口均无证据 → 兜底 CAPABILITY_FALLBACK、零引用。"""
 
     retriever = StubRetriever(evidence=None)
     fake = FakeLlm(
         complete_scripts=[
-            kb_response([tool_call("campus.navigate", json.dumps({"target": "不存在入口"}, ensure_ascii=False))]),
+            kb_response([tool_call("campus.navigate", json.dumps({"target": target}, ensure_ascii=False))]),
             kb_response(text="DONE"),
         ],
     )
-    loop, _sink, _audit = build_loop(fake, retriever)
+    loop, sink, _audit = build_loop(fake, retriever)
     events = await collect(
         loop.run(
             tenant_id=uuid4(),
             user_id=uuid4(),
             turn_id=uuid4(),
-            message="不存在入口在哪？",
+            message=f"{target}在哪？",
             route=RouterOutcome(
                 route=RouteResult(
-                    intents=[Intent(name="navigate", confidence=0.9, args={"query": "不存在入口在哪？"})],
+                    intents=[Intent(name="navigate", confidence=0.9, args={"query": f"{target}在哪？"})],
                     primary_capability="navigate",
                 ),
                 simple=False,
@@ -366,8 +382,20 @@ async def test_navigate_unknown_target_falls_back() -> None:
         )
     )
 
+    tool_results = [event.payload for event in events if event.type.value == "tool_result"]
+    assert tool_results[0]["status"] == "error"
+    assert not any(event.type.value == "citation" for event in events)
+    assert "".join(
+        event.payload.get("text", "") for event in events if event.type.value == "delta"
+    ) == "暂时没有这方面的信息。"
     assert types_of(events)[-1] == "done"
     assert events[-1].payload["stop_reason"] == "CAPABILITY_FALLBACK"
+    assert any(
+        span.span_type == "tool"
+        and span.name == "campus.navigate"
+        and span.attributes.get("error_code") == expected_error
+        for span in sink.spans
+    )
 
 
 async def test_missing_nav_permission_denies_navigate_tool() -> None:
