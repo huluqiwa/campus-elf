@@ -12,6 +12,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api.message_schemas import http_error
 from app.auth.principal import Principal, require_permission
 from app.feedback.errors import get_kek, http_from
 from app.feedback.service import (
@@ -22,6 +23,7 @@ from app.feedback.service import (
     mark_handled,
     reply_feedback,
 )
+from app.messaging.service import MessageError
 
 router = APIRouter(prefix="/school/feedback", tags=["school-feedback"])
 
@@ -99,16 +101,25 @@ async def reply_school_feedback(
     payload: FeedbackReplyRequest,
     principal: Annotated[Principal, _UpdateDep],
 ) -> dict[str, object]:
-    """答复反馈（A5）：落表 + 审计；匿名化反馈 409。"""
+    """答复反馈（M5-MSG-05）：落表 + 状态推进 + 站内信通知 + 审计；匿名化反馈 409。"""
 
     tenant_id = principal.tenant_id
     if tenant_id is None:
         raise HTTPException(status_code=403, detail="缺少租户上下文")
     try:
-        reply_id = await reply_feedback(
+        result = await reply_feedback(
             tenant_id=tenant_id, sender_id=principal.user_id,
             feedback_id=feedback_id, content=payload.content,
         )
     except FeedbackError as exc:
         raise http_from(exc) from exc
-    return {"feedback_id": str(feedback_id), "reply_id": str(reply_id)}
+    except MessageError as exc:
+        # 通知链路的非跳过类消息错误（如通道/幂等冲突）按消息域真实状态码返回，不落 500
+        raise http_error(exc) from exc
+    return {
+        "feedback_id": str(feedback_id),
+        "reply_id": str(result.reply_id),
+        "message_id": str(result.message_id) if result.message_id is not None else None,
+        "notified": result.notified,
+        "status": result.status,
+    }

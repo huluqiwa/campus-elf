@@ -12,6 +12,7 @@
 
 import json
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -34,16 +35,37 @@ from app.harness.guards.rules import (
     PII_PATTERNS,
     SECRET_PATTERNS,
 )
+from app.messaging.service import MessageError, create_tenant_message_in_session
 from app.security.encryption import SecretDecryptError, decrypt_secret, encrypt_secret
 
 RATING_VALUES = frozenset({"helpful", "unhelpful"})
 REASON_TAGS = frozenset({"inaccurate", "irrelevant", "outdated", "harmful", "other"})
 COMMENT_MAX_CHARS = 500
 REPLY_MAX_CHARS = 1000
+FEEDBACK_REPLY_TEMPLATE = "FEEDBACK_REPLY"
+FEEDBACK_REPLY_SUBJECT = "关于你提交的反馈的答复"
 
 _STATUS_SUBMITTED = "submitted"
 _STATUS_HANDLED = "handled"
 _STATUS_ANONYMIZED = "anonymized"
+
+# 通知失败可降级为「答复成功但不投递」的消息错误码；其余（如通道/线程越界）必须冒泡。
+_NOTIFY_SKIP_CODES = frozenset({
+    "MESSAGE_RECIPIENT_NOT_FOUND",
+    "MESSAGE_RECIPIENT_UNAVAILABLE",
+    "MESSAGE_SELF_SEND_FORBIDDEN",
+    "MESSAGE_SENDER_UNAVAILABLE",
+})
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyResult:
+    """答复结果（站内信回执 + 反馈状态），供 API 层直接拼响应。"""
+
+    reply_id: UUID
+    message_id: UUID | None
+    notified: bool
+    status: str
 
 
 class FeedbackError(ValueError):
@@ -332,10 +354,18 @@ async def mark_handled(
 
 async def reply_feedback(
     *, tenant_id: UUID, sender_id: UUID, feedback_id: UUID, content: str,
-) -> UUID:
-    """答复反馈（A5）：落 ai_feedback_replies + 审计；匿名化反馈不可答复（409 语义）。"""
+) -> ReplyResult:
+    """答复反馈（M5-MSG-05）：答复 + 状态推进 + 站内信通知同一事务。
 
-    if not content or len(content) > REPLY_MAX_CHARS:
+    - 状态：`submitted → handled` 并记录答复人为处理人；已 `handled` 保留首次处理人；
+    - 通知：站内信正文即答复正文（`template_code='FEEDBACK_REPLY'`），作者有邮箱时
+      同事务进入邮件 outbox；作者账号不存在/非 active 时答复仍成功，审计记
+      `notified=false` 与跳过原因；
+    - 匿名化反馈不可答复（409 语义）；任何失败都不产生半条答复或半条消息。
+    """
+
+    body = content.strip() if isinstance(content, str) else ""
+    if not body or len(body) > REPLY_MAX_CHARS:
         raise FeedbackError("FEEDBACK_REPLY_INVALID")
     async with db_session(tenant_id=tenant_id) as session:
         repo = TenantScopedRepository(
@@ -347,13 +377,55 @@ async def reply_feedback(
             raise FeedbackError("FEEDBACK_TARGET_NOT_FOUND")
         if feedback.status == _STATUS_ANONYMIZED:
             raise FeedbackError("FEEDBACK_ANONYMIZED")
+        # 主键由数据库默认 gen_random_uuid() 生成，Python 侧赋值前为 None；消息幂等键
+        # 依赖 reply_id，必须在 add 之前显式生成（否则键恒为 feedback-reply-None）。
+        reply_id = uuid4()
         reply = AiFeedbackReply(
+            id=reply_id,
             tenant_id=tenant_id,
             feedback_id=feedback_id,
             sender_id=sender_id,
-            content=content,
+            content=body,
         )
         session.add(reply)
+
+        handled_now = False
+        if feedback.status == _STATUS_SUBMITTED:
+            feedback.status = _STATUS_HANDLED
+            feedback.handled_by = sender_id
+            feedback.handled_at = datetime.now(UTC)
+            handled_now = True
+
+        message_id: UUID | None = None
+        delivery_id: UUID | None = None
+        email_queued = False
+        notify_skipped_reason: str | None = None
+        if feedback.user_id is None:
+            # 防御分支：匿名化反馈在上方已 409，正常路径不会命中；保留以防未来状态扩展。
+            notify_skipped_reason = "FEEDBACK_AUTHOR_MISSING"
+        else:
+            try:
+                message, delivery = await create_tenant_message_in_session(
+                    session,
+                    tenant_id=tenant_id,
+                    sender_id=sender_id,
+                    receiver_id=feedback.user_id,
+                    content=body,
+                    subject=FEEDBACK_REPLY_SUBJECT,
+                    idempotency_key=f"feedback-reply-{reply_id}",
+                    template_code=FEEDBACK_REPLY_TEMPLATE,
+                )
+            except MessageError as exc:
+                if exc.code not in _NOTIFY_SKIP_CODES:
+                    raise
+                # 发送者/收件人账号不可用或本人答复本人：答复照常结单，但不投递（审计留痕）
+                notify_skipped_reason = exc.code
+            else:
+                message_id = message.id
+                if delivery is not None:
+                    delivery_id = delivery.id
+                    email_queued = True
+
         await append_audit(
             session,
             action="school.feedback.replied",
@@ -363,10 +435,24 @@ async def reply_feedback(
             actor_id=sender_id,
             tenant_id=tenant_id,
             result="success",
-            metadata={"reply_id": str(reply.id)},
+            metadata={
+                "reply_id": str(reply_id),
+                "message_id": str(message_id) if message_id is not None else None,
+                "delivery_id": str(delivery_id) if delivery_id is not None else None,
+                "email_queued": email_queued,
+                "notified": message_id is not None,
+                "notify_skipped_reason": notify_skipped_reason,
+                "handled_now": handled_now,
+                "status": feedback.status,
+            },
         )
         await session.commit()
-        return reply.id
+        return ReplyResult(
+            reply_id=reply_id,
+            message_id=message_id,
+            notified=message_id is not None,
+            status=feedback.status,
+        )
 
 
 async def get_feedback_detail(
@@ -393,6 +479,29 @@ async def get_feedback_detail(
                 )
             except (SecretDecryptError, json.JSONDecodeError) as exc:
                 raise FeedbackError("FEEDBACK_SNAPSHOT_UNAVAILABLE") from exc
+        # 取最新 50 条（倒序查）再按时间正序返回，避免答复超过 50 条时最新答复被丢弃。
+        reply_rows = list(
+            reversed(
+                (
+                    await session.execute(
+                        TenantScopedRepository(
+                            session, AiFeedbackReply, tenant_id,
+                            scope=ScopeBypass(
+                                reason="B 端反馈详情：校方授权管理员（school.feedback.view）"
+                            ),
+                        )
+                        .base_query()
+                        .where(AiFeedbackReply.feedback_id == feedback_id)
+                        .order_by(
+                            AiFeedbackReply.created_at.desc(), AiFeedbackReply.id.desc(),
+                        )
+                        .limit(50)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        )
         return {
             "id": str(feedback.id),
             "conversation_id": str(feedback.conversation_id),
@@ -405,6 +514,15 @@ async def get_feedback_detail(
             "handled_at": feedback.handled_at.isoformat() if feedback.handled_at else None,
             "anonymized": anonymized,
             "snapshot": snapshot,
+            "replies": [
+                {
+                    "id": str(reply.id),
+                    "content": reply.content,
+                    "sender_id": str(reply.sender_id),
+                    "created_at": reply.created_at.isoformat(),
+                }
+                for reply in reply_rows
+            ],
         }
 
 
