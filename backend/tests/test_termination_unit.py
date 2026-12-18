@@ -1,10 +1,17 @@
 """M5-DEL-01/02/03 + APV-04 纯函数单元测试。"""
 
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 
-from app.auth.principal import _is_readonly_path_allowed
+from app.auth.principal import (
+    _is_readonly_path_allowed,
+    _parse_bearer,
+    _platform_identity,
+    _tenant_identity,
+)
 from app.auth.service import _login_status_allowed
 from app.auth.tokens import Realm
 from app.personnel.account_admin import AccountAdminError, ensure_transition_allowed
@@ -69,3 +76,33 @@ def test_readonly_path_allowlist_normalization() -> None:
     assert _is_readonly_path_allowed("/api/v1/auth/logout/") is True
     assert _is_readonly_path_allowed("/api/v1/campus/leaves") is False
     assert _is_readonly_path_allowed("") is False
+
+
+class _EmptyResult:
+    def mappings(self) -> "_EmptyResult":
+        return self
+
+    def one_or_none(self) -> None:
+        return None
+
+
+class _EmptySession:
+    async def execute(self, *args: Any, **kwargs: Any) -> _EmptyResult:
+        return _EmptyResult()
+
+
+def test_parse_bearer_rejects_blank_token() -> None:
+    with pytest.raises(HTTPException) as excinfo:
+        _parse_bearer("Bearer   ")
+    assert excinfo.value.status_code == 401
+    with pytest.raises(HTTPException) as excinfo2:
+        _parse_bearer(None)
+    assert excinfo2.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_identity_missing_rows_unauthorized() -> None:
+    for loader in (_tenant_identity, _platform_identity):
+        with pytest.raises(HTTPException) as excinfo:
+            await loader(cast(Any, _EmptySession()), uuid4())
+        assert excinfo.value.status_code == 401
