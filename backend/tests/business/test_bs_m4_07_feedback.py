@@ -284,6 +284,11 @@ async def test_bs_m4_07_feedback_full_chain(
         )
         assert handled.status_code == 200
         assert handled.json()["executed_now"] is True
+        sent_before = await rows(
+            "select count(*) as n from audit_logs where tenant_id = :t "
+            "and action = 'school.message.sent'",
+            t=str(env.tenant_a),
+        )
         reply = await admin_client.post(
             f"/api/v1/school/feedback/{feedback_id}/reply",
             json={"content": "已核实，知识库会更新。"}, headers=handler_headers,
@@ -295,6 +300,28 @@ async def test_bs_m4_07_feedback_full_chain(
             t=str(env.tenant_a),
         )
         assert int(handled_audit[0]["n"]) == 2
+
+        # 4b) MSG-05：答复即站内信送达 C 端（学生收件箱可见 + 发消息审计增量）
+        reply_body = reply.json()
+        assert reply_body["notified"] is True
+        assert reply_body["status"] == "handled"
+        inbox = await student_client.get(
+            "/api/v1/campus/messages", params={"box": "inbox"}, headers=student_headers,
+        )
+        assert inbox.status_code == 200, inbox.text
+        inbox_items = inbox.json()["messages"]
+        assert any(
+            item["id"] == reply_body["message_id"]
+            and "知识库会更新" in str(item["content"])
+            and item["subject"] == "关于你提交的反馈的答复"
+            for item in inbox_items
+        ), inbox_items
+        message_audit = await rows(
+            "select count(*) as n from audit_logs where tenant_id = :t "
+            "and action = 'school.message.sent'",
+            t=str(env.tenant_a),
+        )
+        assert int(message_audit[0]["n"]) == int(sent_before[0]["n"]) + 1
 
         # 5) 学生自助删除 → 匿名化 → B 端详情不再展示快照（A7）
         deleted = await student_client.delete(

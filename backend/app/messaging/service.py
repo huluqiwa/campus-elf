@@ -453,6 +453,97 @@ async def _queue_email_if_available(
     return delivery
 
 
+async def create_tenant_message_in_session(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    sender_id: UUID,
+    receiver_id: UUID,
+    content: str,
+    subject: str | None = None,
+    thread_id: UUID | None = None,
+    idempotency_key: str | None,
+    template_code: str | None = None,
+    origin: str = "school",
+    request_id: str | None = None,
+) -> tuple[Message, MessageDelivery | None]:
+    """在调用方事务内创建一条租户站内信（线程/投递/outbox/审计一并写入，不提交）。
+
+    供跨域复用：M5-MSG-05 反馈答复要求「答复 + 站内信」同一事务；调用方负责幂等键
+    唯一性与最终 `commit`。校验失败抛 `MessageError`，此时尚未写入任何行。
+    """
+
+    key = _require_idempotency_key(idempotency_key)
+    body = normalize_message_content(content)
+    subject_clean = normalize_subject(subject)
+    sender = await _user_repo(session, tenant_id).get(sender_id)
+    if sender is None or sender.status != "active":
+        raise MessageError("MESSAGE_SENDER_UNAVAILABLE", "发送者账号不可用", 403)
+    receiver = await _user_repo(session, tenant_id).get(receiver_id)
+    if receiver is None:
+        raise MessageError("MESSAGE_RECIPIENT_NOT_FOUND", "收件人不存在", 404)
+    if receiver.id == sender_id:
+        raise MessageError("MESSAGE_SELF_SEND_FORBIDDEN", "不能给自己发送消息", 422)
+    if receiver.status != "active":
+        raise MessageError("MESSAGE_RECIPIENT_UNAVAILABLE", "收件人账号不可用", 409)
+    if sender.user_type == "student" and receiver.user_type == "student":
+        raise MessageError(
+            "MESSAGE_STUDENT_PEER_FORBIDDEN", "学生之间不能互发消息", 403
+        )
+
+    thread = await _resolve_tenant_thread(
+        session,
+        tenant_id,
+        sender_id,
+        receiver_id,
+        thread_id=thread_id,
+        subject=subject_clean,
+    )
+    now = datetime.now(UTC)
+    message = Message(
+        tenant_id=tenant_id,
+        thread_id=thread.id,
+        sender_id=sender_id,
+        sender_platform_id=None,
+        receiver_id=receiver_id,
+        content=body,
+        template_code=template_code,
+        idempotency_key=key,
+        request_hash=message_fingerprint(
+            thread_id=thread_id,
+            receiver_id=receiver_id,
+            subject=subject_clean,
+            content=body,
+        ),
+    )
+    await _message_repo(session, tenant_id).add(message)
+    delivery = await _queue_email_if_available(session, tenant_id, message, receiver, now)
+    audit_action = "campus.message.sent" if origin == "campus" else "school.message.sent"
+    audit_metadata: dict[str, object] = {
+        "message_id": str(message.id),
+        "thread_id": str(thread.id),
+        "channel": CHANNEL_TENANT,
+        "delivery_id": str(delivery.id) if delivery is not None else None,
+        "email_queued": delivery is not None,
+    }
+    # 仅模板消息（如 FEEDBACK_REPLY）追加 template_code；普通发送的审计字段与抽取前完全一致。
+    if template_code is not None:
+        audit_metadata["template_code"] = template_code
+    await append_audit(
+        session,
+        action=audit_action,
+        resource_type="message",
+        resource_id=str(message.id),
+        actor_realm="tenant",
+        actor_id=sender_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata=audit_metadata,
+        request_id=request_id,
+    )
+    return message, delivery
+
+
 async def send_tenant_message(
     *,
     tenant_id: UUID,
@@ -476,7 +567,6 @@ async def send_tenant_message(
         subject=subject_clean,
         content=body,
     )
-    audit_action = "campus.message.sent" if origin == "campus" else "school.message.sent"
     include_delivery = origin == "school"
     try:
         async with db_session(tenant_id=tenant_id) as session:
@@ -493,61 +583,17 @@ async def send_tenant_message(
                 )
                 return views[0], True
 
-            sender = await _user_repo(session, tenant_id).get(sender_id)
-            if sender is None or sender.status != "active":
-                raise MessageError("MESSAGE_SENDER_UNAVAILABLE", "发送者账号不可用", 403)
-            receiver = await _user_repo(session, tenant_id).get(receiver_id)
-            if receiver is None:
-                raise MessageError("MESSAGE_RECIPIENT_NOT_FOUND", "收件人不存在", 404)
-            if receiver.id == sender_id:
-                raise MessageError("MESSAGE_SELF_SEND_FORBIDDEN", "不能给自己发送消息", 422)
-            if receiver.status != "active":
-                raise MessageError("MESSAGE_RECIPIENT_UNAVAILABLE", "收件人账号不可用", 409)
-            if sender.user_type == "student" and receiver.user_type == "student":
-                raise MessageError(
-                    "MESSAGE_STUDENT_PEER_FORBIDDEN", "学生之间不能互发消息", 403
-                )
-
-            thread = await _resolve_tenant_thread(
+            message, _delivery = await create_tenant_message_in_session(
                 session,
-                tenant_id,
-                sender_id,
-                receiver_id,
-                thread_id=thread_id,
-                subject=subject_clean,
-            )
-            now = datetime.now(UTC)
-            message = Message(
                 tenant_id=tenant_id,
-                thread_id=thread.id,
                 sender_id=sender_id,
-                sender_platform_id=None,
                 receiver_id=receiver_id,
                 content=body,
-                template_code=None,
+                subject=subject_clean,
+                thread_id=thread_id,
                 idempotency_key=key,
-                request_hash=fingerprint,
-            )
-            await _message_repo(session, tenant_id).add(message)
-            delivery = await _queue_email_if_available(
-                session, tenant_id, message, receiver, now
-            )
-            await append_audit(
-                session,
-                action=audit_action,
-                resource_type="message",
-                resource_id=str(message.id),
-                actor_realm="tenant",
-                actor_id=sender_id,
-                tenant_id=tenant_id,
-                result="success",
-                metadata={
-                    "message_id": str(message.id),
-                    "thread_id": str(thread.id),
-                    "channel": CHANNEL_TENANT,
-                    "delivery_id": str(delivery.id) if delivery is not None else None,
-                    "email_queued": delivery is not None,
-                },
+                template_code=None,
+                origin=origin,
                 request_id=request_id,
             )
             views = await _load_views(

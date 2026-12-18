@@ -243,7 +243,7 @@ LLM-05-CampusCompanionElf/
 | `conversation_messages` | id, tenant_id, conversation_id, role(user/assistant/system), content, reasoning_summary, citations_json, token_usage, trace_id, status(streaming/completed/partial/failed), created_at | 消息 |
 | `conversation_summaries` | id, tenant_id, conversation_id, summary, covered_message_ids, created_at | 滚动摘要 |
 | `ai_feedback` | id, tenant_id, user_id, conversation_id, message_id, trace_id, rating, reason_tags, comment, content_snapshot_enc, consent_at, status, handled_by, handled_at | 反馈（**M4-AI05 落地**：迁移 `a7b8c9d0e1f2`；补 `turn_id` 幂等键列；匿名化不变量+tags 枚举/comment 长度 CHECK；FORCE RLS） |
-| `ai_feedback_replies` | id, feedback_id, sender_id, message_id, content, created_at | 反馈答复（**M4-AI05 落地**：仅追加授权；站内信推送归 M5） |
+| `ai_feedback_replies` | id, feedback_id, sender_id, message_id, content, created_at | 反馈答复（**M4-AI05 落地**：仅追加授权；**M5-MSG-05 起**答复同事务推进 `ai_feedback.status=handled`（保留首次处理人）并向作者发站内信，`messages.template_code='FEEDBACK_REPLY'`，作者有邮箱时同事务入邮件 outbox） |
 | `chat_traces` | id, tenant_id, user_id, conversation_id, turn_id, intents_json, route_path, model, prompt_name, prompt_version, prompt_hash, tokens_in, tokens_out, first_token_ms, latency_ms, stop_reason, error_code, created_at | 本地 trace |
 | `chat_trace_spans` | id, trace_id, span_type(route/retrieve/rerank/tool/guard/generate/verify), name, start_ms, duration_ms, attributes_json, status | span |
 | `guard_events` | id, tenant_id, trace_id, direction(input/output), rule, severity, action, excerpt_redacted, created_at | 护栏事件 |
@@ -704,6 +704,21 @@ GET  /api/v1/platform/tenants/{id}/review-records
 > 服务端记录=提交即知情同意）与 `DELETE /campus/feedback/{id}`（自助匿名化：user_id
 > 置空+快照/评论清除，身份断链后任何人再删 404；M5 DEL-05 复用同一函数）。答复落
 > `ai_feedback_replies`，站内信推送归 M5；B 端页面归 UI 批次（TD-P1）。
+
+> **M5-MSG-05 落地注记（2026-12-18）**：`POST /school/feedback/{id}/reply` 改为「答复 +
+> 状态 + 通知」同一事务：`submitted → handled`（记录答复人为 `handled_by`；已 handled 保留
+> 首次处理人）；答复正文去首尾空白后 1–1000 码点，纯空白 422 `FEEDBACK_REPLY_INVALID`；
+> 显式生成 `reply_id` 后插入 `ai_feedback_replies`，再调用消息域
+> `create_tenant_message_in_session` 给反馈作者发站内信（主题固定「关于你提交的反馈的答复」，
+> `template_code='FEEDBACK_REPLY'`，正文=答复正文，幂等键 `feedback-reply-{reply_id}`），
+> 作者有邮箱时同事务创建 `message_deliveries(EMAIL)` + `outbox_events`；发送者/收件人账号不存在
+> 或非 active、或处理人答复本人反馈时答复仍成功但不投递，审计 `school.feedback.replied` 记
+> `notified=false` 与 `notify_skipped_reason`（`MESSAGE_RECIPIENT_NOT_FOUND` /
+> `MESSAGE_RECIPIENT_UNAVAILABLE` / `MESSAGE_SENDER_UNAVAILABLE` / `MESSAGE_SELF_SEND_FORBIDDEN`）；
+> 其余消息错误由端点经 `http_error` 按消息域状态码返回（不落 500），此时错误信封为 `detail: {code, message}`（反馈域 `FeedbackError` 仍为 `detail: "CODE"` 字符串，两种形状并存；仅在前述白名单外的边缘场景可达）。响应追加 `message_id/notified/status`；
+> `GET /school/feedback/{id}` 追加 `replies`（最新 50 条、时间正序；id/content/sender_id/created_at；
+> 匿名化反馈的历史答复仍返回，A7 仅清快照与 comment）。
+> C 端以既有 `GET /campus/messages` 收件箱查看答复；按反馈查看答复串的 C 端页面登记 TD-561。
 
 ### 5.12 角色权限配置与 MFA 重置（M2-UI2：TD-137/TD-143/TD-126）
 
