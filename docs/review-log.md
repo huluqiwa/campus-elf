@@ -1,5 +1,25 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 首个功能点：LEAVE-01/02 + APV-03 请假后端闭环（2026-12-18，分支 `feature/20261218-m5-leave-approval`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-01-02.md` 与 `AGENTS.md`，不复用实现上下文；未修改文件。
+- 首轮范围：新增 `leave_requests`/`leave_status_history` 迁移与模型、审批引擎 LEAVE 扩展、`/campus/leaves` 7 端点、`/school/approvals` 按类型分发与可见性、RBAC 路由清单元组、测试支撑与集成/业务测试、design/handoff/test-plan/tech-debt/README 回写。
+- 首轮结论：**1 Blocker / 3 Major / 9 Minor，不通过**。
+  - B1：`delete(LeaveStatusHistory)` 裸 ORM 删除触发 `test_bare_sql_scope_guard_unit.py` 失败且违反数据范围仓储守卫。
+  - M1：审批动作入口先查库导致无任何审批权限的租户账号/平台 realm 可探测审批单存在性与类型，且平台拒绝无 `auth.permission.denied`。
+  - M2：学生侧越权/状态冲突（404/409）、审批 404 探测与 B 端 cancel 409 未写拒绝审计，不满足 A10。
+  - M3：同键并发提交两张不同请假单时在状态历史 flush 处抛未捕获 `IntegrityError` → 500。
+  - Minors：KB 驳回理由校验顺序改变；`days` 无上界可致整型溢出 500；转班后草稿残留旧班级快照；缺少撤回-审批竞争/同键并发提交/列表分页/list_done 收口/平台无权限门禁用例；引擎未校验类型-关联不变量且 `list_todo` 谓词与详情不一致；空白审批意见落空串；无 key 的 `IntegrityError` 误标幂等键冲突；历史表 actor 外键 CASCADE；多步审批预留详情可见性过宽。
+- 首轮修复（均在工作树）：删除草稿仅走仓储 + DB 级联；审批动作入口先校验租户上下文且至少持一种审批权限，缺失/平台走 `ensure_permission` 写拒绝审计再 403；学生侧与学生/审批 403/404/409 全路径补 `campus.leave.access.denied`/`school.leave.approval.denied` 独立事务审计（不落请假原文）；提交整段捕获 `IntegrityError` 后回读同单重放/异单 409；驳回理由校验移回加锁/状态/自批检查之后；`days` 1..366；快照无班级时清空；`submit_request` 按类型校验关联字段，`list_todo` 改按 `type_id` 收口，详情按当前步骤或已参与步骤收窄；空白理由归一为 `None`；无 key 时不映射幂等冲突；m8 登记 TD-549，cancel 探测残余登记 TD-550。
+- 修复后复测（第 2 轮修复前）：请假集成 **12 passed**、业务场景 **2 passed**；KB 审批集成/业务 + RLS 覆盖 + 请假业务共 **25 passed**；`test_bare_sql_scope_guard_unit.py`、`test_route_permission_manifest_unit.py`、`test_leave_status_unit.py` 共 **34 passed**；`ruff check app tests scripts alembic`、`mypy app tests`（379 文件）、`bandit -q -r app -x tests`、`alembic check` 通过。
+- 独立复审第 2 轮（2026-12-18，同一独立 Organizer 上下文只读复审当前 diff）：**0 Blocker / 0 Major / 4 Minor，通过**。确认首轮 B1、M1、M2、M3 与承诺抽修的 Minor 均已落实（含 70 项本地复跑中 68 项纯单测通过、2 项本机无 git 的环境性诊断失败）。
+  - 复审 m1 拒绝审计命名/权限码：`principal.py` 新增 `ensure_any_permission`，`_approval_actor` 门禁审计统一用候选权限码 `school.kb.approval|school.approval.leave`，入口缺权限/平台 realm 写 `auth.permission.denied` 并删不可达分支；KB 详情 404、cancel 非 LEAVE 409、approve/reject 不支持类型等通用路径改记 `school.approval.denied`，LEAVE 审批路径保留 `school.leave.approval.denied`。
+  - 复审 m2 跨类型探测残余：TD-550 描述扩为 approve/reject/cancel 跨类型 404/403 差异（仅持单一审批权限或上传权限账号，属 D3-A 固有残余），不改已确认契约。
+  - 复审 m3 指标重复计数：两个拒绝审计 helper 增加 `flushed` 标志，仅 `append_audit` 已成功 flush 后提交失败才补记 `record_audit_write_failure`，避免一次失败重复计数。
+  - 复审 m4 纵深与用例：迁移与模型新增 `ck_leave_requests_days_max`（`days IS NULL OR days <= 366`）；新增 `test_update_draft_clears_stale_class_snapshot_when_unassigned`（学生变为未分班后 PATCH 清空旧班级快照并提交 422 `LEAVE_CLASS_NOT_ASSIGNED`）。
+- 第 2 轮修复后最终验证：请假集成 **13 passed** + 请假业务 **2 passed** + 审批职责分离/状态机/守卫/路由清单/SoD 单测（组内共 **65 passed**）；KB 审批集成/业务 + RLS 覆盖/隔离 **39 passed**；`ruff`、`mypy`（379 文件）、`bandit`、`alembic check` 通过；迁移 `downgrade a7b8c9d0e1f2 → upgrade head` 回环通过。**最终结论：0 Blocker / 0 Major，可提交并开 PR。**
+- PR #208 CI（2026-12-18）：backend run `50135193879` pass 40m31s（2631 passed / 52 skipped；关键包覆盖率全过：app/rbac 80.00%、app/auth 82.42%、app/tenant 81.25%、app/audit 66.67%）；secrets-and-deps run `50135193875` pass 39s。gitleaks 曾把业务测试幂等键字面量误报为 generic-api-key（全历史扫描），现行代码改为拼接并在 `.gitleaks.toml` 按精确字符串放行后通过。PR 待合并。
+
 ### TD-544 裁判“不当追加”口径澄清与 TD-489 v8（2026-12-17，分支 `fix/td-544-judge-addition-boundary`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，不复用实现上下文；未修改文件。

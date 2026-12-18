@@ -78,10 +78,17 @@ def _walk(dependant: Dependant) -> Iterator[PermissionRequirement]:
 
     call: Any = getattr(dependant, "call", None)
     if call is not None:
+        realm = getattr(call, "__rbac_realm__", None)
+        normalized_realm = realm if isinstance(realm, str) else None
         code = getattr(call, "__rbac_permission__", None)
         if isinstance(code, str):
-            realm = getattr(call, "__rbac_realm__", None)
-            yield (code, realm if isinstance(realm, str) else None)
+            yield (code, normalized_realm)
+        # 按审批类型动态分发等场景：声明多个候选权限码（任一匹配由运行时分发校验）。
+        codes = getattr(call, "__rbac_permissions__", None)
+        if isinstance(codes, (tuple, list)):
+            for candidate in codes:
+                if isinstance(candidate, str):
+                    yield (candidate, normalized_realm)
     for sub in getattr(dependant, "dependencies", ()) or ():
         yield from _walk(sub)
 

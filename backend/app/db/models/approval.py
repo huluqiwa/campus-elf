@@ -36,6 +36,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 APPROVAL_TYPE_KB_DOCUMENT = "KB_DOCUMENT"
+APPROVAL_TYPE_LEAVE = "LEAVE"
 
 REQUEST_STATUSES = ("PENDING", "APPROVED", "REJECTED", "CANCELLED")
 REQUEST_RESULTS = ("approve", "reject", "cancel")
@@ -104,6 +105,17 @@ class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Ba
             name="fk_approval_requests_document_version_id_kb_document_versions",
             ondelete="CASCADE",
         ),
+        # M5 LEAVE：显式关联请假单（与 document_version_id 同构；二者最多一个非空）。
+        ForeignKeyConstraint(
+            ["leave_request_id", "tenant_id"],
+            ["leave_requests.id", "leave_requests.tenant_id"],
+            name="fk_approval_requests_leave_request_id_leave_requests",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint(
+            "NOT (document_version_id IS NOT NULL AND leave_request_id IS NOT NULL)",
+            name="subject_exclusive",
+        ),
         ForeignKeyConstraint(
             ["submitter_id", "tenant_id"],
             ["users.id", "users.tenant_id"],
@@ -118,12 +130,21 @@ class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Ba
             unique=True,
             postgresql_where=text("status = 'PENDING'"),
         ),
+        # 部分唯一索引：同一请假单最多一个 PENDING 审批单（迁移与模型同表达式，防漂移）。
+        Index(
+            "uq_approval_requests_tenant_leave_pending",
+            "tenant_id",
+            "leave_request_id",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+        ),
         Index("ix_approval_requests_tenant_status_created", "tenant_id", "status", "created_at"),
         Index("ix_approval_requests_tenant_submitter", "tenant_id", "submitter_id"),
     )
 
     type_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     document_version_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    leave_request_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     submitter_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="PENDING")
     current_step: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
@@ -154,14 +175,23 @@ class ApprovalStep(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base)
             name="fk_approval_steps_acted_by_users",
             ondelete="CASCADE",
         ),
+        # M5 LEAVE：目标审批人（KB 遗留为 NULL，维持权限池语义）。
+        ForeignKeyConstraint(
+            ["approver_id", "tenant_id"],
+            ["users.id", "users.tenant_id"],
+            name="fk_approval_steps_approver_id_users",
+            ondelete="SET NULL",
+        ),
         UniqueConstraint(
             "tenant_id", "request_id", "step_no", name="uq_approval_steps_tenant_request_step"
         ),
+        Index("ix_approval_steps_tenant_approver_status", "tenant_id", "approver_id", "status"),
     )
 
     request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     step_no: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="PENDING")
+    approver_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     acted_by: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     comment: Mapped[str | None] = mapped_column(Text)
@@ -194,6 +224,15 @@ class ApprovalAction(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Bas
         ),
         Index("ix_approval_actions_tenant_request", "tenant_id", "request_id", "created_at"),
         Index("ix_approval_actions_tenant_actor", "tenant_id", "actor_id", "created_at"),
+        # 审批动作幂等：同租户同操作者同键唯一（NULL 不参与，KB 旧路径保持无键）。
+        Index(
+            "uq_approval_actions_tenant_actor_idempotency",
+            "tenant_id",
+            "actor_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
@@ -201,3 +240,4 @@ class ApprovalAction(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Bas
     actor_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     action: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))

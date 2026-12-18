@@ -19,6 +19,7 @@ from app.api.auth import router as auth_router
 from app.api.body_limit import BodyLimit, BodySizeLimitMiddleware
 from app.api.campus_chat import router as campus_chat_router
 from app.api.campus_feedback import router as campus_feedback_router
+from app.api.campus_leaves import router as campus_leaves_router
 from app.api.health import router as health_router
 from app.api.metrics import router as metrics_router
 from app.api.platform_audit import router as platform_audit_router
@@ -179,6 +180,7 @@ def create_app(
     application.include_router(auth_router, prefix=settings.api_prefix)
     application.include_router(campus_chat_router, prefix=settings.api_prefix)
     application.include_router(campus_feedback_router, prefix=settings.api_prefix)
+    application.include_router(campus_leaves_router, prefix=settings.api_prefix)
     application.include_router(platform_audit_router, prefix=settings.api_prefix)
     application.include_router(platform_tenants_router, prefix=settings.api_prefix)
     application.include_router(school_personnel_router, prefix=settings.api_prefix)
