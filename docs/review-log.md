@@ -1,5 +1,12 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第四个功能点：LEAVE-04 C 端请假页面（2026-12-18，分支 `feature/20261218-m5-leave-c-ui`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-04-C-UI.md`、`AGENTS.md` 与已合并后端 `app/api/campus_leaves.py`/`app/leave/service.py` 契约；未修改文件。
+- 范围：`packages/api-client/src/leave.ts` + `leave.test.ts` + `index.ts`；`apps/campus/src/leave-logic.ts`/`leave-api.ts`/`router/index.ts`/`views/HomeView.vue`/`views/LeavesView.vue`/`views/LeaveFormView.vue`/`views/LeaveDetailView.vue`；`e2e/helpers/leave-mock.ts`/`e2e/campus-leaves.spec.ts`；设计简报与 design/handoff/README/test-plan/tech-debt。
+- 审查结论：**0 Blocker / 0 Major（通过）**。核验：api-client 仅走 `session.request` 且 snake_case↔camelCase 映射与后端一致；创建/提交幂等键符合 `^[A-Za-z0-9._:-]{8,128}$`、重试复用且互不混用；前端校验与 `_validate_complete` 同口径（50–1000 字、日期倒置、含首尾 1–366 天、必选审批人）；撤回按钮按 `campus.leave.withdraw` + PENDING 显隐；无敏感字段展示（审批人仅姓名/角色/ID 尾号）；不把前端校验当安全边界，写操作仍由后端鉴权/租户/状态机兜底。
+- 本地验证：`pnpm --filter @campus-elf/api-client test:unit` 134 passed（`leave.test.ts` 10）；`pnpm typecheck`、`pnpm build`、变更文件 eslint + prettier 通过；`pnpm exec playwright test --project=campus` **36 passed**（新增 `campus-leaves.spec.ts` 12 例 + 既有 C 端 24 例回归）。
+
 ### M5 第三个功能点：LEAVE-03 C 端请假表单上下文端点（2026-12-18，分支 `feature/20261218-m5-leave-form-context`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-03-C-CONTEXT.md`、`AGENTS.md` 与既有 `app/leave/service.py`/`app/api/campus_leaves.py` 契约；未修改文件。
