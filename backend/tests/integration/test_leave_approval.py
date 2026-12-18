@@ -1159,3 +1159,130 @@ async def test_update_draft_clears_stale_class_snapshot_when_unassigned(
         assert submit.status_code == 422
         assert submit.json()["detail"]["code"] == "LEAVE_CLASS_NOT_ASSIGNED"
         assert submit.json()["detail"]["field"] == "class_id"
+@pytest.mark.asyncio
+async def test_form_context_profile_options_and_scope(env: LeaveEnv) -> None:
+    async with make_client() as client:
+        headers = await login(client, STUDENT)
+        response = await client.get("/api/v1/campus/leaves/form-context", headers=headers)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["student_name"] == "张三"
+        assert body["student_no"] == "S2026001"
+        assert body["class_id"] == str(env.class_a1_id)
+        assert body["class_name"] == "高一(1)班"
+        assert body["blockers"] == []
+        assert body["approvers"] == [
+            {
+                "id": str(env.head_teacher_id),
+                "display_name": "测试用户",
+                "roles": ["HEAD_TEACHER"],
+            },
+            {
+                "id": str(env.counselor_id),
+                "display_name": "测试用户",
+                "roles": ["COUNSELOR"],
+            },
+        ]
+        for option in body["approvers"]:
+            assert set(option) == {"id", "display_name", "roles"}
+        assert "login_id" not in response.text and "email" not in response.text
+
+        # 仅持待办码、无请假审批权限的班主任仍应出现在选项里（D4-A：动作时再校验权限）
+        class2_headers = await login(client, STUDENT_CLASS2)
+        class2 = await client.get("/api/v1/campus/leaves/form-context", headers=class2_headers)
+        assert class2.status_code == 200, class2.text
+        assert class2.json()["class_name"] == "高一(2)班"
+        assert class2.json()["blockers"] == []
+        assert [item["id"] for item in class2.json()["approvers"]] == [
+            str(env.no_perm_approver_id)
+        ]
+
+        unassigned_headers = await login(client, STUDENT_UNASSIGNED)
+        unassigned = await client.get(
+            "/api/v1/campus/leaves/form-context", headers=unassigned_headers
+        )
+        assert unassigned.status_code == 200, unassigned.text
+        unassigned_body = unassigned.json()
+        assert unassigned_body["student_name"] == "未分班学生"
+        assert unassigned_body["class_id"] is None and unassigned_body["class_name"] is None
+        assert unassigned_body["approvers"] == []
+        assert unassigned_body["blockers"] == ["LEAVE_CLASS_NOT_ASSIGNED"]
+
+        noprofile_headers = await login(client, STUDENT_NOPROFILE)
+        noprofile = await client.get(
+            "/api/v1/campus/leaves/form-context", headers=noprofile_headers
+        )
+        assert noprofile.status_code == 200, noprofile.text
+        noprofile_body = noprofile.json()
+        assert noprofile_body["student_name"] is None and noprofile_body["student_no"] is None
+        assert noprofile_body["approvers"] == []
+        assert set(noprofile_body["blockers"]) == {
+            "LEAVE_STUDENT_PROFILE_INCOMPLETE",
+            "LEAVE_CLASS_NOT_ASSIGNED",
+        }
+
+        b_headers = await login(client, B_STUDENT, school_code=SCHOOL_B)
+        b_context = await client.get("/api/v1/campus/leaves/form-context", headers=b_headers)
+        assert b_context.status_code == 200, b_context.text
+        b_body = b_context.json()
+        assert b_body["student_name"] == "跨租学生"
+        assert b_body["class_name"] == "高一(1)班"
+        assert [item["id"] for item in b_body["approvers"]] == [str(env.b_teacher_id)]
+
+        noperm_headers = await login(client, STUDENT_NOPERM)
+        noperm = await client.get("/api/v1/campus/leaves/form-context", headers=noperm_headers)
+        assert noperm.status_code == 403
+
+        platform_headers = await login_platform(client, PLATFORM_OPERATOR, password=PASSWORD)
+        platform = await client.get(
+            "/api/v1/campus/leaves/form-context", headers=platform_headers
+        )
+        assert platform.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_form_context_merges_dual_role_and_reports_missing_approvers(
+    env: LeaveEnv,
+) -> None:
+    async with make_client() as client:
+        headers = await login(client, STUDENT)
+        # 同一人兼任班主任与辅导员：合并为一条、roles 含两项；空白 display_name 归一为 null
+        await execute(
+            "update classes set counselor_id = head_teacher_id where id = :cid",
+            cid=env.class_a1_id,
+        )
+        await execute(
+            "update users set display_name = '   ' where id = :uid",
+            uid=env.head_teacher_id,
+        )
+        merged = await client.get("/api/v1/campus/leaves/form-context", headers=headers)
+        assert merged.status_code == 200, merged.text
+        assert merged.json()["approvers"] == [
+            {
+                "id": str(env.head_teacher_id),
+                "display_name": None,
+                "roles": ["HEAD_TEACHER", "COUNSELOR"],
+            }
+        ]
+        assert merged.json()["blockers"] == []
+
+        # 班级既无班主任也无辅导员：返回空选项与阻塞码
+        await execute(
+            "update classes set head_teacher_id = null, counselor_id = null where id = :cid",
+            cid=env.class_a1_id,
+        )
+        empty = await client.get("/api/v1/campus/leaves/form-context", headers=headers)
+        assert empty.status_code == 200, empty.text
+        assert empty.json()["approvers"] == []
+        assert empty.json()["blockers"] == ["LEAVE_APPROVER_UNAVAILABLE"]
+
+        # 唯一候选项是学生本人：与提交校验同源排除本人，给出无可审批人阻塞码
+        await execute(
+            "update classes set head_teacher_id = :sid, counselor_id = null where id = :cid",
+            sid=env.student_id,
+            cid=env.class_a1_id,
+        )
+        self_only = await client.get("/api/v1/campus/leaves/form-context", headers=headers)
+        assert self_only.status_code == 200, self_only.text
+        assert self_only.json()["approvers"] == []
+        assert self_only.json()["blockers"] == ["LEAVE_APPROVER_UNAVAILABLE"]

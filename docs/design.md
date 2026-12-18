@@ -667,6 +667,7 @@ GET  /api/v1/platform/tenants/{id}/review-records
 **M3 KB-02B 已实现（前端，2026-11-07）**：审批中心页 `/approvals`（挂 `school.approval.todo`；待办/已办两 tab 游标分页 + 详情抽屉：版本快照、步骤与动作留痕、驳回理由）；通过/驳回挂 `school.kb.approval`（通过一次确认、驳回理由前端先拦 strip 非空 + ≤500 码点）、撤销挂 `school.kb.upload` 自助（提交人判据）；自批**不做前端预判**（前端无版本归属数据，403 交后端裁决）。KB 文档抽屉入口：按状态+权限给「提交审批」（仅 `PENDING_APPROVAL`）/「创建构建」（仅 `APPROVED`），重复动作吃后端 409（服务端是唯一门禁）；REJECTED 文档给「到审批中心 → 已办查看」指引（文档维度直显理由挂 TD-291 → KB-03）；`kb-logic` 补 `APPROVED/REJECTED` 文案。mock 判据以函数名锚点手抄后端（TD-253 口径），全栈链路缺口登记 TD-292。
 | POST | `/campus/leaves` | 创建请假草稿（可部分字段；`campus.leave.create`；必填 `Idempotency-Key`，201 新建/200 重放） |
 | GET | `/campus/leaves` | 我的请假列表（本人；游标分页） |
+| GET | `/campus/leaves/form-context` | 请假表单上下文：本人姓名/学号/班级快照 + 本班班主任/辅导员选项（`id/display_name/roles`，同一人兼任合并）+ 阻塞码 `blockers`（`campus.leave.create`；本人只读，不返回登录名/邮箱） |
 | GET | `/campus/leaves/{id}` | 本人详情/只读预览（他人/跨租 404） |
 | PATCH | `/campus/leaves/{id}` | 编辑本人 DRAFT（部分字段；非 DRAFT 409） |
 | DELETE | `/campus/leaves/{id}` | 物理删除本人 DRAFT（删历史+审计保留；非 DRAFT 409；重复删除 404） |
