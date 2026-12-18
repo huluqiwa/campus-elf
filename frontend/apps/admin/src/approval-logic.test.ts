@@ -9,9 +9,13 @@ import {
   approvalStatusMeta,
   actionLabel,
   approvalTypeLabel,
+  approveConfirmText,
+  approveSuccessText,
   cancelGate,
   decideGate,
   kbEntryConflictMessage,
+  leaveSnapshot,
+  rejectSuccessText,
 } from "./approval-logic";
 
 function request(overrides: Partial<ApprovalRequestView> = {}): ApprovalRequestView {
@@ -53,7 +57,8 @@ describe("actionLabel / approvalTypeLabel", () => {
     expect(actionLabel("cancel")).toBe("撤销");
     expect(actionLabel("???")).toBe("未知动作（???）");
     expect(approvalTypeLabel("KB_DOCUMENT")).toBe("知识库文档");
-    expect(approvalTypeLabel("LEAVE")).toBe("未知类型（LEAVE）");
+    expect(approvalTypeLabel("LEAVE")).toBe("请假申请");
+    expect(approvalTypeLabel("CUSTOM_TYPE")).toBe("未知类型（CUSTOM_TYPE）");
   });
 });
 
@@ -84,7 +89,7 @@ describe("decideGate", () => {
   });
 
   it("本页不支持的类型 → 拒绝（后端 APPROVAL_TYPE_NOT_SUPPORTED 同款判据）", () => {
-    const gate = decideGate(request({ type_code: "LEAVE" }), ["school.kb.approval"]);
+    const gate = decideGate(request({ type_code: "CUSTOM_TYPE" }), ["school.kb.approval"]);
     expect(gate.allowed).toBe(false);
     expect(gate.hint).toContain("暂不支持");
   });
@@ -96,6 +101,20 @@ describe("decideGate", () => {
     ]);
     expect(gate.allowed).toBe(true);
     expect(gate.hint).toBeNull();
+  });
+
+  it("LEAVE 需要 school.approval.leave；只持知识库审批码时提示请假审批缺失", () => {
+    const leaveRequest = request({ type_code: "LEAVE", title: "张三 请假申请（2天）" });
+    const denied = decideGate(leaveRequest, ["school.kb.approval", "school.approval.todo"]);
+    expect(denied.allowed).toBe(false);
+    expect(denied.hint).toContain("请假审批");
+    expect(decideGate(leaveRequest, ["school.approval.leave"]).allowed).toBe(true);
+  });
+
+  it("只持请假审批码时 KB_DOCUMENT 仍需知识库审批码", () => {
+    const denied = decideGate(request(), ["school.approval.leave"]);
+    expect(denied.allowed).toBe(false);
+    expect(denied.hint).toContain("知识库审批");
   });
 });
 
@@ -120,6 +139,62 @@ describe("cancelGate", () => {
 
   it("不知道自己是谁（selfUserId=null）→ 拒绝，不放行危险按钮", () => {
     expect(cancelGate(request(), null, ["school.kb.upload"]).allowed).toBe(false);
+  });
+
+  it("LEAVE 单不走审批中心撤销，即使有上传/审批码也拒绝并提示学生端撤回", () => {
+    const gate = cancelGate(request({ type_code: "LEAVE", submitter_id: "u-1" }), "u-1", [
+      "school.kb.upload",
+      "school.kb.approval",
+      "school.approval.leave",
+    ]);
+    expect(gate.allowed).toBe(false);
+    expect(gate.hint).toContain("C 端撤回");
+  });
+});
+
+describe("leaveSnapshot / 文案", () => {
+  it("从后端提交快照提取请假字段；空快照返回 null，缺字段给 null", () => {
+    expect(leaveSnapshot(null)).toBeNull();
+    expect(
+      leaveSnapshot({
+        student_name: "张三",
+        student_no: "2026001",
+        class_name: "高一(1)班",
+        start_date: "2026-12-20",
+        end_date: "2026-12-21",
+        days: 2,
+        reason: "发烧就医",
+        approver_id: "approver-1",
+      }),
+    ).toEqual({
+      studentName: "张三",
+      studentNo: "2026001",
+      className: "高一(1)班",
+      startDate: "2026-12-20",
+      endDate: "2026-12-21",
+      days: 2,
+      reason: "发烧就医",
+      approverId: "approver-1",
+    });
+    expect(leaveSnapshot({ days: "not-a-number" })).toEqual({
+      studentName: null,
+      studentNo: null,
+      className: null,
+      startDate: null,
+      endDate: null,
+      days: null,
+      reason: null,
+      approverId: null,
+    });
+  });
+
+  it("通过/驳回文案按类型区分 KB 与请假", () => {
+    const kb = request();
+    const leave = request({ type_code: "LEAVE", title: "张三 请假申请（2天）" });
+    expect(approveConfirmText(kb)).toContain("创建构建任务");
+    expect(approveConfirmText(leave)).toContain("请假申请生效");
+    expect(approveSuccessText(leave)).toBe("已通过该请假申请");
+    expect(rejectSuccessText(leave)).toContain("请假详情");
   });
 });
 

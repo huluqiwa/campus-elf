@@ -1,5 +1,12 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第二个功能点：LEAVE-02 管理端审批中心请假适配（2026-12-18，分支 `feature/20261218-m5-leave-approval-ui`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-02-B-UI.md`、`AGENTS.md` 与已合并后端契约；未修改文件。
+- 范围：admin `approval-logic.ts`/`approval-logic.test.ts`/`ApprovalDetailDrawer.vue`、e2e `approval-mock.ts`/`admin-approvals.spec.ts`、设计简报与 handoff/README/test-plan。
+- 审查结论：**0 Blocker / 0 Major / 7 Minor，通过**（Minor 非阻塞，未扩张后端接口/权限/状态机；类型权限门禁仍由后端最终裁决）。
+- 本地验证：admin 全量单测 208 passed（含 `approval-logic.test.ts` 18）；`pnpm typecheck` 全包通过；变更文件 eslint + prettier 通过；`pnpm build` + Playwright mock E2E `admin-approvals.spec.ts` 15 passed（原 13 + 请假 2）。
+
 ### M5 首个功能点：LEAVE-01/02 + APV-03 请假后端闭环（2026-12-18，分支 `feature/20261218-m5-leave-approval`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-01-02.md` 与 `AGENTS.md`，不复用实现上下文；未修改文件。

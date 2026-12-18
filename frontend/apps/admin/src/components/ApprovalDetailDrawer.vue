@@ -20,8 +20,12 @@ import {
   approvalReasonError,
   approvalStatusMeta,
   approvalTypeLabel,
+  approveConfirmText,
+  approveSuccessText,
   cancelGate,
   decideGate,
+  leaveSnapshot,
+  rejectSuccessText,
 } from "../approval-logic";
 
 const props = defineProps<{
@@ -82,6 +86,16 @@ const snapshot = computed(() => {
   };
 });
 
+const leaveInfo = computed(() =>
+  request.value?.type_code === "LEAVE" ? leaveSnapshot(request.value.payload) : null,
+);
+
+const leavePeriod = computed(() => {
+  const info = leaveInfo.value;
+  if (!info?.startDate && !info?.endDate) return "—";
+  return `${info.startDate ?? "—"} 至 ${info.endDate ?? "—"}`;
+});
+
 async function loadDetail(requestId: string, generation: number): Promise<void> {
   loading.value = true;
   try {
@@ -128,16 +142,14 @@ async function reload(): Promise<void> {
 async function onApprove(): Promise<void> {
   const current = request.value;
   if (!current) return;
-  const confirmed = await ElMessageBox.confirm(
-    `确认通过「${current.title}」？通过后该版本即可创建构建任务，且不能再撤销本审批。`,
-    "通过确认",
-    { type: "warning" },
-  ).catch(() => false);
+  const confirmed = await ElMessageBox.confirm(approveConfirmText(current), "通过确认", {
+    type: "warning",
+  }).catch(() => false);
   if (!confirmed) return;
   deciding.value = true;
   try {
     await approvalsApi.approve(current.id, {});
-    ElMessage.success("已通过该审批单");
+    ElMessage.success(approveSuccessText(current));
     emit("changed");
     await reload();
   } catch (error) {
@@ -158,7 +170,7 @@ async function onReject(): Promise<void> {
   deciding.value = true;
   try {
     await approvalsApi.reject(current.id, { reason: rejectReason.value.trim() });
-    ElMessage.success("已驳回该审批单，提交人会在已办列表看到理由");
+    ElMessage.success(rejectSuccessText(current));
     emit("changed");
     await reload();
   } catch (error) {
@@ -270,7 +282,11 @@ function stepStatusMeta(status: string) {
           </el-descriptions-item>
         </el-descriptions>
 
-        <section class="section" data-testid="approval-snapshot">
+        <section
+          v-if="request.type_code === 'KB_DOCUMENT'"
+          class="section"
+          data-testid="approval-snapshot"
+        >
           <h3>提交时版本快照</h3>
           <template v-if="snapshot">
             <el-descriptions :column="1" border size="small">
@@ -303,6 +319,41 @@ function stepStatusMeta(status: string) {
             </el-descriptions>
           </template>
           <p v-else class="muted">该审批单没有版本快照。</p>
+        </section>
+
+        <section
+          v-else-if="request.type_code === 'LEAVE'"
+          class="section"
+          data-testid="approval-leave-snapshot"
+        >
+          <h3>请假信息</h3>
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="学生姓名">
+              {{ leaveInfo?.studentName ?? "—" }}
+            </el-descriptions-item>
+            <el-descriptions-item label="学号">
+              {{ leaveInfo?.studentNo ?? "—" }}
+            </el-descriptions-item>
+            <el-descriptions-item label="班级">
+              {{ leaveInfo?.className ?? "—" }}
+            </el-descriptions-item>
+            <el-descriptions-item label="请假时间">{{ leavePeriod }}</el-descriptions-item>
+            <el-descriptions-item label="天数">
+              {{
+                leaveInfo?.days !== null && leaveInfo?.days !== undefined
+                  ? `${leaveInfo.days} 天`
+                  : "—"
+              }}
+            </el-descriptions-item>
+            <el-descriptions-item label="审批人">
+              {{ actorLabel(leaveInfo?.approverId ?? null) }}
+            </el-descriptions-item>
+            <el-descriptions-item label="请假缘由">
+              <span class="leave-reason" data-testid="approval-leave-reason">{{
+                leaveInfo?.reason ?? "—"
+              }}</span>
+            </el-descriptions-item>
+          </el-descriptions>
         </section>
 
         <section class="section" data-testid="approval-steps">
@@ -363,12 +414,24 @@ function stepStatusMeta(status: string) {
           <p v-else-if="gates.approve.hint" class="gate-hint" data-testid="approval-decide-hint">
             {{ gates.approve.hint }}
           </p>
+          <p
+            v-if="request.type_code === 'LEAVE'"
+            class="gate-hint"
+            data-testid="approval-leave-cancel-hint"
+          >
+            请假申请由学生在 C 端撤回，审批中心不支持撤销
+          </p>
           <template v-if="gates.cancel.allowed">
             <el-button plain :loading="cancelling" data-testid="approval-cancel" @click="onCancel">
               撤销我的提交
             </el-button>
           </template>
-          <p v-else-if="gates.cancel.hint && !gates.approve.allowed" class="gate-hint">
+          <p
+            v-else-if="
+              gates.cancel.hint && !gates.approve.allowed && request.type_code === 'KB_DOCUMENT'
+            "
+            class="gate-hint"
+          >
             {{ gates.cancel.hint }}
           </p>
         </section>
@@ -426,6 +489,10 @@ function stepStatusMeta(status: string) {
 }
 .reject-reason {
   color: var(--el-color-danger);
+}
+.leave-reason {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .tag {
   margin-right: 6px;

@@ -84,6 +84,7 @@ export interface ApprovalMock {
 
 export interface ApprovalRequestOverrides {
   id?: string;
+  type_code?: string;
   title?: string;
   status?: string;
   result?: string | null;
@@ -113,6 +114,25 @@ export function approvalPayload(overrides: Record<string, unknown> = {}): Record
     scan_engine: "clamav",
     scanned_at: "2026-11-06T09:00:00Z",
     created_by: SUBMITTER_OTHER,
+    ...overrides,
+  };
+}
+
+/** 请假单提交快照的最小形态（对齐后端 `leave/service.py` 的 payload 键）。 */
+export function leaveApprovalPayload(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    leave_id: "80000000-0000-0000-0000-000000000001",
+    student_name: "张三",
+    student_no: "2026001",
+    class_id: "70000000-0000-0000-0000-000000000001",
+    class_name: "高一(1)班",
+    reason: "因身体不适需要请假前往医院检查并居家休息两天，特此说明情况恳请批准。",
+    days: 2,
+    start_date: "2026-12-20",
+    end_date: "2026-12-21",
+    approver_id: "95000000-0000-0000-0000-000000000001",
     ...overrides,
   };
 }
@@ -423,6 +443,14 @@ export async function mockApprovalsApi(
     // `service.py::cancel_request`：404 → 状态机 → 提交人
     if (!request) {
       return json(route, 404, { detail: { code: "APPROVAL_NOT_FOUND", message: "审批单不存在" } });
+    }
+    if (request.type_code !== "KB_DOCUMENT") {
+      return json(route, 409, {
+        detail: {
+          code: "APPROVAL_TYPE_UNSUPPORTED",
+          message: "该审批类型不支持在审批中心撤销",
+        },
+      });
     }
     if (request.status !== "PENDING") {
       return json(route, 409, {
