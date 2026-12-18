@@ -404,6 +404,19 @@ _SQL: dict[Realm, dict[str, str]] = {
 }
 
 
+# 可登录/可刷新的租户用户状态：active 正常；retention_readonly 为账号删除/撤权审批
+# 通过后的 5 天只读保留期（DEL-03）——允许登录与刷新，写操作由认证依赖统一拦 403。
+_TENANT_LOGIN_STATUSES = frozenset({"active", "retention_readonly"})
+
+
+def _login_status_allowed(realm: Realm, status: object) -> bool:
+    """该 realm 下此账号状态是否允许签发/延续会话（平台 realm 仍仅 active）。"""
+
+    if status == "active":
+        return True
+    return realm == "tenant" and status == "retention_readonly"
+
+
 def _refresh_insert_sql(realm: Realm) -> str:
     """刷新令牌插入语句（租户/平台各一条字面量）。"""
 
@@ -952,7 +965,7 @@ async def login_tenant(
         )
         if user_row is None:
             failure_reason = "unknown_account"
-        elif user_row["status"] != "active":
+        elif user_row["status"] not in _TENANT_LOGIN_STATUSES:
             failure_reason = "account_unavailable"
         elif locked:
             failure_reason = "locked"
@@ -966,12 +979,17 @@ async def login_tenant(
             password_ok = await anyio.to_thread.run_sync(verify_password, password, stored_hash)
 
         roles: frozenset[str] = frozenset()
-        if user_row is not None and user_row["status"] == "active":
+        if user_row is not None and user_row["status"] in _TENANT_LOGIN_STATUSES:
             roles = await _load_roles(
                 session, realm="tenant", tenant_id=tenant_id, user_id=user_row["id"]
             )
 
-        if user_row is not None and password_ok and user_row["status"] == "active" and not locked:
+        if (
+            user_row is not None
+            and password_ok
+            and user_row["status"] in _TENANT_LOGIN_STATUSES
+            and not locked
+        ):
             if bool(user_row["mfa_enabled"]):
                 # 密码通过但还需 TOTP：不清失败计数、不占会话名额、不签发会话
                 mfa_token, challenge_jti = create_mfa_token(
@@ -1387,7 +1405,7 @@ async def verify_mfa(
         state: RowMapping | None = row
         if state is None:
             failure_reason = "unknown_account"
-        elif state["status"] != "active":
+        elif not _login_status_allowed(realm, state["status"]):
             failure_reason = "account_unavailable"
         elif int(state["token_version"]) != claims.token_version:
             # 改密/停用/MFA 变更已轮换会话：旧挑战必须作废，否则可绕过新状态
@@ -2634,7 +2652,7 @@ async def _rotate(
         .mappings()
         .one_or_none()
     )
-    if user_row is None or user_row["status"] != "active":
+    if user_row is None or not _login_status_allowed(realm, user_row["status"]):
         raise _RefreshFailure(
             "account_unavailable", family_id=row["family_id"], user_id=row["user_id"]
         )

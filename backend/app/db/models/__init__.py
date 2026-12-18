@@ -62,9 +62,12 @@ from app.db.models.rbac import (
 )
 from app.db.models.settings import SystemSetting
 from app.db.models.tenant import PlatformUser, Tenant
+from app.db.models.termination import AccountTerminationEvent, AccountTerminationRequest
 
 __all__ = [
     "PERMISSION_CATALOG",
+    "AccountTerminationEvent",
+    "AccountTerminationRequest",
     "ApprovalAction",
     "ApprovalRequest",
     "ApprovalStep",

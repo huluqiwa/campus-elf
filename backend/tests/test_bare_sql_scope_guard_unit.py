@@ -112,6 +112,20 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
             "租户连接 + RLS 双重隔离；拒绝路径在独立事务写 denied 审计"
         )
     },
+    "app/termination/service.py": {
+        "users": (
+            "账号删除/撤权审批通过（M5 DEL-03）：在同一事务内把被处理人 `users.status` 改为 "
+            "`retention_readonly` 并 `token_version + 1`（条件 `status='active'`），属安全状态"
+            "迁移而非业务数据读取；目标行先经仓储 `FOR UPDATE` 行锁定位，显式 `tenant_id`，"
+            "租户连接 + RLS 双重隔离"
+        ),
+        "refresh_tokens": (
+            "同上：通过时撤销该账号全部未撤销未过期刷新令牌家族（`revoked_reason='account_deleted'`），"
+            "与账号停用同口径的凭证吊销；谓词带 user_id + tenant_id"
+        ),
+        "roles": "唯一活跃超管判定（D8）：`roles`/`user_roles` 是授权判据本身，只读计数、显式 tenant_id",
+        "user_roles": "同上：只读统计持 `school_super_admin` 的活跃账号数",
+    },
 }
 
 # 豁免条目上限：超过就说明"直连"正在变成常态，必须回头收敛到仓储。
@@ -119,7 +133,8 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
 # M2-UI3 +1（rbac/binding.py 同理：绑定行就是授权判据，且需按集合批量读写）。
 # M2-UI3 +1（personnel/account_admin.py：状态迁移与凭证吊销，与 auth/service.py 同类）。
 # M4-AI06/07：+persistence.py（会话持久化按 user_id 精确操作本人数据）
-MAX_EXEMPT_MODULES = 16
+# M5-DEL-01/02/03：+termination/service.py（账号删除/撤权状态迁移与凭证吊销，同 account_admin）
+MAX_EXEMPT_MODULES = 17
 
 # 已知命名盲区（M2-ORG02 复审登记）：`sa_update(Model)` 形态不匹配下方 update 正则。
 # 当前两处使用（retry CAS / 看门狗收口）均为「行经仓储取得 + 条件更新」的正当路径且 RLS 生效；

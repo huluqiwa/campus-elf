@@ -37,6 +37,7 @@ from app.db.base import Base, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyM
 
 APPROVAL_TYPE_KB_DOCUMENT = "KB_DOCUMENT"
 APPROVAL_TYPE_LEAVE = "LEAVE"
+APPROVAL_TYPE_ACCOUNT_TERMINATION = "ACCOUNT_TERMINATION"
 
 REQUEST_STATUSES = ("PENDING", "APPROVED", "REJECTED", "CANCELLED")
 REQUEST_RESULTS = ("approve", "reject", "cancel")
@@ -105,15 +106,23 @@ class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Ba
             name="fk_approval_requests_document_version_id_kb_document_versions",
             ondelete="CASCADE",
         ),
-        # M5 LEAVE：显式关联请假单（与 document_version_id 同构；二者最多一个非空）。
+        # M5 LEAVE：显式关联请假单（与 document_version_id 同构；三者最多一个非空）。
         ForeignKeyConstraint(
             ["leave_request_id", "tenant_id"],
             ["leave_requests.id", "leave_requests.tenant_id"],
             name="fk_approval_requests_leave_request_id_leave_requests",
             ondelete="CASCADE",
         ),
+        # M5 DEL（APV-04）：显式关联账号删除/撤权申请（三选一互斥）。
+        ForeignKeyConstraint(
+            ["account_termination_request_id", "tenant_id"],
+            ["account_termination_requests.id", "account_termination_requests.tenant_id"],
+            name="fk_approval_requests_account_termination_request_id",
+            ondelete="CASCADE",
+        ),
         CheckConstraint(
-            "NOT (document_version_id IS NOT NULL AND leave_request_id IS NOT NULL)",
+            "(document_version_id IS NOT NULL)::int + (leave_request_id IS NOT NULL)::int"
+            " + (account_termination_request_id IS NOT NULL)::int <= 1",
             name="subject_exclusive",
         ),
         ForeignKeyConstraint(
@@ -138,6 +147,14 @@ class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Ba
             unique=True,
             postgresql_where=text("status = 'PENDING'"),
         ),
+        # 部分唯一索引：同一账号删除/撤权申请最多一个 PENDING 审批单（迁移与模型同表达式，防漂移）。
+        Index(
+            "uq_approval_requests_tenant_termination_pending",
+            "tenant_id",
+            "account_termination_request_id",
+            unique=True,
+            postgresql_where=text("status = 'PENDING'"),
+        ),
         Index("ix_approval_requests_tenant_status_created", "tenant_id", "status", "created_at"),
         Index("ix_approval_requests_tenant_submitter", "tenant_id", "submitter_id"),
     )
@@ -145,6 +162,7 @@ class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Ba
     type_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     document_version_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     leave_request_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    account_termination_request_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     submitter_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="PENDING")
     current_step: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")

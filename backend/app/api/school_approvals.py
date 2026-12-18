@@ -36,7 +36,11 @@ from app.auth.principal import (
     ensure_permission,
     require_permission,
 )
-from app.db.models.approval import APPROVAL_TYPE_KB_DOCUMENT, APPROVAL_TYPE_LEAVE
+from app.db.models.approval import (
+    APPROVAL_TYPE_ACCOUNT_TERMINATION,
+    APPROVAL_TYPE_KB_DOCUMENT,
+    APPROVAL_TYPE_LEAVE,
+)
 from app.db.session import db_session
 from app.kb.service import (
     ApprovalOutcome,
@@ -48,6 +52,10 @@ from app.leave.service import (
     LeaveError,
     decide_leave_approval,
     record_leave_approval_denied,
+)
+from app.termination.service import (
+    TerminationError,
+    decide_termination_approval,
 )
 
 router = APIRouter(prefix="/school/approvals", tags=["school-approvals"])
@@ -62,8 +70,19 @@ async def _approval_actor(request: Request, principal: CurrentPrincipal) -> Prin
 
     先挡住无任何审批权限的普通账号，避免通过 404/409/403 差异探测审批单存在性与类型；
     平台 realm / 缺权限统一走 `ensure_any_permission` 写 `auth.permission.denied` 后 403。
+    拒绝审计的 resource_id 拼接串须保持在 64 字符以内，故拒绝路径仍沿用原有两种审批权限
+    （KB/LEAVE）的拼接串；只持终止审批权限的账号在快速放行分支直接通过。
     """
 
+    if principal.realm == "tenant" and any(
+        principal.has_permission(code)
+        for code in (
+            "school.kb.approval",
+            "school.approval.leave",
+            "school.approval.account_termination",
+        )
+    ):
+        return principal
     await ensure_any_permission(
         principal,
         ("school.kb.approval", "school.approval.leave"),
@@ -78,6 +97,7 @@ async def _approval_actor(request: Request, principal: CurrentPrincipal) -> Prin
 _approval_actor.__rbac_permissions__ = (  # type: ignore[attr-defined]
     "school.kb.approval",
     "school.approval.leave",
+    "school.approval.account_termination",
 )
 _approval_actor.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
 ApprovalActorDep = Depends(_approval_actor)
@@ -120,6 +140,7 @@ class ApprovalRequestResponse(BaseModel):
     submitter_id: UUID
     document_version_id: UUID | None
     leave_request_id: UUID | None = None
+    account_termination_request_id: UUID | None = None
     payload: dict[str, Any] | None
     current_step: int
     created_at: datetime
@@ -146,7 +167,9 @@ def _tenant_or_403(principal: Principal) -> UUID:
     return principal.tenant_id
 
 
-def _http_error(error: ApprovalError | KbError | LeaveError) -> HTTPException:
+def _http_error(
+    error: ApprovalError | KbError | LeaveError | TerminationError
+) -> HTTPException:
     detail: dict[str, object] = {"code": error.code, "message": error.message}
     if isinstance(error, LeaveError) and error.field is not None:
         detail["field"] = error.field
@@ -164,6 +187,7 @@ def _request_response(view: ApprovalRequestView) -> ApprovalRequestResponse:
         submitter_id=view.submitter_id,
         document_version_id=view.document_version_id,
         leave_request_id=view.leave_request_id,
+        account_termination_request_id=view.account_termination_request_id,
         payload=view.payload,
         current_step=view.current_step,
         created_at=view.created_at,
@@ -216,6 +240,9 @@ async def list_approval_todo(
                 actor_id=viewer.user_id,
                 limit=limit,
                 cursor=cursor,
+                can_view_termination=viewer.has_permission(
+                    "school.approval.account_termination"
+                ),
             )
         except ApprovalError as exc:
             raise _http_error(exc) from exc
@@ -237,7 +264,14 @@ async def list_approval_done(
     async with db_session(tenant_id=tenant_id) as session:
         try:
             rows, next_cursor = await list_done(
-                session, tenant_id=tenant_id, actor_id=viewer.user_id, limit=limit, cursor=cursor
+                session,
+                tenant_id=tenant_id,
+                actor_id=viewer.user_id,
+                limit=limit,
+                cursor=cursor,
+                can_view_termination=viewer.has_permission(
+                    "school.approval.account_termination"
+                ),
             )
         except ApprovalError as exc:
             raise _http_error(exc) from exc
@@ -262,6 +296,9 @@ async def get_approval_detail(
             tenant_id=tenant_id,
             request_id=approval_request_id,
             viewer_id=viewer.user_id,
+            can_view_termination=viewer.has_permission(
+                "school.approval.account_termination"
+            ),
         )
     if detail is None:
         await record_leave_approval_denied(
@@ -311,7 +348,11 @@ async def _decide_approval(
             status_code=404,
             detail={"code": "APPROVAL_NOT_FOUND", "message": "审批单不存在"},
         )
-    if type_code not in (APPROVAL_TYPE_KB_DOCUMENT, APPROVAL_TYPE_LEAVE):
+    if type_code not in (
+        APPROVAL_TYPE_KB_DOCUMENT,
+        APPROVAL_TYPE_LEAVE,
+        APPROVAL_TYPE_ACCOUNT_TERMINATION,
+    ):
         await record_leave_approval_denied(
             tenant_id=tenant_id,
             actor_id=approver.user_id,
@@ -343,6 +384,23 @@ async def _decide_approval(
         except KbError as exc:
             raise _http_error(exc) from exc
         return _outcome_request(outcome)
+    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION:
+        await ensure_permission(
+            approver, "school.approval.account_termination", request, realm="tenant"
+        )
+        try:
+            view = await decide_termination_approval(
+                tenant_id=tenant_id,
+                approval_request_id=approval_request_id,
+                actor_id=approver.user_id,
+                action=action,
+                reason=reason,
+                request_id=request_id,
+                idempotency_key=idempotency_key,
+            )
+        except TerminationError as exc:
+            raise _http_error(exc) from exc
+        return _request_response(view)
     await ensure_permission(approver, "school.approval.leave", request, realm="tenant")
     try:
         view = await decide_leave_approval(

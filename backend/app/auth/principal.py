@@ -37,6 +37,20 @@ _GATE_ALLOWED_SUFFIXES = (
     "/auth/me",
 )
 
+# 账号删除/撤权保留期只读态（DEL-03）：除安全方法（GET/HEAD/OPTIONS）与精确白名单
+# 路径外，所有请求一律 403。白名单只放登出（申诉入口在后续功能点加入本清单）。
+_READONLY_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_READONLY_ALLOWED_SUFFIXES = ("/auth/logout",)
+
+
+def _is_readonly_path_allowed(path: str) -> bool:
+    """只读态白名单（去尾斜杠后精确比较，前缀取配置的 api_prefix）。"""
+
+    prefix = get_settings().api_prefix.rstrip("/")
+    normalized = path.rstrip("/") or "/"
+    return normalized in {f"{prefix}{suffix}" for suffix in _READONLY_ALLOWED_SUFFIXES}
+
+
 # 每请求解析当前主体数据范围的 SQL（RBAC-02；判据本身在 `app/rbac/scopes.py`）。
 # 为什么在租户连接里查：`data_scopes` 是租户级表，RLS 已经挡掉跨租，所以不额外拼 tenant 条件；
 # 角色范围与用户范围**取并集**（矩阵 §2：用户级授权是"额外给"，不是"收窄"）。
@@ -81,6 +95,8 @@ class Principal:
     school_names: frozenset[str] = frozenset()
     # 当前会话是否完成过 MFA（来自访问令牌 amr；改密重签时原样保留）
     mfa_verified: bool = False
+    # 是否处于账号删除/撤权保留期只读态（DEL-03；每次请求从 users.status 读取）
+    read_only: bool = False
 
     def has_permission(self, code: str) -> bool:
         """是否具备某权限码。"""
@@ -105,6 +121,7 @@ class _Identity:
     """一次数据库读取的结果（状态、令牌版本、角色、权限码、数据范围）。"""
 
     active: bool
+    read_only: bool
     token_version: int
     roles: frozenset[str]
     permissions: frozenset[str]
@@ -194,8 +211,11 @@ async def _tenant_identity(session: AsyncSession, user_id: UUID) -> _Identity:
             for scope_row in scope_rows
         ],
     )
+    # retention_readonly 允许登录（只读会话）；其余非 active 状态仍按不可用拒绝。
+    read_only = row["status"] == "retention_readonly"
     return _Identity(
-        active=row["status"] == "active",
+        active=row["status"] == "active" or read_only,
+        read_only=read_only,
         token_version=int(row["token_version"]),
         roles=frozenset(str(code) for code in role_rows),
         permissions=frozenset(str(code) for code in permission_rows),
@@ -245,6 +265,7 @@ async def _platform_identity(session: AsyncSession, user_id: UUID) -> _Identity:
     ).scalars().all()
     return _Identity(
         active=row["status"] == "active",
+        read_only=False,
         token_version=int(row["token_version"]),
         roles=frozenset(str(code) for code in role_rows),
         permissions=frozenset(str(code) for code in permission_rows),
@@ -304,7 +325,25 @@ async def get_current_principal(
         )
     )
 
-    if must_change_password and not _is_gate_allowed(request.url.path):
+    if (
+        identity.read_only
+        and request.method.upper() not in _READONLY_SAFE_METHODS
+        and not _is_readonly_path_allowed(request.url.path)
+    ):
+        await _audit_readonly_denied(
+            claims.subject, claims.tenant_id, request
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="账号处于删除保留期，仅可查看与申诉",
+            headers={"X-Auth-Error": "ACCOUNT_RETENTION_READONLY"},
+        )
+
+    if (
+        must_change_password
+        and not identity.read_only
+        and not _is_gate_allowed(request.url.path)
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="首次登录必须修改密码后才能使用其他功能",
@@ -325,6 +364,7 @@ async def get_current_principal(
         class_ids=identity.class_ids,
         school_names=identity.school_names,
         mfa_verified=claims.mfa_verified,
+        read_only=identity.read_only,
     )
 
 
@@ -484,3 +524,43 @@ async def _audit_denied(
             extra={"permission": code},
         )
         return
+
+
+async def _audit_readonly_denied(
+    actor_id: UUID, tenant_id: UUID | None, request: Request
+) -> None:
+    """保留期只读账号的写请求被拒留痕（best-effort，不改变 403 结果）。
+
+    metadata 只落方法与路径（不含查询串/请求体，避免把申诉理由等正文写进审计）。
+    """
+
+    from app.audit.writer import append_audit
+    from app.core.metrics import record_audit_write_failure, record_permission_denial
+
+    record_permission_denial("tenant", "account_retention_readonly")
+    if tenant_id is None:
+        return
+    flushed = False
+    try:
+        async with db_session(tenant_id=tenant_id) as session:
+            await append_audit(
+                session,
+                action="auth.account_retention_readonly.denied",
+                resource_type="session",
+                resource_id=str(actor_id),
+                actor_realm="tenant",
+                actor_id=actor_id,
+                tenant_id=tenant_id,
+                result="failure",
+                metadata={"method": request.method.upper(), "path": request.url.path},
+                request_id=getattr(request.state, "request_id", None),
+            )
+            flushed = True
+    except Exception as exc:  # 审计故障不得放行或阻断拒绝
+        if flushed:
+            record_audit_write_failure("auth.account_retention_readonly.denied")
+        logger.warning(
+            "只读保留期拒绝审计写入失败：%s.%s",
+            type(exc).__module__,
+            type(exc).__name__,
+        )

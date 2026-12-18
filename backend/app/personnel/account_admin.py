@@ -95,6 +95,14 @@ def ensure_transition_allowed(status: str, *, operation: StatusOperation) -> str
         # 超管绑定的软删账号会先撞 403、泄露"曾为超管"）。这里保留同一条不是冗余：状态机是纯
         # 函数，直接调用它的人拿不到那段顺序保证，删掉这行就等于把"删除即不存在"降级成约定。
         raise AccountAdminError("USER_NOT_FOUND", "用户不存在", 404)
+    if status == "retention_readonly":
+        # DEL-03：删除/撤权保留期只读态只由终止流程驱动（冻结/复核另走 DEL-04），
+        # 不能被普通「停用/启用」直接改写。
+        raise AccountAdminError(
+            "ACCOUNT_IN_TERMINATION_RETENTION",
+            "账号处于删除保留期只读状态，不能通过启停操作变更",
+            409,
+        )
     if operation == "deactivate":
         if status in {"active", "locked"}:
             return "disabled"
