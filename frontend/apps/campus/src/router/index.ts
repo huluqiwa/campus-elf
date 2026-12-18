@@ -6,6 +6,9 @@ import ChatView from "../views/ChatView.vue";
 import ConversationsView from "../views/ConversationsView.vue";
 import ForgotPasswordView from "../views/ForgotPasswordView.vue";
 import HomeView from "../views/HomeView.vue";
+import LeaveDetailView from "../views/LeaveDetailView.vue";
+import LeaveFormView from "../views/LeaveFormView.vue";
+import LeavesView from "../views/LeavesView.vue";
 import LoginView from "../views/LoginView.vue";
 import ResetPasswordView from "../views/ResetPasswordView.vue";
 
@@ -34,6 +37,25 @@ export const router = createRouter({
       path: "/conversations",
       name: "conversations",
       component: ConversationsView,
+      meta: { requiresAuth: true },
+    },
+    { path: "/leaves", name: "leaves", component: LeavesView, meta: { requiresAuth: true } },
+    {
+      path: "/leaves/new",
+      name: "leave-new",
+      component: LeaveFormView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: "/leaves/:id",
+      name: "leave-detail",
+      component: LeaveDetailView,
+      meta: { requiresAuth: true },
+    },
+    {
+      path: "/leaves/:id/edit",
+      name: "leave-edit",
+      component: LeaveFormView,
       meta: { requiresAuth: true },
     },
   ],

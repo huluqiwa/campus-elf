@@ -7,6 +7,7 @@ import { useAuthStore } from "../stores/auth";
 const router = useRouter();
 const auth = useAuthStore();
 const canChat = computed(() => auth.user?.permissions?.includes("campus.kb.qa") ?? false);
+const canLeave = computed(() => auth.user?.permissions?.includes("campus.leave.create") ?? false);
 
 async function logout(): Promise<void> {
   await auth.logout();
@@ -31,6 +32,16 @@ async function logout(): Promise<void> {
         @click="router.push({ name: 'chat' })"
       >
         开始 AI 问答
+      </van-button>
+      <van-button
+        v-if="canLeave"
+        round
+        block
+        type="primary"
+        data-testid="go-leaves"
+        @click="router.push({ name: 'leaves' })"
+      >
+        我的请假
       </van-button>
       <van-button
         round

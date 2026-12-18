@@ -673,6 +673,8 @@ GET  /api/v1/platform/tenants/{id}/review-records
 | DELETE | `/campus/leaves/{id}` | 物理删除本人 DRAFT（删历史+审计保留；非 DRAFT 409；重复删除 404） |
 | POST | `/campus/leaves/{id}/submit` | 提交请假（完整校验；DRAFT→PENDING + 建 LEAVE 审批单；必填 `Idempotency-Key`；`campus.leave.create`） |
 | POST | `/campus/leaves/{id}/withdraw` | 撤回本人 PENDING（PENDING→WITHDRAWN + 审批单 CANCELLED；`campus.leave.withdraw`） |
+
+**M5-LEAVE-04 C 端请假页面已实现（前端，2026-12-18）**：`apps/campus` 新增路由 `/leaves`（列表，游标分页+状态/摘要+阻塞提示+新建入口）、`/leaves/new` 与 `/leaves/:id/edit`（表单：档案快照只读、审批人单选角色兜底、日期自动算含首尾天数、缘由 50–1000 字校验、草稿/提交幂等键）、`/leaves/:id`（详情：状态/快照/审批人/驳回理由；DRAFT 编辑/提交/删除，PENDING 且持 `campus.leave.withdraw` 可撤回）；首页持 `campus.leave.create` 显示「我的请假」。api-client 新增 `createLeaveApi` 封装 7+1 个端点。无后端改动。
 | GET | `/school/messages` | B 端消息 |
 | POST | `/school/messages` | 发送消息 |
 | POST | `/school/messages/{id}/read` | B 端已读 |
