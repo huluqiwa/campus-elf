@@ -12,8 +12,10 @@ import { codePointLength } from "./logic";
 
 /** 审批中心页面的入口码（`AdminLayout` 菜单与路由 `meta.permission` 同源）。 */
 export const APPROVAL_TODO_CODE = "school.approval.todo";
-/** 通过/驳回的权限码（后端 `KbApproverDep`）。 */
+/** 通过/驳回的权限码（后端 KB 审批类型）。 */
 export const KB_APPROVAL_CODE = "school.kb.approval";
+/** 请假审批类型的通过/驳回权限码（后端 LEAVE 类型）。 */
+export const LEAVE_APPROVAL_CODE = "school.approval.leave";
 /** 提交审批与撤销自助路径的权限码（后端 `UploaderDep`）。 */
 export const KB_UPLOAD_CODE = "school.kb.upload";
 /** 创建构建的权限码（后端 `BuilderDep`）。 */
@@ -22,8 +24,14 @@ export const KB_BUILD_CODE = "school.kb.build";
 /** 驳回理由长度上限，与后端 `KbApprovalDecidePayload` 的 `max_length=500` 同界。 */
 export const APPROVAL_REASON_MAX_LENGTH = 500;
 
-/** 本页能决定的审批类型（后端 `APPROVAL_TYPE_NOT_SUPPORTED` 的前端同款判据）。 */
-export const SUPPORTED_TYPE_CODES: readonly string[] = ["KB_DOCUMENT"];
+/** 本页能决定与展示的审批类型（与后端动态分发同口径）。 */
+export const SUPPORTED_TYPE_CODES: readonly string[] = ["KB_DOCUMENT", "LEAVE"];
+
+/** 类型 → 通过/驳回所需权限码。 */
+const DECIDE_PERMISSION_BY_TYPE: Record<string, string> = {
+  KB_DOCUMENT: KB_APPROVAL_CODE,
+  LEAVE: LEAVE_APPROVAL_CODE,
+};
 
 export interface ApprovalStatusMeta {
   label: string;
@@ -57,6 +65,7 @@ export function actionLabel(action: string): string {
 /** 审批类型文案；未知档位显示原码。 */
 const TYPE_LABELS: Record<string, string> = {
   KB_DOCUMENT: "知识库文档",
+  LEAVE: "请假申请",
 };
 
 export function approvalTypeLabel(typeCode: string): string {
@@ -95,39 +104,46 @@ function missingPermissionHint(code: string): string {
   const labels: Record<string, string> = {
     [KB_APPROVAL_CODE]: "知识库审批",
     [KB_UPLOAD_CODE]: "知识库上传",
+    [LEAVE_APPROVAL_CODE]: "请假审批",
   };
   const label = labels[code];
   return label ? `缺少「${label}」权限，这一项用不了` : "缺少相应权限，这一项用不了";
 }
 
 /**
- * 通过/驳回按钮的门禁：权限码 + 仍是 PENDING + 本页支持的类型。
- * **不做自批预判**——「审批人是否提交人/上传者」里上传者要查版本归属，前端没有该数据，
- * 也不该猜：让按钮在，403 `SELF_APPROVAL_FORBIDDEN` 由后端裁决并 toast（服务端是唯一门禁）。
+ * 通过/驳回按钮的门禁：类型受支持 + 对应类型审批权限 + 仍是 PENDING。
+ * **不做自批预判**——前端不猜服务端提交人/审批人归属，403 由后端裁决并 toast。
  */
 export function decideGate(
   request: ApprovalRequestView,
   permissions: readonly string[],
 ): ApprovalGate {
-  if (!permissions.includes(KB_APPROVAL_CODE)) return deny(missingPermissionHint(KB_APPROVAL_CODE));
+  const permission = DECIDE_PERMISSION_BY_TYPE[request.type_code];
+  if (!permission) {
+    return deny(`「${approvalTypeLabel(request.type_code)}」类型暂不支持在本页审批`);
+  }
+  if (!permissions.includes(permission)) return deny(missingPermissionHint(permission));
   if (request.status !== "PENDING") {
     return deny(`该审批单已有最终结论（${approvalStatusMeta(request.status).label}）`);
-  }
-  if (!SUPPORTED_TYPE_CODES.includes(request.type_code)) {
-    return deny(`「${approvalTypeLabel(request.type_code)}」类型暂不支持在本页审批`);
   }
   return allow();
 }
 
 /**
- * 撤销按钮的门禁：`school.kb.upload` + 仍是 PENDING + 是自己提交的。
- * 后端同序判据（`cancel_request`：状态 → submitter），非提交人 403 `APPROVAL_CANCEL_FORBIDDEN`。
+ * 撤销按钮的门禁：仅 KB 文档单可走审批中心撤销；本页门禁同时要求
+ * `school.kb.upload` + 仍是 PENDING + 是自己提交的。
  */
 export function cancelGate(
   request: ApprovalRequestView,
   selfUserId: string | null,
   permissions: readonly string[],
 ): ApprovalGate {
+  if (request.type_code === "LEAVE") {
+    return deny("请假申请由学生在 C 端撤回，审批中心不支持撤销");
+  }
+  if (request.type_code !== "KB_DOCUMENT") {
+    return deny("该审批类型不支持在审批中心撤销");
+  }
   if (!permissions.includes(KB_UPLOAD_CODE)) return deny(missingPermissionHint(KB_UPLOAD_CODE));
   if (request.status !== "PENDING") {
     return deny(`该审批单已有最终结论（${approvalStatusMeta(request.status).label}），不能撤销`);
@@ -136,6 +152,57 @@ export function cancelGate(
     return deny("只有提交人可以撤销该审批单");
   }
   return allow();
+}
+
+/** 请假单在审批快照 `payload` 里的展示字段（提交时由后端写入）。 */
+export interface LeaveSnapshot {
+  studentName: string | null;
+  studentNo: string | null;
+  className: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  days: number | null;
+  reason: string | null;
+  approverId: string | null;
+}
+
+function payloadText(payload: Record<string, unknown>, key: string): string | null {
+  const value = payload[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+export function leaveSnapshot(
+  payload: Record<string, unknown> | null | undefined,
+): LeaveSnapshot | null {
+  if (!payload) return null;
+  const days = payload.days;
+  return {
+    studentName: payloadText(payload, "student_name"),
+    studentNo: payloadText(payload, "student_no"),
+    className: payloadText(payload, "class_name"),
+    startDate: payloadText(payload, "start_date"),
+    endDate: payloadText(payload, "end_date"),
+    days: typeof days === "number" ? days : null,
+    reason: payloadText(payload, "reason"),
+    approverId: payloadText(payload, "approver_id"),
+  };
+}
+
+export function approveConfirmText(request: ApprovalRequestView): string {
+  if (request.type_code === "LEAVE") {
+    return `确认通过「${request.title}」？通过后该请假申请生效，且不能再撤销本审批。`;
+  }
+  return `确认通过「${request.title}」？通过后该版本即可创建构建任务，且不能再撤销本审批。`;
+}
+
+export function approveSuccessText(request: ApprovalRequestView): string {
+  return request.type_code === "LEAVE" ? "已通过该请假申请" : "已通过该审批单";
+}
+
+export function rejectSuccessText(request: ApprovalRequestView): string {
+  return request.type_code === "LEAVE"
+    ? "已驳回该请假申请，学生可在请假详情查看理由"
+    : "已驳回该审批单，提交人会在已办列表看到理由";
 }
 
 /** 从 ApiError detail 里取机器可读码（`rbac-logic.rbacErrorCode` 同型）。 */

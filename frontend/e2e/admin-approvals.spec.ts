@@ -5,6 +5,7 @@ import {
   FIXTURE_APPROVAL_REQUESTS,
   approvalPayload,
   approvalRequest,
+  leaveApprovalPayload,
   mockApprovalsApi,
 } from "./helpers/approval-mock";
 
@@ -19,6 +20,19 @@ const ALL = ["school.approval.todo", "school.kb.approval", "school.kb.upload"];
 
 const PENDING_OTHER = FIXTURE_APPROVAL_REQUESTS[0]?.id ?? "";
 const PENDING_SELF = FIXTURE_APPROVAL_REQUESTS[1]?.id ?? "";
+const LEAVE_PENDING = "90000000-0000-0000-0000-000000000010";
+const LEAVE_ONLY = ["school.approval.todo", "school.approval.leave"];
+
+function leaveRequest() {
+  return approvalRequest({
+    id: LEAVE_PENDING,
+    type_code: "LEAVE",
+    title: "张三 请假申请（2天）",
+    submitter_id: "95000000-0000-0000-0000-000000000009",
+    document_version_id: null,
+    payload: leaveApprovalPayload(),
+  });
+}
 
 async function confirmMessageBox(page: Page): Promise<void> {
   await page.locator(".el-message-box").getByRole("button", { name: "OK" }).click();
@@ -294,4 +308,59 @@ test("409 已被他人处理：toast 服务端文案 + 抽屉刷新为最新状�
   await page.getByRole("tab", { name: "已办" }).click();
   await expect(page.getByTestId("approval-table").locator(".el-table__row")).toHaveCount(4);
   await expect(page.getByTestId(`approval-row-${PENDING_OTHER}`)).toHaveCount(0);
+});
+
+test("请假审批：只持请假审批码可看请假详情并通过；KB 单提示缺知识库审批", async ({ page }) => {
+  const mock = await mockApprovalsApi(page, {
+    requests: [leaveRequest(), approvalRequest()],
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: LEAVE_ONLY } });
+
+  await page.goto("/approvals");
+  const table = page.getByTestId("approval-table");
+  await expect(table.locator(".el-table__row")).toHaveCount(2);
+  await expect(table).toContainText("请假申请");
+  await expect(table).toContainText("张三 请假申请（2天）");
+
+  await page.getByTestId(`approval-row-${LEAVE_PENDING}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer).toBeVisible();
+  const leaveSnapshot = drawer.getByTestId("approval-leave-snapshot");
+  await expect(leaveSnapshot).toBeVisible();
+  await expect(leaveSnapshot).toContainText("张三");
+  await expect(leaveSnapshot).toContainText("2026001");
+  await expect(leaveSnapshot).toContainText("高一(1)班");
+  await expect(leaveSnapshot).toContainText("2026-12-20 至 2026-12-21");
+  await expect(leaveSnapshot).toContainText("2 天");
+  await expect(drawer.getByTestId("approval-snapshot")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-leave-cancel-hint")).toContainText("C 端撤回");
+  await expect(drawer.getByTestId("approval-cancel")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-approve")).toBeVisible();
+  await expect(drawer.getByTestId("approval-reject")).toBeVisible();
+
+  await drawer.getByTestId("approval-approve").click();
+  await expect(page.locator(".el-message-box")).toContainText("请假申请生效");
+  await confirmMessageBox(page);
+  await expect(drawer.getByTestId("approval-status")).toContainText("已通过");
+  expect(mock.captures.decideCalls).toEqual([{ id: LEAVE_PENDING, action: "approve", body: {} }]);
+
+  await drawer.getByTestId("approval-drawer-close").click();
+  await expect(table.locator(".el-table__row")).toHaveCount(1);
+  await page.getByTestId(`approval-row-${PENDING_OTHER}`).click();
+  await expect(page.getByTestId("approval-decide-hint")).toContainText("知识库审批");
+  await expect(page.getByTestId("approval-approve")).toHaveCount(0);
+});
+
+test("请假审批：只持待办码时不给通过/驳回并提示缺请假审批权限", async ({ page }) => {
+  await mockApprovalsApi(page, { requests: [leaveRequest()] });
+  await mockAuth(page, { authenticated: true, user: { permissions: TODO_ONLY } });
+
+  await page.goto("/approvals");
+  await page.getByTestId(`approval-row-${LEAVE_PENDING}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer.getByTestId("approval-leave-snapshot")).toBeVisible();
+  await expect(drawer.getByTestId("approval-decide-hint")).toContainText("请假审批");
+  await expect(drawer.getByTestId("approval-approve")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-reject")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-cancel")).toHaveCount(0);
 });
