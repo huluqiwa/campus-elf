@@ -4,6 +4,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.auth.principal import _is_readonly_path_allowed
+from app.auth.service import _login_status_allowed
+from app.auth.tokens import Realm
 from app.personnel.account_admin import AccountAdminError, ensure_transition_allowed
 from app.termination.service import (
     TerminationError,
@@ -46,3 +49,23 @@ def test_retention_readonly_cannot_be_toggled_by_account_admin() -> None:
             ensure_transition_allowed("retention_readonly", operation=operation)
         assert excinfo.value.code == "ACCOUNT_IN_TERMINATION_RETENTION"
         assert excinfo.value.http_status == 409
+
+@pytest.mark.parametrize(
+    ("realm", "status", "expected"),
+    [
+        ("tenant", "active", True),
+        ("tenant", "retention_readonly", True),
+        ("tenant", "disabled", False),
+        ("platform", "active", True),
+        ("platform", "retention_readonly", False),
+    ],
+)
+def test_login_status_allowed_matrix(realm: Realm, status: str, expected: bool) -> None:
+    assert _login_status_allowed(realm, status) is expected
+
+
+def test_readonly_path_allowlist_normalization() -> None:
+    assert _is_readonly_path_allowed("/api/v1/auth/logout") is True
+    assert _is_readonly_path_allowed("/api/v1/auth/logout/") is True
+    assert _is_readonly_path_allowed("/api/v1/campus/leaves") is False
+    assert _is_readonly_path_allowed("") is False
