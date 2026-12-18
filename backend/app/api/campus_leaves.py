@@ -28,6 +28,7 @@ from app.leave.service import (
     LeaveView,
     create_draft,
     delete_draft,
+    get_form_context,
     get_my_leave,
     list_my_leaves,
     record_leave_access_denied,
@@ -92,6 +93,25 @@ class LeaveResponse(BaseModel):
     approval_result: str | None
     decision_reason: str | None
     replayed: bool = False
+
+
+class LeaveApproverOptionResponse(BaseModel):
+    """可选审批人（最小字段）。"""
+
+    id: UUID
+    display_name: str | None
+    roles: list[str]
+
+
+class LeaveFormContextResponse(BaseModel):
+    """C 端请假表单上下文：档案快照 + 可选审批人 + 阻塞码。"""
+
+    student_name: str | None
+    student_no: str | None
+    class_id: UUID | None
+    class_name: str | None
+    approvers: list[LeaveApproverOptionResponse]
+    blockers: list[str]
 
 
 def _tenant_or_403(principal: Principal) -> UUID:
@@ -214,6 +234,31 @@ async def list_leaves(
     return PageResponse(
         items=[_leave_response(view) for view in views],
         next_cursor=next_cursor,
+    )
+
+
+@router.get("/form-context", response_model=LeaveFormContextResponse)
+async def get_leave_form_context(
+    principal: Annotated[Principal, CampusLeaveDep],
+) -> LeaveFormContextResponse:
+    """本人请假表单上下文：姓名/学号/班级快照、本班班主任/辅导员选项与阻塞码。"""
+
+    tenant_id = _tenant_or_403(principal)
+    context = await get_form_context(tenant_id=tenant_id, student_id=principal.user_id)
+    return LeaveFormContextResponse(
+        student_name=context.student_name,
+        student_no=context.student_no,
+        class_id=context.class_id,
+        class_name=context.class_name,
+        approvers=[
+            LeaveApproverOptionResponse(
+                id=option.id,
+                display_name=option.display_name,
+                roles=list(option.roles),
+            )
+            for option in context.approvers
+        ],
+        blockers=list(context.blockers),
     )
 
 

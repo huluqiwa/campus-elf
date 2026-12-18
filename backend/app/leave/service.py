@@ -64,6 +64,13 @@ REASON_MAX_LENGTH = 1000
 DAYS_MAX = 366
 AUDIT_REASON_MAX_LENGTH = 500
 
+APPROVER_ROLE_HEAD_TEACHER = "HEAD_TEACHER"
+APPROVER_ROLE_COUNSELOR = "COUNSELOR"
+
+BLOCKER_PROFILE_INCOMPLETE = "LEAVE_STUDENT_PROFILE_INCOMPLETE"
+BLOCKER_CLASS_NOT_ASSIGNED = "LEAVE_CLASS_NOT_ASSIGNED"
+BLOCKER_APPROVER_UNAVAILABLE = "LEAVE_APPROVER_UNAVAILABLE"
+
 _BYPASS = ScopeBypass(reason="请假服务按显式 tenant_id + 归属/分配关系校验，绕过数据范围以便统一 404/403 判定")
 
 
@@ -106,6 +113,27 @@ class LeaveView:
     approval_request_id: UUID | None
     approval_result: str | None
     decision_reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ApproverOption:
+    """可选审批人（只输出最小字段，不回显登录名/邮箱）。"""
+
+    id: UUID
+    display_name: str | None
+    roles: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LeaveFormContext:
+    """C 端请假表单上下文：学生档案快照 + 本班可选审批人 + 阻塞码。"""
+
+    student_name: str | None
+    student_no: str | None
+    class_id: UUID | None
+    class_name: str | None
+    approvers: tuple[ApproverOption, ...]
+    blockers: tuple[str, ...]
 
 
 def _leave_repo(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[LeaveRequest]:
@@ -250,6 +278,61 @@ async def _profile(
         return student, None
     cls = await _class_repo(session, tenant_id).get(student.class_id)
     return student, cls
+
+
+async def _approver_options(
+    session: AsyncSession, tenant_id: UUID, cls: OrgClass, student_id: UUID
+) -> tuple[ApproverOption, ...]:
+    """本班班主任/辅导员选项（按班主任→辅导员顺序，排除本人；同一人兼任时合并）。"""
+
+    slots: tuple[tuple[UUID | None, str], ...] = (
+        (cls.head_teacher_id, APPROVER_ROLE_HEAD_TEACHER),
+        (cls.counselor_id, APPROVER_ROLE_COUNSELOR),
+    )
+    merged: dict[UUID, tuple[str | None, list[str]]] = {}
+    for user_id, role in slots:
+        if user_id is None or user_id == student_id:
+            continue
+        if user_id in merged:
+            merged[user_id][1].append(role)
+            continue
+        user = await _user_repo(session, tenant_id).get(user_id)
+        if user is None:
+            # 外键保证不会出现悬空；万一缺失则跳过，避免返回不可提交的选项。
+            continue
+        display_name = (user.display_name or "").strip() or None
+        merged[user_id] = (display_name, [role])
+    return tuple(
+        ApproverOption(id=user_id, display_name=display_name, roles=tuple(roles))
+        for user_id, (display_name, roles) in merged.items()
+    )
+
+
+async def get_form_context(*, tenant_id: UUID, student_id: UUID) -> LeaveFormContext:
+    """C 端请假表单上下文（只读，本人数据；权限由路由层校验）。"""
+
+    async with db_session(tenant_id=tenant_id) as session:
+        student, cls = await _profile(session, tenant_id, student_id)
+        student_name = (student.name or "").strip() or None if student is not None else None
+        student_no = (student.student_no or "").strip() or None if student is not None else None
+        blockers: list[str] = []
+        if student is None or student_name is None or student_no is None:
+            blockers.append(BLOCKER_PROFILE_INCOMPLETE)
+        approvers: tuple[ApproverOption, ...] = ()
+        if cls is None:
+            blockers.append(BLOCKER_CLASS_NOT_ASSIGNED)
+        else:
+            approvers = await _approver_options(session, tenant_id, cls, student_id)
+            if not approvers:
+                blockers.append(BLOCKER_APPROVER_UNAVAILABLE)
+        return LeaveFormContext(
+            student_name=student_name,
+            student_no=student_no,
+            class_id=cls.id if cls is not None else None,
+            class_name=cls.name if cls is not None else None,
+            approvers=approvers,
+            blockers=tuple(blockers),
+        )
 
 
 def _apply_snapshot(leave: LeaveRequest, student: Student | None, cls: OrgClass | None) -> None:

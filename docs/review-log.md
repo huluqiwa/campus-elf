@@ -1,5 +1,13 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第三个功能点：LEAVE-03 C 端请假表单上下文端点（2026-12-18，分支 `feature/20261218-m5-leave-form-context`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-03-C-CONTEXT.md`、`AGENTS.md` 与既有 `app/leave/service.py`/`app/api/campus_leaves.py` 契约；未修改文件。
+- 范围：`backend/app/leave/service.py`（`ApproverOption`/`LeaveFormContext`/`_approver_options`/`get_form_context`）、`backend/app/api/campus_leaves.py`（`GET /campus/leaves/form-context` 及响应模型）、`backend/tests/integration/test_leave_approval.py`（新增 2 例）、设计简报与 design/handoff/README/test-plan/tech-debt。
+- 首轮发现：`_approver_options` 未排除学生本人，与简报 §3「排除本人」及提交校验 `approver_id != student_id` 同源口径不一致。修复：`_approver_options` 增加 `student_id` 参数跳过本人；唯一候选为本人时返回空并给出 `LEAVE_APPROVER_UNAVAILABLE`；补「唯一候选是学生本人」集成断言。
+- 复审结论：**0 Blocker / 0 Major / 3 Minor（流程/文档类，非阻塞），通过**。安全/租户/权限最小字段/不泄露登录名与邮箱/路由顺序均核验通过；无迁移、无新权限码、无审计动作。
+- 本地验证：修复后 `tests/integration/test_leave_approval.py -k form_context` 2 passed；修复前全量 `test_leave_approval.py` 15 + `test_leave_status_unit.py` 19 + `test_route_permission_manifest_unit.py` 10 共 44 passed；`ruff check app tests`、`mypy app`（170 文件）、`bandit -q -r app -x tests`、`git diff --check` 通过。
+
 ### M5 第二个功能点：LEAVE-02 管理端审批中心请假适配（2026-12-18，分支 `feature/20261218-m5-leave-approval-ui`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-02-B-UI.md`、`AGENTS.md` 与已合并后端契约；未修改文件。
