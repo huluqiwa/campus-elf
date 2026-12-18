@@ -27,7 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TenantScopedMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 UserType = Literal["student", "teacher", "school_admin"]
-UserStatus = Literal["active", "locked", "disabled", "deleted"]
+UserStatus = Literal["active", "locked", "disabled", "deleted", "retention_readonly"]
 
 
 class User(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
@@ -44,7 +44,8 @@ class User(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
             name="user_type_valid",
         ),
         CheckConstraint(
-            "status IN ('active', 'locked', 'disabled', 'deleted')", name="status_valid"
+            "status IN ('active', 'locked', 'disabled', 'deleted', 'retention_readonly')",
+            name="status_valid",
         ),
         CheckConstraint("failed_login_attempts >= 0", name="failed_login_attempts_nonnegative"),
         # 已启用 MFA 必须有加密 secret；未启用时允许存在"待激活" secret
@@ -65,7 +66,8 @@ class User(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
     # 密码重置收件地址；校方管理员由 login_id（注册邮箱）回填/写入
     email: Mapped[str | None] = mapped_column(String(254))
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    # retention_readonly：账号删除/撤权审批通过后的 5 天保留期只读态（DEL-03）。
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
     # 无 server_default：初始密码账号必须由创建方显式置 true（fail-loud）
     must_change_password: Mapped[bool] = mapped_column(nullable=False, default=True)
     mfa_secret_enc: Mapped[str | None] = mapped_column(Text)

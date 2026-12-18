@@ -1,0 +1,159 @@
+"""M5 BS-M5-DEL 业务场景：账号撤权/删除申请到 5 天只读保留期与驳回恢复链路。
+
+Given 学校 A 的管理员、持终止审批权限的审批人与目标学生；
+When 管理员发起撤权申请 → 被处理人收到站内信 → 审批人通过；
+Then 旧会话立即失效、重新登录只能只读查看、写请求 403 并留痕、审计链完整、保留期 5 天。
+再见自助删除被驳回链路：账号保持 active，可继续正常读写。
+"""
+
+import os
+from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from tests.integration.test_account_termination import (
+    ADMIN,
+    APPROVER1,
+    STUDENT,
+    TermEnv,
+    _admin_submit,
+    _audit,
+    _client,
+    _idem,
+    _login,
+    _login_tokens,
+    _meta,
+    _rows,
+    term_env,
+)
+from tests.support.db import upgrade_test_database
+from tests.support.dsn import assert_test_database_dsn
+
+pytestmark = [pytest.mark.business]
+
+
+@pytest.fixture(scope="module")
+def migrated_database() -> Iterator[None]:
+    admin_url = os.environ.get("TEST_DATABASE_URL")
+    if not admin_url:
+        pytest.skip("TEST_DATABASE_URL 未设置；先启动测试栈并导出 TEST_*")
+    assert_test_database_dsn(admin_url)
+    upgrade_test_database()
+    yield
+
+
+@pytest.fixture
+async def env(migrated_database: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[TermEnv]:
+    async with term_env(monkeypatch) as value:
+        yield value
+
+
+@pytest.mark.asyncio
+async def test_bs_m5_del_admin_termination_to_readonly_retention(env: TermEnv) -> None:
+    async with _client() as client:
+        student_tokens = await _login_tokens(client, STUDENT)
+        old_headers = {"Authorization": f"Bearer {student_tokens['access_token']}"}
+        admin = await _login(client, ADMIN)
+        approver1 = await _login(client, APPROVER1)
+
+        created = await _admin_submit(
+            client, admin, env.student_id, "违规撤权演练", "bs-del-key-0001"
+        )
+        assert created.status_code == 201, created.text
+        term_id = created.json()["id"]
+        approval_id = created.json()["approval_request_id"]
+
+        inbox = await client.get("/api/v1/campus/messages", headers=old_headers)
+        assert inbox.status_code == 200, inbox.text
+        assert "账号删除/撤权申请通知" in inbox.text
+
+        approved = await client.post(
+            f"/api/v1/school/approvals/{approval_id}/approve",
+            headers={**approver1, **_idem("bs-del-key-0002")},
+            json={"reason": "同意"},
+        )
+        assert approved.status_code == 200, approved.text
+
+        stale = await client.get("/api/v1/auth/me", headers=old_headers)
+        assert stale.status_code == 401
+
+        re_login = await _login_tokens(client, STUDENT)
+        read_headers = {"Authorization": f"Bearer {re_login['access_token']}"}
+        me = await client.get("/api/v1/auth/me", headers=read_headers)
+        assert me.status_code == 200
+        blocked = await client.post(
+            "/api/v1/campus/account-termination",
+            headers={**read_headers, **_idem("bs-del-key-0003")},
+            json={"reason": "保留期再写"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.headers.get("X-Auth-Error") == "ACCOUNT_RETENTION_READONLY"
+
+        term = (
+            await _rows(
+                "select status, retention_start_at, retention_end_at "
+                "from account_termination_requests where id = :id",
+                id=UUID(term_id),
+            )
+        )[0]
+        assert term["status"] == "RETENTION_READONLY"
+        assert term["retention_end_at"] - term["retention_start_at"] == timedelta(days=5)
+
+        actions = {
+            row["action"]
+            for row in await _rows(
+                "select action from audit_logs where action = any(:names)",
+                names=[
+                    "school.account_termination.requested",
+                    "school.account_termination.approved",
+                    "auth.account_retention_readonly.denied",
+                ],
+            )
+        }
+        assert {
+            "school.account_termination.requested",
+            "school.account_termination.approved",
+            "auth.account_retention_readonly.denied",
+        } <= actions
+        approved_audit = (await _audit("school.account_termination.approved"))[0]
+        meta: dict[str, Any] = _meta(approved_audit)
+        assert meta["subject_user_id"] == str(env.student_id)
+        assert meta["notified"] is True and meta["sessions_revoked"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_bs_m5_del_self_delete_rejected_account_stays_active(env: TermEnv) -> None:
+    async with _client() as client:
+        student = await _login(client, STUDENT)
+        approver1 = await _login(client, APPROVER1)
+
+        submitted = await client.post(
+            "/api/v1/campus/account-termination",
+            headers={**student, **_idem("bs-del-key-0004")},
+            json={"reason": "想注销"},
+        )
+        assert submitted.status_code == 201, submitted.text
+        approval_id = submitted.json()["approval_request_id"]
+
+        rejected = await client.post(
+            f"/api/v1/school/approvals/{approval_id}/reject",
+            headers={**approver1, **_idem("bs-del-key-0005")},
+            json={"reason": "账号仍有借阅与课程记录，暂不删除"},
+        )
+        assert rejected.status_code == 200, rejected.text
+
+        me = await client.get("/api/v1/auth/me", headers=student)
+        assert me.status_code == 200
+        user = (
+            await _rows("select status from users where id = :id", id=env.student_id)
+        )[0]
+        assert user["status"] == "active"
+        resubmit = await client.post(
+            "/api/v1/campus/account-termination",
+            headers={**student, **_idem("bs-del-key-0006")},
+            json={"reason": "整理完资料后再次申请"},
+        )
+        assert resubmit.status_code == 201, resubmit.text

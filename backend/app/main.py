@@ -15,6 +15,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.api.account_terminations import campus_router as campus_account_terminations_router
+from app.api.account_terminations import school_router as school_account_terminations_router
 from app.api.auth import router as auth_router
 from app.api.body_limit import BodyLimit, BodySizeLimitMiddleware
 from app.api.campus_chat import router as campus_chat_router
@@ -181,6 +183,7 @@ def create_app(
     application.include_router(health_router)
     application.include_router(metrics_router)
     application.include_router(auth_router, prefix=settings.api_prefix)
+    application.include_router(campus_account_terminations_router, prefix=settings.api_prefix)
     application.include_router(campus_chat_router, prefix=settings.api_prefix)
     application.include_router(campus_feedback_router, prefix=settings.api_prefix)
     application.include_router(campus_leaves_router, prefix=settings.api_prefix)
@@ -195,6 +198,7 @@ def create_app(
     application.include_router(school_imports_router, prefix=settings.api_prefix)
     application.include_router(school_kb_router, prefix=settings.api_prefix)
     application.include_router(school_approvals_router, prefix=settings.api_prefix)
+    application.include_router(school_account_terminations_router, prefix=settings.api_prefix)
     application.include_router(school_rbac_router, prefix=settings.api_prefix)
     application.include_router(platform_rbac_router, prefix=settings.api_prefix)
     return application

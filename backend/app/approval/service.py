@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.approval.sod import ApprovalSeparationError, evaluate_self_approval
 from app.db.models.approval import (
+    APPROVAL_TYPE_ACCOUNT_TERMINATION,
     APPROVAL_TYPE_KB_DOCUMENT,
     APPROVAL_TYPE_LEAVE,
     ApprovalAction,
@@ -40,6 +41,7 @@ IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 _TYPE_NAMES: dict[str, str] = {
     APPROVAL_TYPE_KB_DOCUMENT: "知识库文档版本审批",
     APPROVAL_TYPE_LEAVE: "请假审批",
+    APPROVAL_TYPE_ACCOUNT_TERMINATION: "账号删除/撤权审批",
 }
 
 _REPOSITORY_BYPASS = ScopeBypass(
@@ -95,6 +97,7 @@ class ApprovalRequestView:
     submitter_id: UUID
     document_version_id: UUID | None
     leave_request_id: UUID | None
+    account_termination_request_id: UUID | None
     payload: dict[str, Any] | None
     current_step: int
     created_at: datetime
@@ -131,6 +134,7 @@ def _request_view(request: ApprovalRequest, type_code: str) -> ApprovalRequestVi
         submitter_id=request.submitter_id,
         document_version_id=request.document_version_id,
         leave_request_id=request.leave_request_id,
+        account_termination_request_id=request.account_termination_request_id,
         payload=dict(request.payload_json) if request.payload_json else None,
         current_step=request.current_step,
         created_at=request.created_at,
@@ -208,6 +212,7 @@ async def submit_request(
     payload: dict[str, Any],
     document_version_id: UUID | None = None,
     leave_request_id: UUID | None = None,
+    account_termination_request_id: UUID | None = None,
     approver_id: UUID | None = None,
     type_code: str = APPROVAL_TYPE_KB_DOCUMENT,
 ) -> ApprovalRequestView:
@@ -224,14 +229,34 @@ async def submit_request(
             "APPROVAL_TYPE_DISABLED", "该审批类型已停用，不能提交", 409
         )
     if type_code == APPROVAL_TYPE_LEAVE:
-        if leave_request_id is None or approver_id is None or document_version_id is not None:
+        if (
+            leave_request_id is None
+            or approver_id is None
+            or document_version_id is not None
+            or account_termination_request_id is not None
+        ):
             raise ApprovalError(
                 "APPROVAL_SUBJECT_INVALID", "请假审批必须且只能绑定请假单与指定审批人", 422
             )
     elif type_code == APPROVAL_TYPE_KB_DOCUMENT:
-        if document_version_id is None or leave_request_id is not None or approver_id is not None:
+        if (
+            document_version_id is None
+            or leave_request_id is not None
+            or account_termination_request_id is not None
+            or approver_id is not None
+        ):
             raise ApprovalError(
                 "APPROVAL_SUBJECT_INVALID", "文档审批必须且只能绑定文档版本", 422
+            )
+    elif type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION:
+        if (
+            account_termination_request_id is None
+            or document_version_id is not None
+            or leave_request_id is not None
+            or approver_id is not None
+        ):
+            raise ApprovalError(
+                "APPROVAL_SUBJECT_INVALID", "账号删除/撤权审批必须且只能绑定终止申请", 422
             )
     else:
         raise ApprovalError(
@@ -246,6 +271,7 @@ async def submit_request(
         type_id=approval_type.id,
         document_version_id=document_version_id,
         leave_request_id=leave_request_id,
+        account_termination_request_id=account_termination_request_id,
         submitter_id=submitter_id,
         status="PENDING",
         current_step=1,
@@ -315,7 +341,7 @@ def _guard_self_approval(
         except ApprovalSeparationError as exc:
             raise ApprovalError(
                 exc.code,
-                "提交人或上传者不能审批该文档版本（无例外通道）",
+                "提交人或被处理人不能审批该事项（无例外通道）",
                 exc.http_status,
             ) from exc
 
@@ -542,12 +568,15 @@ async def list_todo(
     actor_id: UUID,
     limit: int = 20,
     cursor: str | None = None,
+    can_view_termination: bool = False,
 ) -> tuple[list[ApprovalRequestView], str | None]:
     """待办（created_at DESC, id DESC 游标分页）。
 
     可见性（M5 D3-A）：KB_DOCUMENT 维持租户级 PENDING 全量；LEAVE 仅返回
     `approval_steps.approver_id = 当前用户` 的 PENDING 单，避免向无关教师
-    泄露请假理由等个人信息。
+    泄露请假理由等个人信息。M5 DEL（D4-A）：ACCOUNT_TERMINATION 仅对持
+    `school.approval.account_termination`（由接口层传 can_view_termination）
+    的审批人可见。
     """
 
     repository = _request_repository(session, tenant_id)
@@ -566,13 +595,24 @@ async def list_todo(
         .where(ApprovalType.code == APPROVAL_TYPE_LEAVE)
         .with_only_columns(ApprovalType.id)
     )
-    visibility = or_(
-        ApprovalRequest.type_id.not_in(leave_type_ids),
-        and_(
-            ApprovalRequest.type_id.in_(leave_type_ids),
-            ApprovalRequest.id.in_(leave_todo_ids),
-        ),
-    )
+    visibility_clauses = [
+        or_(
+            ApprovalRequest.type_id.not_in(leave_type_ids),
+            and_(
+                ApprovalRequest.type_id.in_(leave_type_ids),
+                ApprovalRequest.id.in_(leave_todo_ids),
+            ),
+        )
+    ]
+    if not can_view_termination:
+        termination_type_ids = (
+            TenantScopedRepository(session, ApprovalType, tenant_id, scope=_REPOSITORY_BYPASS)
+            .base_query()
+            .where(ApprovalType.code == APPROVAL_TYPE_ACCOUNT_TERMINATION)
+            .with_only_columns(ApprovalType.id)
+        )
+        visibility_clauses.append(ApprovalRequest.type_id.not_in(termination_type_ids))
+    visibility = and_(*visibility_clauses)
     try:
         rows, next_cursor = await repository.list_cursor(
             limit=limit,
@@ -592,8 +632,12 @@ async def list_done(
     actor_id: UUID,
     limit: int = 20,
     cursor: str | None = None,
+    can_view_termination: bool = False,
 ) -> tuple[list[ApprovalRequestView], str | None]:
-    """已办：与当前用户有过动作往来（提交/通过/驳回/撤销）的审批单。"""
+    """已办：与当前用户有过动作往来（提交/通过/驳回/撤销）的审批单。
+
+    ACCOUNT_TERMINATION 单仅对持 `school.approval.account_termination` 者返回（D4-A）。
+    """
 
     repository = _request_repository(session, tenant_id)
     action_repository = _action_repository(session, tenant_id)
@@ -603,9 +647,18 @@ async def list_done(
         .where(ApprovalAction.actor_id == actor_id)
         .with_only_columns(ApprovalAction.request_id)
     )
+    done_extra: Any = ApprovalRequest.id.in_(acted_ids)
+    if not can_view_termination:
+        termination_type_ids = (
+            TenantScopedRepository(session, ApprovalType, tenant_id, scope=_REPOSITORY_BYPASS)
+            .base_query()
+            .where(ApprovalType.code == APPROVAL_TYPE_ACCOUNT_TERMINATION)
+            .with_only_columns(ApprovalType.id)
+        )
+        done_extra = and_(done_extra, ApprovalRequest.type_id.not_in(termination_type_ids))
     try:
         rows, next_cursor = await repository.list_cursor(
-            limit=limit, cursor=cursor, extra=ApprovalRequest.id.in_(acted_ids)
+            limit=limit, cursor=cursor, extra=done_extra
         )
     except ValueError as exc:
         raise ApprovalError("INVALID_CURSOR", "分页游标无效", 400) from exc
@@ -648,11 +701,14 @@ async def get_request_detail(
     tenant_id: UUID,
     request_id: UUID,
     viewer_id: UUID | None = None,
+    can_view_termination: bool = False,
 ) -> ApprovalDetail | None:
     """审批单详情（含步骤与动作留痕；跨租/不存在一律 None）。
 
     M5 D3-A：LEAVE 单仅目标审批人（`approval_steps.approver_id = viewer_id`）可见，
     非目标审批人返回 None 由接口层映射 404，避免泄露存在性与请假内容；
+    M5 DEL（D4-A）：ACCOUNT_TERMINATION 单仅对持
+    `school.approval.account_termination` 的审批人可见（can_view_termination）；
     KB_DOCUMENT 维持原租户口径。
     """
 
@@ -662,6 +718,8 @@ async def get_request_detail(
         return None
     type_code = await _type_code(session, tenant_id, request.type_id)
     step_repository = _step_repository(session, tenant_id)
+    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION and not can_view_termination:
+        return None
     if type_code == APPROVAL_TYPE_LEAVE:
         if viewer_id is None:
             return None
