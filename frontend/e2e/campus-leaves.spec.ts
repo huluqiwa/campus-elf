@@ -77,8 +77,10 @@ test.describe("请假列表", () => {
 });
 
 test.describe("新建/编辑请假", () => {
-  test("新建 → 保存并提交：资料快照、角色兜底、自动天数、幂等键与载荷", async ({ page }) => {
-    mockAuth(page, studentAuth(["campus.leave.create"]));
+  test("新建 → 保存并提交：资料快照、角色兜底、自动天数、幂等键与载荷 → 详情撤回", async ({
+    page,
+  }) => {
+    mockAuth(page, studentAuth(["campus.leave.create", "campus.leave.withdraw"]));
     const handles = await mockLeaveApi(page, { leaves: [] });
     await page.goto("/");
     await page.getByTestId("go-leaves").click();
@@ -121,6 +123,89 @@ test.describe("新建/编辑请假", () => {
     );
     expect(submit?.idempotencyKey).toMatch(/^leave-submit-/);
     expect(submit?.idempotencyKey).not.toBe(create?.idempotencyKey);
+
+    // 同一链路继续撤回
+    await page.getByTestId("leave-withdraw").click();
+    await page.getByRole("button", { name: "确认" }).click();
+    await expect(page.getByTestId("leave-detail-status")).toHaveText("已撤回");
+    await expect(page.getByTestId("leave-detail-decided")).toContainText("撤回时间");
+    expect(
+      handles.requests.some(
+        (item) => item.method === "POST" && item.path === "/api/v1/campus/leaves/leave-1/withdraw",
+      ),
+    ).toBe(true);
+  });
+
+  test("非草稿进入编辑页：显示只读提示且输入控件禁用", async ({ page }) => {
+    mockAuth(page, studentAuth(["campus.leave.create"]));
+    await mockLeaveApi(page, { leaves: [{ id: "leave-p", status: "PENDING" }] });
+    await page.goto("/leaves/leave-p/edit");
+    await expect(page.getByTestId("leave-form-readonly")).toBeVisible();
+    await expect(page.getByTestId("leave-reason").locator("textarea")).toBeDisabled();
+    await expect(page.getByTestId("leave-start-date").locator("input")).toBeDisabled();
+    await expect(page.getByTestId("leave-save-draft")).toBeDisabled();
+    await expect(page.getByTestId("leave-save-submit")).toBeDisabled();
+  });
+
+  test("提交成功但响应丢失：重试跳过 PATCH，复用同一提交幂等键重放成功", async ({ page }) => {
+    mockAuth(page, studentAuth(["campus.leave.create"]));
+    const handles = await mockLeaveApi(page, { leaves: [], dropFirstSubmitResponse: true });
+    await page.goto("/leaves/new");
+    await page.getByTestId("leave-start-date").locator("input").fill("2026-12-18");
+    await page.getByTestId("leave-end-date").locator("input").fill("2026-12-19");
+    await page.getByTestId("leave-reason").locator("textarea").fill(REASON);
+    await page.getByTestId("leave-approver-teacher-1").click();
+
+    await page.getByTestId("leave-save-submit").click();
+    await expect(page.getByTestId("leave-form-error")).toBeVisible();
+    await expect(page).toHaveURL(/\/leaves\/new$/);
+
+    await page.getByTestId("leave-save-submit").click();
+    await expect(page).toHaveURL(/\/leaves\/leave-1$/);
+    await expect(page.getByTestId("leave-detail-status")).toHaveText("待审批");
+
+    const creates = handles.requests.filter(
+      (item) => item.method === "POST" && item.path === "/api/v1/campus/leaves",
+    );
+    const patches = handles.requests.filter((item) => item.method === "PATCH");
+    const submits = handles.requests.filter(
+      (item) => item.method === "POST" && item.path === "/api/v1/campus/leaves/leave-1/submit",
+    );
+    expect(creates).toHaveLength(1);
+    expect(patches).toHaveLength(0);
+    expect(submits).toHaveLength(2);
+    expect(submits[0].idempotencyKey).toMatch(/^leave-submit-/);
+    expect(submits[1].idempotencyKey).toBe(submits[0].idempotencyKey);
+    expect(handles.leaves[0]?.status).toBe("PENDING");
+  });
+
+  test("提交业务错误 422：展示后端信封 message，重试不重复建草稿", async ({ page }) => {
+    mockAuth(page, studentAuth(["campus.leave.create"]));
+    const handles = await mockLeaveApi(page, {
+      leaves: [],
+      submitError: {
+        status: 422,
+        code: "LEAVE_APPROVER_INVALID",
+        message: "审批人必须是本班班主任或辅导员",
+      },
+    });
+    await page.goto("/leaves/new");
+    await page.getByTestId("leave-start-date").locator("input").fill("2026-12-18");
+    await page.getByTestId("leave-end-date").locator("input").fill("2026-12-19");
+    await page.getByTestId("leave-reason").locator("textarea").fill(REASON);
+    await page.getByTestId("leave-approver-teacher-1").click();
+
+    await page.getByTestId("leave-save-submit").click();
+    await expect(page.getByTestId("leave-form-error")).toHaveText("审批人必须是本班班主任或辅导员");
+    await expect(page).toHaveURL(/\/leaves\/new$/);
+    await page.getByTestId("leave-save-submit").click();
+    await expect(page.getByTestId("leave-form-error")).toHaveText("审批人必须是本班班主任或辅导员");
+    const creates = handles.requests.filter(
+      (item) => item.method === "POST" && item.path === "/api/v1/campus/leaves",
+    );
+    const patches = handles.requests.filter((item) => item.method === "PATCH");
+    expect(creates).toHaveLength(1);
+    expect(patches).toHaveLength(0);
   });
 
   test("前端校验与后端同口径：不足 50 字/日期倒置/未选审批人均不发请求", async ({ page }) => {

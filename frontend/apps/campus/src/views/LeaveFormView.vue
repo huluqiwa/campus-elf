@@ -14,7 +14,9 @@ import {
   LEAVE_REASON_MAX,
   LEAVE_REASON_MIN,
   leaveBlockersText,
+  leaveErrorCode,
   leaveErrorText,
+  leaveReasonLength,
   newLeaveIdempotencyKey,
   validateLeaveForm,
 } from "../leave-logic";
@@ -38,11 +40,14 @@ const reason = ref("");
 const saving = ref<"draft" | "submit" | null>(null);
 const formError = ref<string | null>(null);
 
-// 创建草稿的幂等键在首次创建时生成并随重试复用；提交幂等键在表单变动后重置。
+// 创建/提交幂等键在首次调用时生成并随重试复用；表单字段变动后重置，避免旧键配新载荷。
 let createKey: string | null = null;
 const submitKey = ref<string | null>(null);
+/** 最近一次成功保存（创建或 PATCH）的表单快照；用于响应丢失后跳过 PATCH、直接重放提交。 */
+const savedSnapshot = ref<string | null>(null);
 
 watch([approverId, startDate, endDate, reason], () => {
+  createKey = null;
   submitKey.value = null;
 });
 
@@ -72,7 +77,7 @@ const studentNo = computed(() => context.value?.studentNo ?? existing.value?.stu
 const className = computed(() => context.value?.className ?? existing.value?.className ?? "—");
 
 const days = computed(() => computeLeaveDays(startDate.value, endDate.value));
-const reasonLength = computed(() => reason.value.trim().length);
+const reasonLength = computed(() => leaveReasonLength(reason.value.trim()));
 const savingBusy = computed(() => saving.value !== null);
 const actionsDisabled = computed(
   () => savingBusy.value || Boolean(blockerText.value) || !canEdit.value,
@@ -110,7 +115,18 @@ function back(): void {
   void router.push({ name: "leaves" });
 }
 
-async function persistDraft(): Promise<LeaveView | null> {
+function snapshotKey(payload: {
+  approverId: string | null;
+  reason: string;
+  days: number;
+  startDate: string;
+  endDate: string;
+}): string {
+  return JSON.stringify(payload);
+}
+
+/** 校验并保存草稿：已有草稿且字段未变时跳过 PATCH；返回草稿 id（校验/无权限失败返回 null）。 */
+async function persistDraft(): Promise<string | null> {
   if (!canEdit.value) return null;
   const validation = validateLeaveForm({
     approverId: approverId.value,
@@ -130,24 +146,29 @@ async function persistDraft(): Promise<LeaveView | null> {
     startDate: startDate.value,
     endDate: endDate.value,
   };
+  const payloadKey = snapshotKey(payload);
   if (draftId.value) {
-    return await leaveApi.updateDraft(draftId.value, payload);
+    if (savedSnapshot.value === payloadKey) return draftId.value;
+    const updated = await leaveApi.updateDraft(draftId.value, payload);
+    savedSnapshot.value = payloadKey;
+    return updated.id;
   }
   createKey ??= newLeaveIdempotencyKey("create");
   const created = await leaveApi.createDraft(payload, createKey);
   createKey = null;
   draftId.value = created.id;
-  return created;
+  savedSnapshot.value = payloadKey;
+  return created.id;
 }
 
 async function saveDraft(): Promise<void> {
   if (actionsDisabled.value) return;
   saving.value = "draft";
   try {
-    const saved = await persistDraft();
-    if (!saved) return;
+    const savedId = await persistDraft();
+    if (!savedId) return;
     showToast("草稿已保存");
-    await router.push({ name: "leave-detail", params: { id: saved.id } });
+    await router.push({ name: "leave-detail", params: { id: savedId } });
   } catch (error) {
     formError.value = leaveErrorText(error, "保存草稿失败，请稍后重试");
   } finally {
@@ -159,13 +180,34 @@ async function saveAndSubmit(): Promise<void> {
   if (actionsDisabled.value) return;
   saving.value = "submit";
   try {
-    const saved = await persistDraft();
-    if (!saved) return;
+    let leaveToSubmit: string | null;
+    if (draftId.value && savedSnapshot.value !== null && submitKey.value !== null) {
+      // 上次提交可能已在服务端成功但响应丢失：字段未变则跳过 PATCH，直接用原幂等键重放提交。
+      const currentKey = snapshotKey({
+        approverId: approverId.value,
+        reason: reason.value.trim(),
+        days: days.value ?? 0,
+        startDate: startDate.value,
+        endDate: endDate.value,
+      });
+      leaveToSubmit =
+        savedSnapshot.value === currentKey && days.value !== null
+          ? draftId.value
+          : await persistDraft();
+    } else {
+      leaveToSubmit = await persistDraft();
+    }
+    if (!leaveToSubmit) return;
     submitKey.value ??= newLeaveIdempotencyKey("submit");
-    await leaveApi.submitLeave(saved.id, submitKey.value);
+    await leaveApi.submitLeave(leaveToSubmit, submitKey.value);
     showToast("请假申请已提交");
-    await router.push({ name: "leave-detail", params: { id: saved.id } });
+    await router.push({ name: "leave-detail", params: { id: leaveToSubmit } });
   } catch (error) {
+    if (leaveErrorCode(error) === "LEAVE_NOT_DRAFT" && draftId.value) {
+      await router.replace({ name: "leave-detail", params: { id: draftId.value } });
+      showToast("申请状态已更新，已为你打开详情");
+      return;
+    }
     formError.value = leaveErrorText(error, "提交失败，请稍后重试");
   } finally {
     saving.value = null;
@@ -204,7 +246,7 @@ onMounted(() => {
 
       <van-cell-group inset title="审批人" style="margin-top: 12px">
         <div class="approver-list" data-testid="leave-approver-group">
-          <van-radio-group v-model="approverId">
+          <van-radio-group v-model="approverId" :disabled="!canEdit">
             <van-radio
               v-for="option in approverOptions"
               :key="option.id"
@@ -227,9 +269,16 @@ onMounted(() => {
           v-model="startDate"
           type="date"
           label="开始日期"
+          :disabled="!canEdit"
           data-testid="leave-start-date"
         />
-        <van-field v-model="endDate" type="date" label="结束日期" data-testid="leave-end-date" />
+        <van-field
+          v-model="endDate"
+          type="date"
+          label="结束日期"
+          :disabled="!canEdit"
+          data-testid="leave-end-date"
+        />
         <van-cell title="请假天数" :value="days ? `${days} 天` : '—'" data-testid="leave-days" />
         <van-field
           v-model="reason"
@@ -237,6 +286,7 @@ onMounted(() => {
           rows="5"
           label="请假缘由"
           placeholder="请填写请假缘由（不少于 50 字）"
+          :disabled="!canEdit"
           data-testid="leave-reason"
         />
         <div class="helper reason-helper" data-testid="leave-reason-count">

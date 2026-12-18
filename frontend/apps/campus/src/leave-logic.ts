@@ -97,17 +97,23 @@ export type LeaveFormValidation =
       field: "reason" | "start_date" | "end_date" | "days" | "approver_id";
     };
 
+export function leaveReasonLength(value: string): number {
+  // 与后端 Python len() 同口径：按 Unicode 码点计数（emoji 等代理对算 1 字）。
+  return Array.from(value).length;
+}
+
 /** 提交前校验（顺序与后端 `_validate_complete` 一致）。 */
 export function validateLeaveForm(input: LeaveFormInput): LeaveFormValidation {
   const reason = input.reason.trim();
-  if (reason.length < LEAVE_REASON_MIN) {
+  const reasonLength = leaveReasonLength(reason);
+  if (reasonLength < LEAVE_REASON_MIN) {
     return {
       ok: false,
       field: "reason",
-      message: `请假缘由不少于 ${LEAVE_REASON_MIN} 字（当前 ${reason.length} 字）`,
+      message: `请假缘由不少于 ${LEAVE_REASON_MIN} 字（当前 ${reasonLength} 字）`,
     };
   }
-  if (reason.length > LEAVE_REASON_MAX) {
+  if (reasonLength > LEAVE_REASON_MAX) {
     return { ok: false, field: "reason", message: `请假缘由不能超过 ${LEAVE_REASON_MAX} 字` };
   }
   if (!input.startDate) {
@@ -185,5 +191,14 @@ export function leaveDateRangeText(
 export function leaveReasonSummary(reason: string | null): string {
   const value = trimmed(reason);
   if (!value) return "未填写请假缘由";
-  return value.length > 36 ? `${value.slice(0, 36)}…` : value;
+  return leaveReasonLength(value) > 36 ? `${Array.from(value).slice(0, 36).join("")}…` : value;
+}
+
+/** 从后端错误对象取业务错误码（`detail.code`）；取不到返回 null。 */
+export function leaveErrorCode(error: unknown): string | null {
+  if (typeof error !== "object" || error === null || !("detail" in error)) return null;
+  const detail = (error as { detail?: unknown }).detail;
+  if (typeof detail !== "object" || detail === null || !("code" in detail)) return null;
+  const code = (detail as { code?: unknown }).code;
+  return typeof code === "string" ? code : null;
 }

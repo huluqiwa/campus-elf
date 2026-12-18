@@ -173,7 +173,7 @@ onMounted(() => {
           data-testid="leave-detail-submitted"
         />
         <van-cell
-          title="审批时间"
+          :title="leave.status === 'WITHDRAWN' ? '撤回时间' : '审批时间'"
           :value="formatLeaveDateTime(leave.decidedAt)"
           data-testid="leave-detail-decided"
         />

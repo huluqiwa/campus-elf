@@ -74,7 +74,8 @@
 ## 8. 实施记录（2026-12-18）
 
 - 代码：`frontend/packages/api-client/src/leave.ts` + `leave.test.ts` + `index.ts` 导出；`frontend/apps/campus/src/leave-logic.ts`、`leave-api.ts`、`views/LeavesView.vue`、`views/LeaveFormView.vue`、`views/LeaveDetailView.vue`、`views/HomeView.vue`、`router/index.ts`；`frontend/e2e/helpers/leave-mock.ts`、`frontend/e2e/campus-leaves.spec.ts`。
-- 测试：api-client `leave.test.ts` 10 条通过（全量 11 文件 134）；campus 全量 mock E2E **36 passed**（新增请假 12 例 + 既有 24 例回归）；`pnpm typecheck`、`pnpm build`、变更文件 eslint/prettier 通过。
-- 文档：`docs/design.md` §5.10 补 C 端请假页面说明；`docs/handoff.md` §1、`README.md`、`docs/test-plan.md` BS-27 回写；`docs/tech-debt.md` 登记 TD-553/TD-554（见上文预判表）。
-- 独立审查：独立 Organizer 只读审查 `git diff --staged`，**0 Blocker / 0 Major（通过）**，无阻塞项；安全（仅展示本人数据/后端仍是唯一写门禁）、幂等键、校验口径、字段映射与权限显隐均核验通过。
-- 待提交 PR 与 CI 验证。
+- 测试：api-client `leave.test.ts` 10 条通过（全量 11 文件 134）；修复后 campus 全量 mock E2E **39 passed**（`campus-leaves.spec.ts` 14 例 + 既有 25 例回归）；`pnpm typecheck`、`pnpm build`、变更文件 eslint/prettier 通过。
+- 文档：`docs/design.md` §5.10 补 C 端请假页面说明（已移到 API 表格之后避免截断表格）；`docs/handoff.md` §1、`README.md`、`docs/test-plan.md` BS-27 回写并更正为 14+25=39；`docs/tech-debt.md` 登记 TD-553/TD-554 并补复查时点（不晚于 2026-12-31）。
+- 独立审查：首轮 **0 Blocker / 1 Major / 7 Minor，不通过**（PR #211 合并后结论才回传，此前 review-log 误记为通过已更正）。M1：提交已在服务端成功但响应丢失时，重试先 PATCH 命中 `LEAVE_NOT_DRAFT` 409，永远不会用保留的 submitKey 重放；修复：记录最近一次成功保存的表单快照，字段未变且已有 submitKey 时跳过 PATCH 直接用原幂等键重放 `submit`，字段变动同时重置 createKey/submitKey，遇 `LEAVE_NOT_DRAFT` 跳详情恢复；补“响应丢失→重试同键成功、0 PATCH”、422 信封展示且不重复建草稿、非草稿编辑只读禁用、撤回时间标签等用例。Minor 1/2/3/5/6/7 一并修复（控件禁用、撤回时间标签、Unicode 码点计数、design.md 表格、测试计数与合并状态、TD 复查时点）；Minor 4 已由新增用例覆盖（`leave-logic` 独立单测留待 api-client/campus 测试体系扩展）。
+- 复审：**0 Blocker / 0 Major / 2 Minor 通过**（2 Minor 转 TD-555/TD-556：`leave-logic` 纯函数独立单测留待引入测试运行器；创建响应丢失后改字段重试可能遗留旧草稿）。
+- 待 hotfix PR 与 CI。

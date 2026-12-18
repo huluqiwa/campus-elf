@@ -37,6 +37,10 @@ export interface LeaveMockOptions {
   leaves?: Partial<LeaveWire>[];
   /** 列表每页条数（默认 20；测试分页时可设 1）。 */
   pageSize?: number;
+  /** 首次提交在服务端生效（草稿→PENDING、记录幂等键）但响应丢失（abort），用于测试幂等重放。 */
+  dropFirstSubmitResponse?: boolean;
+  /** 提交固定返回业务错误信封（用于测试错误展示）。 */
+  submitError?: { status: number; code: string; message: string };
 }
 
 export interface RecordedLeaveRequest {
@@ -110,6 +114,8 @@ export async function mockLeaveApi(
     leaves: (options.leaves ?? []).map((item, index) => makeLeave(item, index + 1)),
   };
   let seq = handles.leaves.length;
+  const submitKeys = new Map<string, string>();
+  let droppedSubmit = false;
 
   await page.route("**/api/v1/campus/leaves**", async (route) => {
     const request = route.request();
@@ -174,8 +180,24 @@ export async function mockLeaveApi(
 
     const submitMatch = /^\/api\/v1\/campus\/leaves\/([^/]+)\/submit$/.exec(path);
     if (submitMatch && method === "POST") {
-      const target = handles.leaves.find((item) => item.id === submitMatch[1]);
+      const leaveId = submitMatch[1];
+      const target = handles.leaves.find((item) => item.id === leaveId);
       if (!target) return notFound(route);
+      const key = request.headers()["idempotency-key"] ?? null;
+      const replayedLeaveId = key ? submitKeys.get(key) : undefined;
+      if (replayedLeaveId !== undefined) {
+        if (replayedLeaveId !== leaveId) {
+          return json(route, 409, {
+            detail: { code: "IDEMPOTENCY_KEY_REUSED", message: "幂等键已用于其他请假单" },
+          });
+        }
+        return json(route, 200, { ...target, replayed: true });
+      }
+      if (options.submitError) {
+        return json(route, options.submitError.status, {
+          detail: { code: options.submitError.code, message: options.submitError.message },
+        });
+      }
       if (target.status !== "DRAFT") {
         return json(route, 409, {
           detail: { code: "LEAVE_NOT_DRAFT", message: "仅草稿状态可提交" },
@@ -184,6 +206,11 @@ export async function mockLeaveApi(
       target.status = "PENDING";
       target.submitted_at = nowIso();
       target.approval_request_id = "approval-1";
+      if (key) submitKeys.set(key, leaveId);
+      if (options.dropFirstSubmitResponse && !droppedSubmit) {
+        droppedSubmit = true;
+        return route.abort("failed");
+      }
       return json(route, 200, target);
     }
 

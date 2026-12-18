@@ -4,8 +4,13 @@
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-04-C-UI.md`、`AGENTS.md` 与已合并后端 `app/api/campus_leaves.py`/`app/leave/service.py` 契约；未修改文件。
 - 范围：`packages/api-client/src/leave.ts` + `leave.test.ts` + `index.ts`；`apps/campus/src/leave-logic.ts`/`leave-api.ts`/`router/index.ts`/`views/HomeView.vue`/`views/LeavesView.vue`/`views/LeaveFormView.vue`/`views/LeaveDetailView.vue`；`e2e/helpers/leave-mock.ts`/`e2e/campus-leaves.spec.ts`；设计简报与 design/handoff/README/test-plan/tech-debt。
-- 审查结论：**0 Blocker / 0 Major（通过）**。核验：api-client 仅走 `session.request` 且 snake_case↔camelCase 映射与后端一致；创建/提交幂等键符合 `^[A-Za-z0-9._:-]{8,128}$`、重试复用且互不混用；前端校验与 `_validate_complete` 同口径（50–1000 字、日期倒置、含首尾 1–366 天、必选审批人）；撤回按钮按 `campus.leave.withdraw` + PENDING 显隐；无敏感字段展示（审批人仅姓名/角色/ID 尾号）；不把前端校验当安全边界，写操作仍由后端鉴权/租户/状态机兜底。
-- 本地验证：`pnpm --filter @campus-elf/api-client test:unit` 134 passed（`leave.test.ts` 10）；`pnpm typecheck`、`pnpm build`、变更文件 eslint + prettier 通过；`pnpm exec playwright test --project=campus` **36 passed**（新增 `campus-leaves.spec.ts` 12 例 + 既有 C 端 24 例回归）。
+- **首轮审查结论（PR #211 合并后才回传到主上下文）：0 Blocker / 1 Major / 7 Minor，不通过。** 更正：此前本条误写为“0 Blocker / 0 Major 通过”是把上一轮缓存的审查摘要当成了本轮结论，实际不通过。
+  - **M1（Major）**：`LeaveFormView.vue` 的 `saveAndSubmit()` 每次点击都先 `persistDraft()`；若首次 `POST /submit` 已在服务端成功但响应丢失，重试时 `PATCH` 命中 `LEAVE_NOT_DRAFT` 409，`catch` 直接报错，永远不会用保留的 `submitKey` 重放幂等提交；同时 `watch` 只清 `submitKey` 不清 `createKey`，新建响应丢失后改字段重试会用旧键配新载荷 409 `IDEMPOTENCY_KEY_REUSED`，重新进入可能重复建草稿。
+  - **Minor**：① 非草稿编辑页输入控件仍可编辑；② WITHDRAWN 的 `decided_at` 固定显示为“审批时间”；③ 字数用 UTF-16 码元计数与后端 Python 码点口径不一致；④ 错误/幂等重试路径缺直接测试；⑤ `docs/design.md` 段落插进 Markdown 表格导致断裂；⑥ 测试计数写成 12+24（实际 11+25=36）且合并状态滞后；⑦ TD-553/TD-554 的“已延后”缺复查时点。
+- **修复（hotfix 分支 `hotfix/20261218-m5-leave-c-ui-retry`）**：M1 记录最近一次成功保存的表单快照 `savedSnapshot`，字段未变且已有 `submitKey` 时跳过 PATCH 直接用原幂等键重放 `submit`；字段变动同时重置 `createKey/submitKey`；遇 `LEAVE_NOT_DRAFT` 跳转详情恢复。Minor 1 控件 `:disabled="!canEdit"`；2 WITHDRAWN 显示“撤回时间”；3 改用 `Array.from` 码点计数；4 补“提交响应丢失→重试同键成功且 0 PATCH”、422 业务错误信封展示且重试不重复建草稿、非草稿只读禁用、撤回时间标签等 E2E；5 说明移到 API 表格之后；6 更正为 `campus-leaves.spec.ts` 14 例 + 既有 25 例 = 39 passed，并回写 #208/#209/#210/#211 已合并状态；7 两条 TD 补复查时点（不晚于 2026-12-31）。
+- **复审结论：通过 —— 0 Blocker / 0 Major / 2 Minor（非阻塞）。** 确认 M1 已修复（`LeaveFormView.vue:47、129-160、179-211` 的 `savedSnapshot`/跳过 PATCH/原 submitKey 重放/字段变动双清键/`LEAVE_NOT_DRAFT` 跳详情）；新增测试覆盖到位（响应丢失重试同键且 0 PATCH、422 信封展示且不重复建草稿、非草稿只读禁用、撤回时间标签与完整链路，14+25=39 与文档一致）；Minor 1/2/3/5/6/7 均闭环；无新增权限、安全边界或后端契约回归。
+  - 剩余 Minor（已转 TD-555/TD-556）：① `leave-logic.ts` 尚无独立单测（仅 E2E 间接覆盖，沿用 campus 无单测运行器现状）；② 首次创建草稿已在服务端成功但响应丢失、随后用户改字段重试时，会新建另一份草稿，旧草稿留在列表需学生自行删除（不卡死、不重复提交，属边界取舍）。
+- 本地验证：首轮 `pnpm --filter @campus-elf/api-client test:unit` 134 passed（`leave.test.ts` 10）；修复后 `pnpm typecheck`、`pnpm build`、变更文件 eslint + prettier 通过；`pnpm exec playwright test --project=campus` **39 passed**（`campus-leaves.spec.ts` 14 例 + 既有 C 端 25 例回归）。
 
 ### M5 第三个功能点：LEAVE-03 C 端请假表单上下文端点（2026-12-18，分支 `feature/20261218-m5-leave-form-context`）
 
