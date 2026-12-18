@@ -36,6 +36,7 @@ from app.db.models.kb import (
 )
 from app.db.models.kb_events import KbBuildEvent
 from app.db.models.leave import LeaveRequest, LeaveStatusHistory
+from app.db.models.message import Message, MessageDelivery, MessageThread, OutboxEvent
 from app.db.models.onboarding import SchoolReviewRecord, TenantRegistrationRequest
 from app.db.models.org import (
     Course,
@@ -93,7 +94,11 @@ __all__ = [
     "LeaveStatusHistory",
     "LlmUsage",
     "MfaRecoveryCode",
+    "Message",
+    "MessageDelivery",
+    "MessageThread",
     "OrgClass",
+    "OutboxEvent",
     "Permission",
     "PlatformMfaRecoveryCode",
     "PlatformRefreshToken",

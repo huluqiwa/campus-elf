@@ -18,6 +18,7 @@ from app.config import Settings, get_settings
 from app.kb.build_task import build_kb_version, retry_stale_build_jobs
 from app.kb.scan_task import retry_pending_kb_scans, scan_kb_version
 from app.kb.test_task import run_kb_test
+from app.messaging.dispatch import process_message_outbox
 from app.org.import_task import fail_stale_import_jobs, run_import_job
 from app.workers.tasks import cleanup_refresh_tokens, echo
 
@@ -164,6 +165,24 @@ class WorkerSettings:
             )
             for minute in range(0, 60, 5)
         ],
+        CronJob(
+            "process_message_outbox",
+            cast(WorkerCoroutine, process_message_outbox),
+            month=None,
+            day=None,
+            weekday=None,
+            hour=None,
+            minute=None,
+            second=0,
+            microsecond=0,
+            run_at_startup=False,
+            unique=True,
+            job_id=None,
+            timeout_s=None,
+            keep_result_s=None,
+            keep_result_forever=None,
+            max_tries=None,
+        ),
         CronJob(
             "cleanup_refresh_tokens",
             cast(WorkerCoroutine, cleanup_refresh_tokens),

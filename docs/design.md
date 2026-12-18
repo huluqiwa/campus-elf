@@ -262,11 +262,11 @@ LLM-05-CampusCompanionElf/
 | `approval_attachments` | id, request_id, object_key, filename, mime, size, checksum | 附件（仍按 TD-286 未建） |
 | `leave_requests` | id, tenant_id, student_id, approver_id, **student_name, student_no, class_id, class_name（提交时服务端档案/班级快照）**, reason, days, start_date, end_date, status, submitted_at, decided_at, **create_idempotency_key/create_request_hash, submit_idempotency_key** | 请假；status ∈ DRAFT/PENDING/APPROVED/REJECTED/WITHDRAWN；草稿允许部分字段，提交完整校验；创建/提交幂等键分别部分唯一；DRAFT 可物理删除 |
 | `leave_status_history` | id, tenant_id, leave_id, from_status, to_status, actor_id, reason, created_at | 状态历史；随草稿删除级联清理，终态记录保留 |
-| `message_threads` | id, tenant_id, channel(PLATFORM/TENANT), subject, created_by, created_at | 会话 |
-| `messages` | id, tenant_id, thread_id, sender_id, receiver_id, content, read_at, created_at | 站内信 |
-| `message_templates` | id, code, channel, subject, body, version | 模板 |
-| `message_deliveries` | id, message_id, channel, status, attempts, next_retry_at, last_error, provider_message_id | 邮件/重试 |
-| `outbox_events` | id, tenant_id, event_type, payload_json, status, attempts, next_retry_at, created_at | outbox |
+| `message_threads` | id, tenant_id, channel(PLATFORM/TENANT), source_tenant_id, subject, created_by, created_by_platform_id, created_at, updated_at | 会话；`channel` 由入口固定；CHECK 约束租户通道 `source_tenant_id = tenant_id` 且无平台创建者、平台通道 `source_tenant_id`/租户创建者为空且必须有平台创建者；`created_by` 关联租户用户、`created_by_platform_id` 关联 `platform_users` |
+| `messages` | id, tenant_id, thread_id, sender_id, sender_platform_id, receiver_id, content, template_code, idempotency_key, request_hash, read_at, created_at | 站内信（MSG-01/02/04）；正文 1–2000 码点；发送者三分（租户用户/平台用户/系统）互斥，`sender_platform_id` 关联 `platform_users`；幂等唯一索引按租户+发送者+幂等键部分唯一；学生互发 403 |
+| `message_templates` | id, code, channel, subject, body, version | 模板（本点未建表，暂缓至模板消息/反馈答复统一时实施，见 TD-557） |
+| `message_deliveries` | id, tenant_id, message_id, channel(EMAIL), status, attempts, next_retry_at, last_error, provider_message_id, sent_at, created_at, updated_at | 邮件投递（MSG-02）；status ∈ PENDING/SENDING/SENT/RETRY/DEAD；每个 message 一条 EMAIL 唯一；只存异常类型名/固定错误码 |
+| `outbox_events` | id, tenant_id, event_type, payload_json, status, attempts, next_retry_at, last_error, processed_at, created_at, updated_at | outbox（MSG-02）；status ∈ PENDING/SENDING/SENT/RETRY/DEAD；`payload_json` 记录 message_id/delivery_id；`FOR UPDATE SKIP LOCKED` 领取，每分钟 worker 扫描；重试总尝试 4 次（退避 60/120/240s），SENDING 5 分钟看门狗；死信重发追加新事件 |
 | `account_termination_requests` | id, tenant_id, subject_user_id, initiator_type(SELF/ADMIN), requested_by, status, approved_by, retention_start_at, retention_end_at, freeze_started_at, freeze_reason, deletion_scope_json, proof_id | 双入口 |
 | `account_termination_events` | id, request_id, event_type, actor_id, reason, created_at | 状态历史 |
 | `deletion_proofs` | id, tenant_id, request_id, scope_hash, backup_expiry_at, generated_at, evidence_object_key | 删除证明 |
@@ -424,7 +424,9 @@ audit_logs: 仅追加，prev_hash/hash 链
 | GET | `/platform/tenants/{id}/review-records` | 审核记录 |
 | POST | `/platform/configs` | 配置创建/变更（审批/双人确认） |
 | GET | `/platform/audit-logs` | 审计查询/导出 |
-| GET | `/platform/messages` | 平台消息 |
+| GET | `/platform/messages?tenant_id=...` | 平台查看自己在指定租户发出的 PLATFORM 通道消息（`platform.message.view`；目标租户须 active） |
+| POST | `/platform/messages` | 平台向指定租户用户发站内信（`platform.message.send`；必填 `Idempotency-Key`，201 新建/200 重放；服务端固定 PLATFORM 通道，禁止向租户内部线程发送） |
+| POST | `/platform/messages/{id}/deliveries/{delivery_id}/resend?tenant_id=...` | 平台发送者重发 DEAD 邮件投递（仅 DEAD→PENDING，追加新 outbox 事件 + 审计；否则 409） |
 
 ### 5.4 组织与人员
 
@@ -673,10 +675,12 @@ GET  /api/v1/platform/tenants/{id}/review-records
 | DELETE | `/campus/leaves/{id}` | 物理删除本人 DRAFT（删历史+审计保留；非 DRAFT 409；重复删除 404） |
 | POST | `/campus/leaves/{id}/submit` | 提交请假（完整校验；DRAFT→PENDING + 建 LEAVE 审批单；必填 `Idempotency-Key`；`campus.leave.create`） |
 | POST | `/campus/leaves/{id}/withdraw` | 撤回本人 PENDING（PENDING→WITHDRAWN + 审批单 CANCELLED；`campus.leave.withdraw`） |
-| GET | `/school/messages` | B 端消息 |
-| POST | `/school/messages` | 发送消息 |
-| POST | `/school/messages/{id}/read` | B 端已读 |
-| GET | `/campus/messages` | C 端消息（C 端已读二期） |
+| GET | `/school/messages?box=inbox|sent` | B 端消息列表（`school.message.view`；默认 inbox，游标分页，只返回本校/本人） |
+| POST | `/school/messages` | 发送校方/校内站内信（`school.message.send`；必填 `Idempotency-Key`；`receiver_id/content/subject/thread_id`；学生互发 403、跨租 404+拒绝审计；收件人有邮箱时建 EMAIL 投递并触发 outbox；审计不含正文/主题/邮箱） |
+| POST | `/school/messages/{id}/read` | B 端已读（仅收件人；`school.message.read`；首次写审计，重复幂等） |
+| POST | `/school/messages/{id}/deliveries/{delivery_id}/resend` | 发送者重发 DEAD 邮件投递（仅 DEAD→PENDING，追加新 outbox 事件 + `school.message.resend` 审计；否则 409） |
+| GET | `/campus/messages` | C 端消息列表（`campus.message.view`；只返回本人收到的站内信（含 PLATFORM/TENANT），无 C 端发件箱视图；C 端已读二期） |
+| POST | `/campus/messages` | C 端站内信（`campus.message.send`；必填 `Idempotency-Key`；服务端固定 TENANT 通道；禁止学生互发；不可回复 PLATFORM 线程 403；不可跨租） |
 | POST | `/campus/account-termination` | 用户自助删除 |
 | POST | `/school/account-terminations` | 管理员撤权 |
 | POST | `/school/account-terminations/{id}/appeal` | 申诉 |
