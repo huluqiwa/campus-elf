@@ -62,7 +62,11 @@ from app.db.models.rbac import (
 )
 from app.db.models.settings import SystemSetting
 from app.db.models.tenant import PlatformUser, Tenant
-from app.db.models.termination import AccountTerminationEvent, AccountTerminationRequest
+from app.db.models.termination import (
+    AccountTerminationEvent,
+    AccountTerminationRequest,
+    DeletionProof,
+)
 
 __all__ = [
     "PERMISSION_CATALOG",
@@ -79,6 +83,7 @@ __all__ = [
     "ConversationMessage",
     "Course",
     "DataScope",
+    "DeletionProof",
     "Department",
     "GuardEvent",
     "ImportJob",

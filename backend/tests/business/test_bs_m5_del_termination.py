@@ -6,18 +6,22 @@ Then 旧会话立即失效、重新登录只能只读查看、写请求 403 并�
 再见自助删除被驳回链路：账号保持 active，可继续正常读写。
 """
 
+import json
 import os
 from collections.abc import AsyncIterator, Iterator
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from app.termination.expiry import anon_subject_no, process_account_termination_expiry
 from tests.integration.test_account_termination import (
     ADMIN,
     APPROVER1,
     APPROVER2,
+    B_STUDENT,
     STUDENT,
     TermEnv,
     _admin_submit,
@@ -48,7 +52,10 @@ def migrated_database() -> Iterator[None]:
 
 
 @pytest.fixture
-async def env(migrated_database: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[TermEnv]:
+async def env(
+    migrated_database: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> AsyncIterator[TermEnv]:
+    monkeypatch.setenv("OBJECT_STORE_DIR", str(tmp_path / "objects"))
     async with term_env(monkeypatch) as value:
         yield value
 
@@ -370,3 +377,150 @@ async def test_bs_m5_del_appeal_revoke_restores_active(env: TermEnv) -> None:
             "select receiver_id from messages where template_code = 'ACCOUNT_TERMINATION_APPEAL_REVOKED'"
         )
         assert [m["receiver_id"] for m in msgs] == [env.student_id]
+
+
+@pytest.mark.asyncio
+async def test_bs_m5_del_expiry_worker_anonymizes_proves_and_isolates_tenant(
+    env: TermEnv, tmp_path: Path
+) -> None:
+    """BS-30/31/32/38：撤权到只读 → 到期调 cron → 匿名化/删除证明/审计/登录拒绝，租户 B 不受影响。"""
+
+    async with _client() as client:
+        old_tokens = await _login_tokens(client, STUDENT)
+        old_headers = {"Authorization": f"Bearer {old_tokens['access_token']}"}
+        admin = await _login(client, ADMIN)
+        approver1 = await _login(client, APPROVER1)
+
+        created = await _admin_submit(
+            client, admin, env.student_id, "毕业离校账号清理", "bs-del05-key-0001"
+        )
+        assert created.status_code == 201, created.text
+        term_id = created.json()["id"]
+        approval_id = created.json()["approval_request_id"]
+        approved = await client.post(
+            f"/api/v1/school/approvals/{approval_id}/approve",
+            headers={**approver1, **_idem("bs-del05-key-0002")},
+            json={"reason": "同意"},
+        )
+        assert approved.status_code == 200, approved.text
+        assert (await client.get("/api/v1/auth/me", headers=old_headers)).status_code == 401
+
+        readonly = await _login_tokens(client, STUDENT)
+        read_headers = {"Authorization": f"Bearer {readonly['access_token']}"}
+        assert (await client.get("/api/v1/auth/me", headers=read_headers)).status_code == 200
+
+        # 到期 worker（cron 入口按配置构造本地对象存储）
+        await _execute(
+            "update account_termination_requests "
+            "set retention_start_at = now() - interval '6 days', "
+            "retention_end_at = now() - interval '1 day' where id = :id",
+            id=UUID(term_id),
+        )
+        result = await process_account_termination_expiry({})
+        assert result["processed"] == 1
+        assert result["skipped"] == 0 and result["failed"] == 0
+        assert result["candidates"] == 1 and result["tenants"] >= 2
+
+        # 旧会话/刷新令牌/旧登录名全部失效
+        assert (await client.get("/api/v1/auth/me", headers=read_headers)).status_code == 401
+        refreshed = await client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": readonly["refresh_token"]}
+        )
+        assert refreshed.status_code == 401
+        login_again = await client.post(
+            "/api/v1/auth/login",
+            json={
+                "realm": "tenant",
+                "school_code": "SCH-TERM-A",
+                "login_id": STUDENT,
+                "password": "CorrectHorseBatteryStaple1!",
+            },
+        )
+        assert login_again.status_code == 401
+
+    anon_no = anon_subject_no(env.student_id)
+    user = (await _rows("select * from users where id = :id", id=env.student_id))[0]
+    assert user["status"] == "deleted"
+    assert user["login_id"] == f"anon-{env.student_id}"
+    assert user["display_name"] is None and user["email"] is None
+    assert user["password_hash"] == f"!deleted-{env.student_id}"
+
+    request = (
+        await _rows(
+            "select status, proof_id, deletion_scope_json "
+            "from account_termination_requests where id = :id",
+            id=UUID(term_id),
+        )
+    )[0]
+    assert request["status"] == "ANONYMIZED" and request["proof_id"] is not None
+    scope = request["deletion_scope_json"]
+    if isinstance(scope, str):
+        scope = json.loads(scope)
+    assert scope["policy"] == "A5" and scope["schema_version"] == 1
+    assert scope["counts"]["users_anonymized"] == 1
+
+    proof = (
+        await _rows(
+            "select * from deletion_proofs where request_id = :rid", rid=UUID(term_id)
+        )
+    )[0]
+    assert proof["id"] == request["proof_id"]
+    assert len(proof["scope_hash"]) == 64
+    assert proof["backup_expiry_at"] - proof["generated_at"] == timedelta(days=180)
+    evidence_path = tmp_path / "objects" / proof["evidence_object_key"]
+    assert evidence_path.is_file()
+    raw = evidence_path.read_text(encoding="utf-8")
+    evidence = json.loads(raw)
+    assert evidence["scope_hash"] == proof["scope_hash"]
+    assert evidence["request_id"] == term_id
+    assert evidence["tenant_id"] == str(env.tenant_a)
+    for forbidden in (STUDENT, "term-student@example.test", "测试用户", "毕业离校"):
+        assert forbidden not in raw
+
+    approval = (
+        await _rows(
+            "select payload_json from approval_requests where id = :id",
+            id=UUID(approval_id),
+        )
+    )[0]
+    payload = approval["payload_json"]
+    if isinstance(payload, str):
+        payload = json.loads(payload)
+    assert payload["subject_login_id"] == anon_no
+    assert payload["subject_display_name"] == "已注销用户"
+    assert "reason" not in payload
+
+    events = await _rows(
+        "select event_type, actor_id from account_termination_events "
+        "where request_id = :id order by created_at",
+        id=UUID(term_id),
+    )
+    assert events[-1]["event_type"] == "anonymized" and events[-1]["actor_id"] is None
+    audits = await _audit("school.account_termination.anonymized")
+    assert len(audits) == 1
+    meta: dict[str, Any] = _meta(audits[0])
+    assert meta["proof_id"] == str(proof["id"])
+    assert meta["scope_hash"] == proof["scope_hash"]
+    assert meta["final_user_status"] == "deleted"
+    assert meta["notified"] is False
+
+    # 租户 B 的账号与证明表完全不受影响
+    b_user = (
+        await _rows(
+            "select status, login_id from users where tenant_id = :tid and login_id = :login",
+            tid=env.tenant_b,
+            login=B_STUDENT,
+        )
+    )[0]
+    assert b_user["status"] == "active"
+    assert (
+        await _rows("select count(*) as n from deletion_proofs where tenant_id = :tid", tid=env.tenant_b)
+    )[0]["n"] == 0
+    assert (
+        await _rows(
+            "select count(*) as n from audit_logs "
+            "where action = 'school.account_termination.anonymized' "
+            "and tenant_id = :tid",
+            tid=env.tenant_b,
+        )
+    )[0]["n"] == 0

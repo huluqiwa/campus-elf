@@ -130,6 +130,31 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
             "角色授权映射，显式 tenant_id + 租户连接 RLS 双重隔离"
         ),
     },
+    "app/termination/expiry.py": {
+        "account_termination_requests": (
+            "到期匿名化 worker（M5-DEL-05）：每申请单事务、申请行 FOR UPDATE SKIP LOCKED 锁内"
+            "复核状态与截止时间，再更新终态/证明字段；显式 tenant_id + 租户连接 RLS 双重隔离"
+        ),
+        "account_termination_events": "同上：同事务追加系统事件（actor_id=NULL），显式 tenant_id",
+        "deletion_proofs": "同上：同事务插入不可变删除证明行，显式 tenant_id",
+        "users": "同上：锁用户行后原地匿名化为墓碑（属安全状态迁移而非业务读路径），显式 tenant_id",
+        "refresh_tokens": "同上：撤销主体未撤销且未过期的刷新令牌（凭证吊销），显式 tenant_id+user_id",
+        "password_history": "同上：删除主体认证附属行；按 tenant_id+user_id 精确过滤",
+        "password_reset_tokens": "同上：删除主体密码重置令牌；按 tenant_id+user_id 精确过滤",
+        "mfa_recovery_codes": "同上：删除主体 MFA 恢复码；按 tenant_id+user_id 精确过滤",
+        "user_roles": "同上：删除主体角色绑定；按 tenant_id+user_id 精确过滤",
+        "data_scopes": "同上：删除主体数据范围绑定；按 tenant_id+user_id 精确过滤",
+        "classes": "同上：只清空指向主体的班主任/辅导员引用列（不触碰其他教师），按 tenant_id 过滤",
+        "teachers": "同上：删除主体教师档案（含身份证三件套），按 tenant_id+user_id 精确过滤",
+        "students": "同上：删除主体学生档案（含身份证三件套），按 tenant_id+user_id 精确过滤",
+        "conversations": "同上：按 A5 匿名化并软删主体会话；按 tenant_id+user_id 精确过滤",
+        "conversation_messages": "同上：清空主体会话下消息正文/引用并软删；经会话归属 join + 显式 tenant_id",
+        "ai_feedback": "同上：按 A6 匿名化主体反馈；按 tenant_id+user_id 精确过滤",
+        "leave_requests": "同上：保留请假记录但脱敏直接标识快照；按 tenant_id+student_id 精确过滤",
+        "approval_requests": (
+            "同上：脱敏主体请假/终止审批载荷中的直接标识快照；经请假/终止申请归属 join + 显式 tenant_id"
+        ),
+    },
 }
 
 # 豁免条目上限：超过就说明"直连"正在变成常态，必须回头收敛到仓储。
@@ -138,7 +163,8 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
 # M2-UI3 +1（personnel/account_admin.py：状态迁移与凭证吊销，与 auth/service.py 同类）。
 # M4-AI06/07：+persistence.py（会话持久化按 user_id 精确操作本人数据）
 # M5-DEL-01/02/03：+termination/service.py（账号删除/撤权状态迁移与凭证吊销，同 account_admin）
-MAX_EXEMPT_MODULES = 17
+# M5-DEL-05：+termination/expiry.py（到期匿名化跨 A5 多表同事务，无单一主体仓储原语）
+MAX_EXEMPT_MODULES = 18
 
 # 已知命名盲区（M2-ORG02 复审登记）：`sa_update(Model)` 形态不匹配下方 update 正则。
 # 当前两处使用（retry CAS / 看门狗收口）均为「行经仓储取得 + 条件更新」的正当路径且 RLS 生效；
