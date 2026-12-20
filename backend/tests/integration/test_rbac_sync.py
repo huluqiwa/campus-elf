@@ -376,8 +376,8 @@ async def test_sync_does_not_reapply_defaults_after_role_is_emptied(
 ) -> None:
     """TD-150：清空内置角色后同步不得补回；仅显式标记 `defaults_applied=false` 时补一次。
 
-    `teacher_b_end` 的出厂默认只有 `school.kb.upload` 一条，撤销最后一条等价于清空——
-    旧启发式会把这条默认补回来，让运营以为“撤销没保存”。现在由标记区分
+    `teacher_b_end` 的出厂默认含 `school.kb.upload` 等权限，全部撤销等价于清空——
+    旧启发式会把默认补回来，让运营以为“撤销没保存”。现在由标记区分
     “从未初始化”与“主动清空”。
     """
 

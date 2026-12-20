@@ -35,7 +35,7 @@
 ### D1 申诉入口与权限码
 - **A（选）**：C 端本人入口 `POST /api/v1/campus/account-termination/appeal`（无 id，取本人当前进行中申请）；新增权限码
   `campus.account_termination.appeal`，出厂默认授予全部租户内置角色（校方超管全量、校方管理员/教师B端显式加、学生/教师C端按 module=campus 自动获得）；
-  存量租户由迁移给内置角色补授一次，自定义角色需管理员显式授予。
+  存量租户由迁移给仍有权限记录的内置角色补授一次（已被运营清空的内置角色不复活，遵循 TD-150），自定义角色需管理员显式授予。
 - B：复用 `campus.account_termination.request`。省一个新码，但该码默认只给学生/教师C端，校方管理员/教师B端被撤权后无法申诉，且语义是「申请删除」不是「申诉」。
 - C：按 `design.md` 旧占位放 `/school/account-terminations/{id}/appeal`。B 端路径与 C 端被撤权人身份不符，且用户拿不到申请 id（查询接口未交付）。
 - **结论**：选 A。理由：保留期内任何被处理账号都能凭本人身份申诉，服务端再校验「本人 + 当前 RETENTION_READONLY」；同步更新 `catalog.py`、`rbac-matrix.md`、节点测试与迁移数据补授。
@@ -83,7 +83,7 @@
   1. `account_termination_requests` 加 `appeal_submitted_at`，重建 `ck_account_termination_requests_retention_fields_consistent`（含 APPEALED/FROZEN 暂停字段约束）；
   2. `account_termination_events` 加 `idempotency_key/request_hash` + 长度 CHECK + 部分唯一索引，扩展 `event_type_valid` 为
      `submitted/approved/rejected/appealed/appeal_maintained/appeal_revoked/frozen/unfrozen`；
-  3. 调用 `sync_rbac_definitions_sync` 落新权限码，并给存量内置租户角色（`school_super_admin/school_admin/teacher_b_end/student/teacher`）补授一次 `campus.account_termination.appeal`（`ON CONFLICT DO NOTHING`，不碰自定义角色与其它权限）。
+  3. 调用 `sync_rbac_definitions_sync` 落新权限码，并给存量仍有权限记录的内置租户角色（`school_super_admin/school_admin/teacher_b_end/student/teacher`）补授一次 `campus.account_termination.appeal`（`ON CONFLICT DO NOTHING`，已有清空配置的内置角色不复活以保持 TD-150 语义，不碰自定义角色与其它权限）。
   降级恢复旧 CHECK、删列/索引。
 - 默认角色矩阵：超管全量含新码；校方管理员/教师B端默认加该码（仅本人申诉能力）；学生/教师C端自动含。自定义角色默认不含，记入 TD 并在文档注记。
 

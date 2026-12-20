@@ -128,6 +128,8 @@ def upgrade() -> None:
         "select r.tenant_id, r.id, p.id from public.roles r "
         "join public.permissions p on p.code = 'campus.account_termination.appeal' "
         f"where r.is_system is true and r.code in ({', '.join(_BUILTIN_ROLES)}) "
+        "and exists (select 1 from public.role_permissions existing "
+        "where existing.tenant_id = r.tenant_id and existing.role_id = r.id) "
         "on conflict do nothing"
     )
 
