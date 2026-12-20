@@ -32,7 +32,7 @@ PENDING → ACTIVE → SUSPENDED → ACTIVE
 
 ```text
 ACTIVE → LOCKED → ACTIVE
-ACTIVE → RETENTION_READONLY → DELETED / ANONYMIZED
+ACTIVE → RETENTION_READONLY → DELETED / ANONYMIZED（DEL-05 到期 worker 落 ANONYMIZED，users.status='deleted'）
 ACTIVE → DISABLED
 ```
 
@@ -42,7 +42,7 @@ ACTIVE → DISABLED
 | LOCKED | 登录失败锁定；到期自动解锁/管理员解锁 |
 | RETENTION_READONLY | 可登录；只能申诉/只读；所有写接口 403 |
 | DISABLED | 不可登录；token 撤销 |
-| DELETED/ANONYMIZED | 不可登录；数据按留存矩阵处理 |
+| DELETED/ANONYMIZED | 不可登录；数据按留存矩阵处理（DEL-05：原地墓碑匿名化，删除全部认证凭据，业务记录按 A5 留存并断直接标识） |
 
 ---
 
@@ -210,7 +210,7 @@ DRAFT → PENDING → APPROVED
 REQUESTED → PENDING_APPROVAL → APPROVED → RETENTION_READONLY
                                          │  ├→ APPEALED → APPROVED/REJECTED
                                          │  ├→ FROZEN → RETENTION_READONLY
-                                         │  └→ DELETED / ANONYMIZED
+                                         │  └→ ANONYMIZED（到期 worker；DELETED 暂未落）
                                          └→ REJECTED（恢复 ACTIVE）
 ```
 
@@ -223,7 +223,7 @@ REQUESTED → PENDING_APPROVAL → APPROVED → RETENTION_READONLY
 | RETENTION_READONLY | 申诉 | APPEALED | 通知管理员；倒计时暂停 |
 | RETENTION_READONLY | 冻结 | FROZEN | 暂停倒计时；人工复核 |
 | FROZEN | 复核恢复 | RETENTION_READONLY | 恢复倒计时/延长 |
-| RETENTION_READONLY | 5 天到期 | DELETED/ANONYMIZED | 删除证明；审计 |
+| RETENTION_READONLY | 5 天到期（worker `process_account_termination_expiry`，`retention_end_at <= now()`） | ANONYMIZED | 锁申请行+锁用户复核；A5 原地匿名化（`users.status='deleted'`、`token_version+1`、认证附属表清空、档案删除/班级引用置空、会话/消息/反馈/请假/审批直接标识清理）；写 `deletion_proofs` + 对象证据 + `proof_id`/`deletion_scope_json`；事件 `anonymized`（`actor_id=NULL`）、系统审计 `school.account_termination.anonymized`；提交后 best-effort 清 Redis 会话 |
 | APPEALED | 维持 | RETENTION_READONLY | 继续倒计时 |
 | APPEALED | 撤销 | REJECTED | 恢复 ACTIVE |
 
@@ -232,7 +232,8 @@ REQUESTED → PENDING_APPROVAL → APPROVED → RETENTION_READONLY
 - 冻结 = 暂停删除倒计时 + 人工复核；不是禁止登录。
 - 唯一超管申请：本校不能自批，转 SaaS 复核。
 - 保留期内不可提前删除；拒绝恢复原状态。
-- 业务数据按 A5 留存矩阵保留/匿名化；删除证明含范围哈希、时间戳、备份到期。
+- 业务数据按 A5 留存矩阵保留/匿名化；删除证明含范围哈希、时间戳、备份到期（`generated_at+180 天`）。
+- DEL-05：到期仅处理 `RETENTION_READONLY`；`APPEALED`/`FROZEN` 即使 `retention_end_at` 已过也不处理；重复执行幂等；单申请/单租户失败隔离，事务失败回滚并 best-effort 删刚写证据对象。
 
 ---
 

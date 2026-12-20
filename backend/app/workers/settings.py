@@ -20,6 +20,7 @@ from app.kb.scan_task import retry_pending_kb_scans, scan_kb_version
 from app.kb.test_task import run_kb_test
 from app.messaging.dispatch import process_message_outbox
 from app.org.import_task import fail_stale_import_jobs, run_import_job
+from app.termination.expiry import process_account_termination_expiry
 from app.workers.tasks import cleanup_refresh_tokens, echo
 
 
@@ -200,7 +201,30 @@ class WorkerSettings:
             keep_result_s=None,
             keep_result_forever=None,
             max_tries=None,
-        )
+        ),
+        # 账号删除/撤权到期匿名化与删除证明（M5-DEL-05）：每 5 分钟 12 个点，
+        # 显式 900s 超时覆盖单租户最多 50 条的批处理（与 KB 扫描同节奏）。
+        *[
+            CronJob(
+                "process_account_termination_expiry",
+                cast(WorkerCoroutine, process_account_termination_expiry),
+                month=None,
+                day=None,
+                weekday=None,
+                hour=None,
+                minute=minute,
+                second=0,
+                microsecond=0,
+                run_at_startup=False,
+                unique=True,
+                job_id=None,
+                timeout_s=900,
+                keep_result_s=None,
+                keep_result_forever=None,
+                max_tries=None,
+            )
+            for minute in range(0, 60, 5)
+        ],
     ]
     on_startup: StartupShutdown | None = None
     on_shutdown: StartupShutdown | None = None

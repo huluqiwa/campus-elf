@@ -72,6 +72,7 @@ EVENT_TYPES = (
     "appeal_revoked",
     "frozen",
     "unfrozen",
+    "anonymized",
 )
 
 # A26 已确认：审批通过后保留期 5 天（只读 + 可申诉）。
@@ -134,6 +135,13 @@ class AccountTerminationRequest(
             "request_hash IS NULL OR char_length(request_hash) = 64",
             name="request_hash_length",
         ),
+        CheckConstraint(
+            "(status <> 'ANONYMIZED' OR (proof_id IS NOT NULL AND deletion_scope_json IS NOT NULL))",
+            name="anonymized_proof_consistent",
+        ),
+        UniqueConstraint(
+            "proof_id", name="uq_account_termination_requests_proof_id"
+        ),
         UniqueConstraint(
             "id", "tenant_id", name="uq_account_termination_requests_id_tenant_id"
         ),
@@ -153,6 +161,12 @@ class AccountTerminationRequest(
             ["approved_by", "tenant_id"],
             ["users.id", "users.tenant_id"],
             name="fk_account_termination_requests_approved_by_users",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["proof_id", "tenant_id"],
+            ["deletion_proofs.id", "deletion_proofs.tenant_id"],
+            name="fk_account_termination_requests_proof_id",
             ondelete="RESTRICT",
         ),
         # 同一用户同一时刻最多一份进行中的终止流程。
@@ -184,6 +198,12 @@ class AccountTerminationRequest(
             "status",
             "created_at",
         ),
+        Index(
+            "ix_account_termination_requests_due",
+            "tenant_id",
+            "retention_end_at",
+            postgresql_where=text("status = 'RETENTION_READONLY'"),
+        ),
     )
 
     subject_user_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
@@ -199,8 +219,44 @@ class AccountTerminationRequest(
     freeze_reason: Mapped[str | None] = mapped_column(Text)
     appeal_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deletion_scope_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    proof_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     request_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class DeletionProof(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
+    """账号到期匿名化/删除证明（M5-DEL-05）。"""
+
+    __tablename__ = "deletion_proofs"
+    __table_args__ = (
+        CheckConstraint("scope_hash ~ '^[0-9a-f]{64}$'", name="scope_hash_length"),
+        CheckConstraint(
+            "char_length(evidence_object_key) BETWEEN 1 AND 300",
+            name="evidence_object_key_length",
+        ),
+        CheckConstraint(
+            "backup_expiry_at > generated_at", name="backup_expiry_after_generated"
+        ),
+        UniqueConstraint(
+            "id", "tenant_id", name="uq_deletion_proofs_id_tenant_id"
+        ),
+        UniqueConstraint(
+            "tenant_id", "request_id", name="uq_deletion_proofs_tenant_request"
+        ),
+        ForeignKeyConstraint(
+            ["request_id", "tenant_id"],
+            ["account_termination_requests.id", "account_termination_requests.tenant_id"],
+            name="fk_deletion_proofs_request_id",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_deletion_proofs_tenant_generated", "tenant_id", "generated_at"),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    scope_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    backup_expiry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    evidence_object_key: Mapped[str] = mapped_column(String(300), nullable=False)
 
 
 class AccountTerminationEvent(
@@ -211,6 +267,11 @@ class AccountTerminationEvent(
     __tablename__ = "account_termination_events"
     __table_args__ = (
         CheckConstraint(f"event_type IN ({_EVENT_TYPE_SQL})", name="event_type_valid"),
+        CheckConstraint(
+            "(event_type = 'anonymized' AND actor_id IS NULL)"
+            " OR (event_type <> 'anonymized' AND actor_id IS NOT NULL)",
+            name="event_actor_semantics",
+        ),
         CheckConstraint(
             "reason IS NULL OR char_length(reason) <= 500", name="reason_length"
         ),
@@ -253,7 +314,7 @@ class AccountTerminationEvent(
 
     request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    actor_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    actor_id: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     reason: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     request_hash: Mapped[str | None] = mapped_column(String(64))

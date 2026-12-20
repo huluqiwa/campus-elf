@@ -64,6 +64,19 @@ def test_worker_settings_registers_import_watchdog_cron() -> None:
     assert {job.minute for job in cron} == {0, 15, 30, 45}
 
 
+def test_worker_settings_registers_account_termination_expiry_cron() -> None:
+    """M5-DEL-05 到期匿名化 cron 每 5 分钟 12 条，显式 900s 超时。"""
+
+    cron = [
+        job
+        for job in (WorkerSettings.cron_jobs or [])
+        if job.name == "process_account_termination_expiry"
+    ]
+    assert len(cron) == 12
+    assert {job.minute for job in cron} == set(range(0, 60, 5))
+    assert {job.timeout_s for job in cron} == {900}
+
+
 def test_arq_cli_wires_namespaced_queue() -> None:
     """arq CLI 读取 `WorkerSettings.queue_name` 并传给 Worker（0.28 的真实契约）。"""
 
