@@ -103,6 +103,7 @@ TENANT_BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
                 "school.message.view",
                 "school.message.send",
                 "school.message.read",
+                "campus.account_termination.appeal",
             }
         ),
         scopes=frozenset({"school"}),
@@ -113,7 +114,7 @@ TENANT_BUILTIN_ROLES: tuple[BuiltinRole, ...] = (
         realm="tenant",
         # 口径 ③（改后）：持后台账号即可上传知识库（§4 KB 上传行教师 B 端 √）。
         # 请假审批（§6-2）与 KB 查看/构建/测试/分块（△）需超管显式授予。
-        permissions=frozenset({"school.kb.upload"}),
+        permissions=frozenset({"school.kb.upload", "campus.account_termination.appeal"}),
         # B 端教师默认只看本人相关数据；班级/任课范围随 M2 组织模型授予（TD-151）
         scopes=frozenset({"self"}),
     ),

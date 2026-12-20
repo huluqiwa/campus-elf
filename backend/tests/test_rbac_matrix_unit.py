@@ -333,6 +333,7 @@ def test_matrix_open_questions_pinned_in_defaults() -> None:
         "school.message.view",
         "school.message.send",
         "school.message.read",
+        "campus.account_termination.appeal",
     }
 
     teacher_b = _role(TENANT_BUILTIN_ROLES, "teacher_b_end")

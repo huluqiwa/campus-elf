@@ -17,11 +17,13 @@ import pytest
 from tests.integration.test_account_termination import (
     ADMIN,
     APPROVER1,
+    APPROVER2,
     STUDENT,
     TermEnv,
     _admin_submit,
     _audit,
     _client,
+    _execute,
     _idem,
     _login,
     _login_tokens,
@@ -157,3 +159,214 @@ async def test_bs_m5_del_self_delete_rejected_account_stays_active(env: TermEnv)
             json={"reason": "整理完资料后再次申请"},
         )
         assert resubmit.status_code == 201, resubmit.text
+
+@pytest.mark.asyncio
+async def test_bs_m5_del_appeal_maintain_freeze_and_extend(env: TermEnv) -> None:
+    """BS-32/33：保留期只读 → 申诉 → 维持 → 冻结 → 复核延长 → 恢复只读倒计时。"""
+
+    async with _client() as client:
+        student_tokens = await _login_tokens(client, STUDENT)
+        old_headers = {"Authorization": f"Bearer {student_tokens['access_token']}"}
+        admin = await _login(client, ADMIN)
+        approver1 = await _login(client, APPROVER1)
+        approver2 = await _login(client, APPROVER2)
+
+        created = await _admin_submit(
+            client, admin, env.student_id, "撤权演练（含申诉）", "bs-del04-key-0001"
+        )
+        assert created.status_code == 201, created.text
+        term_id = created.json()["id"]
+        approval_id = created.json()["approval_request_id"]
+        approved = await client.post(
+            f"/api/v1/school/approvals/{approval_id}/approve",
+            headers={**approver1, **_idem("bs-del04-key-0002")},
+            json={"reason": "同意"},
+        )
+        assert approved.status_code == 200, approved.text
+        assert (await client.get("/api/v1/auth/me", headers=old_headers)).status_code == 401
+
+        re_login = await _login_tokens(client, STUDENT)
+        read_headers = {"Authorization": f"Bearer {re_login['access_token']}"}
+        original = (
+            await _rows(
+                "select retention_end_at, approved_by from account_termination_requests where id = :id",
+                id=UUID(term_id),
+            )
+        )[0]
+
+        appealed = await client.post(
+            "/api/v1/campus/account-termination/appeal",
+            headers={**read_headers, **_idem("bs-del04-key-0003")},
+            json={"reason": "希望核对事实"},
+        )
+        assert appealed.status_code == 200, appealed.text
+        assert appealed.json()["status"] == "APPEALED"
+        admin_msg = await _rows(
+            "select m.receiver_id, t.subject from messages m "
+            "join message_threads t on t.id = m.thread_id "
+            "where m.template_code = 'ACCOUNT_TERMINATION_APPEALED_ADMIN'"
+        )
+        assert len(admin_msg) == 1 and admin_msg[0]["receiver_id"] == env.approver2_id
+
+        maintained = await client.post(
+            f"/api/v1/school/account-terminations/{term_id}/appeal-review",
+            headers={**approver2, **_idem("bs-del04-key-0004")},
+            json={"decision": "maintain", "reason": "复核后维持"},
+        )
+        assert maintained.status_code == 200, maintained.text
+        assert maintained.json()["status"] == "RETENTION_READONLY"
+        after_maintain = (
+            await _rows(
+                "select retention_end_at from account_termination_requests where id = :id",
+                id=UUID(term_id),
+            )
+        )[0]
+        assert after_maintain["retention_end_at"] >= original["retention_end_at"]
+
+        frozen = await client.post(
+            f"/api/v1/school/account-terminations/{term_id}/freeze",
+            headers={**approver2, **_idem("bs-del04-key-0005")},
+            json={"reason": "人工复核材料"},
+        )
+        assert frozen.status_code == 200, frozen.text
+        assert frozen.json()["status"] == "FROZEN"
+        await _execute(
+            "update account_termination_requests set freeze_started_at = now() - interval '1 day' "
+            "where id = :id",
+            id=UUID(term_id),
+        )
+        unfrozen = await client.post(
+            f"/api/v1/school/account-terminations/{term_id}/unfreeze",
+            headers={**approver2, **_idem("bs-del04-key-0006")},
+            json={"reason": "复核完成，延长一天", "extend_days": 1},
+        )
+        assert unfrozen.status_code == 200, unfrozen.text
+        assert unfrozen.json()["status"] == "RETENTION_READONLY"
+
+        term = (
+            await _rows(
+                "select status, appeal_submitted_at, freeze_started_at, freeze_reason, "
+                "retention_end_at from account_termination_requests where id = :id",
+                id=UUID(term_id),
+            )
+        )[0]
+        assert term["status"] == "RETENTION_READONLY"
+        assert term["appeal_submitted_at"] is None
+        assert term["freeze_started_at"] is None and term["freeze_reason"] is None
+        assert term["retention_end_at"] >= after_maintain["retention_end_at"] + timedelta(days=2)
+        user = (
+            await _rows("select status from users where id = :id", id=env.student_id)
+        )[0]
+        assert user["status"] == "retention_readonly"
+
+        events = await _rows(
+            "select event_type from account_termination_events where request_id = :id "
+            "order by created_at asc",
+            id=UUID(term_id),
+        )
+        assert [e["event_type"] for e in events] == [
+            "submitted",
+            "approved",
+            "appealed",
+            "appeal_maintained",
+            "frozen",
+            "unfrozen",
+        ]
+        for action in (
+            "school.account_termination.approved",
+            "campus.account_termination.appealed",
+            "school.account_termination.appeal_maintained",
+            "school.account_termination.frozen",
+            "school.account_termination.unfrozen",
+        ):
+            assert len(await _audit(action)) == 1
+        assert len(await _audit("school.account_termination.approved")) == 1
+        assert _meta((await _audit("school.account_termination.approved"))[0])["subject_user_id"] == (
+            str(env.student_id)
+        )
+
+        blocked = await client.post(
+            "/api/v1/campus/account-termination",
+            headers={**read_headers, **_idem("bs-del04-key-0007")},
+            json={"reason": "仍处保留期"},
+        )
+        assert blocked.status_code == 403
+        assert blocked.headers.get("X-Auth-Error") == "ACCOUNT_RETENTION_READONLY"
+
+
+@pytest.mark.asyncio
+async def test_bs_m5_del_appeal_revoke_restores_active(env: TermEnv) -> None:
+    """BS-34：保留期申诉被撤销 → 申请 REJECTED、账号恢复 ACTIVE、旧只读会话失效、可正常写。"""
+
+    async with _client() as client:
+        admin = await _login(client, ADMIN)
+        approver1 = await _login(client, APPROVER1)
+        approver2 = await _login(client, APPROVER2)
+        created = await _admin_submit(
+            client, admin, env.student_id, "误撤权演练", "bs-del04-key-0011"
+        )
+        assert created.status_code == 201, created.text
+        term_id = created.json()["id"]
+        approval_id = created.json()["approval_request_id"]
+        approved = await client.post(
+            f"/api/v1/school/approvals/{approval_id}/approve",
+            headers={**approver1, **_idem("bs-del04-key-0012")},
+            json={"reason": "同意"},
+        )
+        assert approved.status_code == 200, approved.text
+
+        re_login = await _login_tokens(client, STUDENT)
+        read_headers = {"Authorization": f"Bearer {re_login['access_token']}"}
+        appealed = await client.post(
+            "/api/v1/campus/account-termination/appeal",
+            headers={**read_headers, **_idem("bs-del04-key-0013")},
+            json={"reason": "本人未违规"},
+        )
+        assert appealed.status_code == 200, appealed.text
+        revoked = await client.post(
+            f"/api/v1/school/account-terminations/{term_id}/appeal-review",
+            headers={**approver2, **_idem("bs-del04-key-0014")},
+            json={"decision": "revoke", "reason": "确认系误操作，恢复账号"},
+        )
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["status"] == "REJECTED"
+
+        stale = await client.get("/api/v1/auth/me", headers=read_headers)
+        assert stale.status_code == 401
+        active_headers = await _login(client, STUDENT)
+        me = await client.get("/api/v1/auth/me", headers=active_headers)
+        assert me.status_code == 200 and me.json()["user_id"] == str(env.student_id)
+        active_user = (
+            await _rows("select status from users where id = :id", id=env.student_id)
+        )[0]
+        assert active_user["status"] == "active"
+        write_ok = await client.post(
+            "/api/v1/campus/account-termination",
+            headers={**active_headers, **_idem("bs-del04-key-0015")},
+            json={"reason": "恢复后重新发起"},
+        )
+        assert write_ok.status_code == 201, write_ok.text
+
+        term = (
+            await _rows(
+                "select status, appeal_submitted_at from account_termination_requests where id = :id",
+                id=UUID(term_id),
+            )
+        )[0]
+        assert term["status"] == "REJECTED" and term["appeal_submitted_at"] is None
+        events = await _rows(
+            "select event_type from account_termination_events where request_id = :id "
+            "order by created_at asc",
+            id=UUID(term_id),
+        )
+        assert [e["event_type"] for e in events] == [
+            "submitted",
+            "approved",
+            "appealed",
+            "appeal_revoked",
+        ]
+        assert len(await _audit("school.account_termination.appeal_revoked")) == 1
+        msgs = await _rows(
+            "select receiver_id from messages where template_code = 'ACCOUNT_TERMINATION_APPEAL_REVOKED'"
+        )
+        assert [m["receiver_id"] for m in msgs] == [env.student_id]

@@ -125,6 +125,10 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
         ),
         "roles": "唯一活跃超管判定（D8）：`roles`/`user_roles` 是授权判据本身，只读计数、显式 tenant_id",
         "user_roles": "同上：只读统计持 `school_super_admin` 的活跃账号数",
+        "role_permissions": (
+            "M5 DEL-04 申诉通知收件人：按 `school.account_termination.appeal` 只读查询同租"
+            "角色授权映射，显式 tenant_id + 租户连接 RLS 双重隔离"
+        ),
     },
 }
 

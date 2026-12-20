@@ -37,10 +37,10 @@ _GATE_ALLOWED_SUFFIXES = (
     "/auth/me",
 )
 
-# 账号删除/撤权保留期只读态（DEL-03）：除安全方法（GET/HEAD/OPTIONS）与精确白名单
-# 路径外，所有请求一律 403。白名单只放登出（申诉入口在后续功能点加入本清单）。
+# 账号删除/撤权保留期只读态（DEL-03/04）：除安全方法（GET/HEAD/OPTIONS）与精确白名单
+# 路径外，所有请求一律 403。白名单只放登出与本人申诉提交（DEL-04）。
 _READONLY_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-_READONLY_ALLOWED_SUFFIXES = ("/auth/logout",)
+_READONLY_ALLOWED_SUFFIXES = ("/auth/logout", "/campus/account-termination/appeal")
 
 
 def _is_readonly_path_allowed(path: str) -> bool:

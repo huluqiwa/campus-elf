@@ -466,6 +466,7 @@ async def create_tenant_message_in_session(
     template_code: str | None = None,
     origin: str = "school",
     request_id: str | None = None,
+    allow_retention_readonly_receiver: bool = False,
 ) -> tuple[Message, MessageDelivery | None]:
     """在调用方事务内创建一条租户站内信（线程/投递/outbox/审计一并写入，不提交）。
 
@@ -484,7 +485,10 @@ async def create_tenant_message_in_session(
         raise MessageError("MESSAGE_RECIPIENT_NOT_FOUND", "收件人不存在", 404)
     if receiver.id == sender_id:
         raise MessageError("MESSAGE_SELF_SEND_FORBIDDEN", "不能给自己发送消息", 422)
-    if receiver.status != "active":
+    receiver_allowed = receiver.status == "active" or (
+        allow_retention_readonly_receiver and receiver.status == "retention_readonly"
+    )
+    if not receiver_allowed:
         raise MessageError("MESSAGE_RECIPIENT_UNAVAILABLE", "收件人账号不可用", 409)
     if sender.user_type == "student" and receiver.user_type == "student":
         raise MessageError(
