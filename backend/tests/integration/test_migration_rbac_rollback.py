@@ -136,9 +136,11 @@ def test_e1_migration_round_trip_with_provisioned_tenant() -> None:
             "school.message.view",
             "school.message.send",
             "school.message.read",
+            "campus.account_termination.appeal",
         }
         assert asyncio.run(_role_permission_codes(dsn, tenant_id, "teacher_b_end")) == {
-            "school.kb.upload"
+            "school.kb.upload",
+            "campus.account_termination.appeal",
         }
         student_perms = asyncio.run(_role_permission_codes(dsn, tenant_id, "student"))
         assert "campus.chat.use" in student_perms and "campus.leave.create" in student_perms

@@ -100,6 +100,7 @@ _DEFINITIONS: tuple[tuple[str, str], ...] = (
     ("campus.leave.create", "提交请假申请"),
     ("campus.leave.withdraw", "撤回本人请假申请"),
     ("campus.account_termination.request", "申请删除本人账号"),
+    ("campus.account_termination.appeal", "本人在账号删除保留期提交申诉"),
     ("campus.nav", "使用业务入口导航"),
     # §3.4 审计/观测（审计查看/导出用 realm 专用码，不设无 realm 的通用码）
     ("observability.trace.view", "查看本地 trace"),

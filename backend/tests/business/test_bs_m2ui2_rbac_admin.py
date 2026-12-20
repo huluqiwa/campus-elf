@@ -43,6 +43,7 @@ SCHOOL_ADMIN_DEFAULTS = {
     "school.message.view",
     "school.message.send",
     "school.message.read",
+    "campus.account_termination.appeal",
 }
 TENANT_CODES = {entry.code for entry in PERMISSION_CATALOG if entry.module in TENANT_MODULES}
 

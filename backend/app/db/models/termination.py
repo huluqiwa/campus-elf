@@ -63,7 +63,16 @@ ACTIVE_TERMINATION_STATUSES = (
     TERMINATION_APPEALED,
     TERMINATION_FROZEN,
 )
-EVENT_TYPES = ("submitted", "approved", "rejected")
+EVENT_TYPES = (
+    "submitted",
+    "approved",
+    "rejected",
+    "appealed",
+    "appeal_maintained",
+    "appeal_revoked",
+    "frozen",
+    "unfrozen",
+)
 
 # A26 已确认：审批通过后保留期 5 天（只读 + 可申诉）。
 RETENTION_PERIOD = timedelta(days=5)
@@ -88,16 +97,32 @@ class AccountTerminationRequest(
             "NOT (initiator_type = 'ADMIN' AND requested_by = subject_user_id)",
             name="admin_not_self",
         ),
-        # 状态与保留期字段一致性：待审批为空；保留期只读必须齐全且截止晚于开始。
+        # 状态与字段一致性：待审批为空；保留期必须齐全且截止晚于开始；
+        # APPEALED 记申诉暂停起点；FROZEN 记冻结暂停起点与理由；暂停互斥。
         CheckConstraint(
             "("
             "(status = 'PENDING_APPROVAL' AND approved_by IS NULL"
-            " AND retention_start_at IS NULL AND retention_end_at IS NULL)"
+            " AND retention_start_at IS NULL AND retention_end_at IS NULL"
+            " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
+            " AND appeal_submitted_at IS NULL)"
             " OR (status = 'RETENTION_READONLY' AND approved_by IS NOT NULL"
             " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
-            " AND retention_end_at > retention_start_at)"
-            " OR status IN ('REQUESTED', 'APPEALED', 'FROZEN', 'REJECTED',"
-            " 'DELETED', 'ANONYMIZED', 'CANCELLED')"
+            " AND retention_end_at > retention_start_at"
+            " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
+            " AND appeal_submitted_at IS NULL)"
+            " OR (status = 'APPEALED' AND approved_by IS NOT NULL"
+            " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
+            " AND retention_end_at > retention_start_at"
+            " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
+            " AND appeal_submitted_at IS NOT NULL)"
+            " OR (status = 'FROZEN' AND approved_by IS NOT NULL"
+            " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
+            " AND retention_end_at > retention_start_at"
+            " AND freeze_started_at IS NOT NULL AND freeze_reason IS NOT NULL"
+            " AND appeal_submitted_at IS NULL)"
+            " OR (status IN ('REQUESTED', 'REJECTED', 'DELETED', 'ANONYMIZED', 'CANCELLED')"
+            " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
+            " AND appeal_submitted_at IS NULL)"
             ")",
             name="retention_fields_consistent",
         ),
@@ -172,6 +197,7 @@ class AccountTerminationRequest(
     retention_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     freeze_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     freeze_reason: Mapped[str | None] = mapped_column(Text)
+    appeal_submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deletion_scope_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
     request_hash: Mapped[str | None] = mapped_column(String(64))
@@ -187,6 +213,14 @@ class AccountTerminationEvent(
         CheckConstraint(f"event_type IN ({_EVENT_TYPE_SQL})", name="event_type_valid"),
         CheckConstraint(
             "reason IS NULL OR char_length(reason) <= 500", name="reason_length"
+        ),
+        CheckConstraint(
+            "idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 8 AND 128",
+            name="idempotency_key_length",
+        ),
+        CheckConstraint(
+            "request_hash IS NULL OR char_length(request_hash) = 64",
+            name="request_hash_length",
         ),
         UniqueConstraint("id", "tenant_id", name="uq_account_termination_events_id_tenant_id"),
         ForeignKeyConstraint(
@@ -207,9 +241,19 @@ class AccountTerminationEvent(
             "request_id",
             "created_at",
         ),
+        Index(
+            "uq_account_termination_events_tenant_actor_key",
+            "tenant_id",
+            "actor_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    request_hash: Mapped[str | None] = mapped_column(String(64))

@@ -47,6 +47,8 @@ from app.db.models.termination import (
     INITIATOR_ADMIN,
     INITIATOR_SELF,
     RETENTION_PERIOD,
+    TERMINATION_APPEALED,
+    TERMINATION_FROZEN,
     TERMINATION_PENDING_APPROVAL,
     TERMINATION_REJECTED,
     TERMINATION_RETENTION_READONLY,
@@ -68,10 +70,22 @@ _BYPASS = ScopeBypass(
 TEMPLATE_REQUESTED = "ACCOUNT_TERMINATION_REQUESTED"
 TEMPLATE_APPROVED = "ACCOUNT_TERMINATION_APPROVED"
 TEMPLATE_REJECTED = "ACCOUNT_TERMINATION_REJECTED"
+TEMPLATE_APPEALED_ADMIN = "ACCOUNT_TERMINATION_APPEALED_ADMIN"
+TEMPLATE_APPEAL_MAINTAINED = "ACCOUNT_TERMINATION_APPEAL_MAINTAINED"
+TEMPLATE_APPEAL_REVOKED = "ACCOUNT_TERMINATION_APPEAL_REVOKED"
+TEMPLATE_FROZEN = "ACCOUNT_TERMINATION_FROZEN"
+TEMPLATE_UNFROZEN = "ACCOUNT_TERMINATION_UNFROZEN"
 
 SUBJECT_REQUESTED = "账号删除/撤权申请通知"
 SUBJECT_APPROVED = "账号删除/撤权申请已通过"
 SUBJECT_REJECTED = "账号删除/撤权申请未通过"
+SUBJECT_APPEALED_ADMIN = "账号删除/撤权申诉待复核"
+SUBJECT_APPEAL_MAINTAINED = "账号删除/撤权申诉复核结果：维持"
+SUBJECT_APPEAL_REVOKED = "账号删除/撤权申诉复核结果：撤销"
+SUBJECT_FROZEN = "账号删除/撤权保留期已冻结"
+SUBJECT_UNFROZEN = "账号删除/撤权保留期已复核恢复"
+
+MAX_EXTEND_DAYS = 30
 
 # MSG-05 口径：这四类消息域错误降级为「不通知但主流程继续」并留痕；其余错误整笔回滚。
 NOTIFY_SKIP_CODES = frozenset(
@@ -168,6 +182,64 @@ def termination_request_fingerprint(
     return hashlib.sha256(raw).hexdigest()
 
 
+def normalize_required_reason(reason: str | None) -> str:
+    """申诉/冻结/复核理由：去空白后必填且不超过 500 字（纯函数）。"""
+
+    cleaned = reason.strip() if reason is not None else ""
+    if not cleaned or len(cleaned) > AUDIT_REASON_MAX_LENGTH:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_REASON_INVALID",
+            f"理由必填且不超过 {AUDIT_REASON_MAX_LENGTH} 字",
+            422,
+            field="reason",
+        )
+    return cleaned
+
+
+def normalize_extend_days(extend_days: int | None) -> int:
+    """复核解冻的额外延长天数：0–30 天（纯函数）。"""
+
+    value = 0 if extend_days is None else extend_days
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0 or value > MAX_EXTEND_DAYS:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_EXTEND_INVALID",
+            f"延长天数需在 0–{MAX_EXTEND_DAYS} 天之间",
+            422,
+            field="extend_days",
+        )
+    return value
+
+
+def adjust_retention_end(
+    retention_end_at: datetime,
+    paused_from: datetime | None,
+    now: datetime,
+    *,
+    extend_days: int = 0,
+) -> datetime:
+    """恢复保留期截止时间：原截止 + 暂停时长（不小于 0）+ 额外延长天数（纯函数）。"""
+
+    days = normalize_extend_days(extend_days)
+    extra = timedelta(0)
+    if paused_from is not None and now > paused_from:
+        extra = now - paused_from
+    return retention_end_at + extra + timedelta(days=days)
+
+
+def transition_request_fingerprint(
+    *,
+    scope: str,
+    actor_id: UUID,
+    termination_id: UUID | None,
+    reason: str | None,
+    extra: str = "",
+) -> str:
+    """申诉/冻结/复核动作请求指纹（纯函数）。"""
+
+    raw = f"{scope}|{actor_id}|{termination_id or ''}|{reason or ''}|{extra}".encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _approval_repo(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[ApprovalRequest]:
     return TenantScopedRepository(session, ApprovalRequest, tenant_id, scope=_BYPASS)
 
@@ -211,7 +283,11 @@ async def _find_by_key(
 
 
 async def _find_active_for_subject(
-    session: AsyncSession, tenant_id: UUID, subject_user_id: UUID
+    session: AsyncSession,
+    tenant_id: UUID,
+    subject_user_id: UUID,
+    *,
+    for_update: bool = False,
 ) -> AccountTerminationRequest | None:
     stmt = (
         _termination_repo(session, tenant_id)
@@ -221,8 +297,26 @@ async def _find_active_for_subject(
             AccountTerminationRequest.status.in_(ACTIVE_TERMINATION_STATUSES),
         )
     )
+    if for_update:
+        stmt = stmt.with_for_update()
     return cast(
         AccountTerminationRequest | None, (await session.execute(stmt)).scalar_one_or_none()
+    )
+
+
+async def _find_event_by_key(
+    session: AsyncSession, tenant_id: UUID, actor_id: UUID, key: str
+) -> AccountTerminationEvent | None:
+    stmt = (
+        _event_repo(session, tenant_id)
+        .base_query()
+        .where(
+            AccountTerminationEvent.actor_id == actor_id,
+            AccountTerminationEvent.idempotency_key == key,
+        )
+    )
+    return cast(
+        AccountTerminationEvent | None, (await session.execute(stmt)).scalar_one_or_none()
     )
 
 
@@ -307,8 +401,12 @@ async def _notify_in_session(
     idempotency_key: str,
     template_code: str,
     request_id: str | None,
+    allow_retention_readonly_receiver: bool = False,
 ) -> tuple[UUID | None, str | None]:
-    """同事务发站内信；白名单错误降级返回 (None, 跳过原因)，其余抛 TerminationError。"""
+    """同事务发站内信；白名单错误降级返回 (None, 跳过原因)，其余抛 TerminationError。
+
+    `allow_retention_readonly_receiver` 仅由终止服务模板通知显式打开，普通消息接口不受影响。
+    """
 
     try:
         message, _delivery = await create_tenant_message_in_session(
@@ -322,6 +420,7 @@ async def _notify_in_session(
             template_code=template_code,
             origin="school",
             request_id=request_id,
+            allow_retention_readonly_receiver=allow_retention_readonly_receiver,
         )
     except MessageError as exc:
         if exc.code in NOTIFY_SKIP_CODES:
@@ -964,6 +1063,781 @@ async def decide_termination_approval(
     return request_view
 
 
+async def _active_appeal_reviewer_ids(
+    session: AsyncSession, tenant_id: UUID
+) -> list[UUID]:
+    """同租持有申诉处理权限且状态 active 的用户（按 id 稳定排序）。"""
+
+    rows = await session.execute(
+        text(
+            "select distinct u.id from public.users u "
+            "join public.user_roles ur on ur.user_id = u.id and ur.tenant_id = u.tenant_id "
+            "join public.role_permissions rp on rp.role_id = ur.role_id "
+            "and rp.tenant_id = ur.tenant_id "
+            "join public.permissions p on p.id = rp.permission_id "
+            "where u.tenant_id = :tid and u.status = 'active' "
+            "and p.code = 'school.account_termination.appeal' "
+            "order by u.id"
+        ),
+        {"tid": tenant_id},
+    )
+    return [row[0] for row in rows.all()]
+
+
+async def _notify_subject(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    sender_id: UUID,
+    receiver_id: UUID,
+    subject: str,
+    content: str,
+    idempotency_key: str,
+    template_code: str,
+    request_id: str | None,
+) -> tuple[UUID | None, str | None]:
+    """终止流程给被处理人的模板通知：显式允许 retention_readonly 收件人。"""
+
+    return await _notify_in_session(
+        session,
+        tenant_id=tenant_id,
+        sender_id=sender_id,
+        receiver_id=receiver_id,
+        subject=subject,
+        content=content,
+        idempotency_key=idempotency_key,
+        template_code=template_code,
+        request_id=request_id,
+        allow_retention_readonly_receiver=True,
+    )
+
+
+async def _notify_appeal_reviewers(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    termination: AccountTerminationRequest,
+    event_id: UUID,
+    request_id: str | None,
+) -> tuple[int, UUID | None, str | None]:
+    """申诉提交通知持申诉处理权限的管理员；无可用发送者/收件人时降级留痕。"""
+
+    reviewers = await _active_appeal_reviewer_ids(session, tenant_id)
+    reviewers = [uid for uid in reviewers if uid != termination.subject_user_id]
+    sender_id: UUID | None = None
+    if termination.approved_by is not None:
+        sender = await _user_repo(session, tenant_id).get(termination.approved_by)
+        if sender is not None and sender.status == "active":
+            sender_id = sender.id
+    if sender_id is None:
+        if len(reviewers) < 2:
+            return 0, None, "MESSAGE_SENDER_UNAVAILABLE" if reviewers else "NO_ACTIVE_RECIPIENT"
+        sender_id = reviewers[0]
+    recipient_ids = [uid for uid in reviewers if uid != sender_id]
+    if not recipient_ids:
+        return 0, None, "NO_ACTIVE_RECIPIENT"
+    sent = 0
+    first_message_id: UUID | None = None
+    skipped_reason: str | None = None
+    for receiver_id in recipient_ids:
+        message_id, skipped = await _notify_in_session(
+            session,
+            tenant_id=tenant_id,
+            sender_id=sender_id,
+            receiver_id=receiver_id,
+            subject=SUBJECT_APPEALED_ADMIN,
+            content="有用户提交了账号删除/撤权申诉，请及时复核。",
+            idempotency_key=f"account-termination-appealed-{event_id}-{receiver_id}",
+            template_code=TEMPLATE_APPEALED_ADMIN,
+            request_id=request_id,
+        )
+        if message_id is not None:
+            sent += 1
+            if first_message_id is None:
+                first_message_id = message_id
+        elif skipped is not None:
+            skipped_reason = skipped
+    if sent == 0:
+        return 0, None, skipped_reason or "NO_ACTIVE_RECIPIENT"
+    return sent, first_message_id, None
+
+
+async def _replay_existing_event(
+    session: AsyncSession,
+    tenant_id: UUID,
+    request: AccountTerminationRequest,
+    *,
+    existing: AccountTerminationEvent,
+    expected_type: str,
+    expected_hash: str,
+) -> AccountTerminationView:
+    if existing.event_type != expected_type or existing.request_hash != expected_hash:
+        raise TerminationError(
+            "IDEMPOTENCY_KEY_REUSED",
+            "该 Idempotency-Key 已用于另一次账号删除/撤权操作",
+            409,
+        )
+    return await _to_view(session, tenant_id, request, replayed=True)
+
+
+async def _append_success_audit(
+    session: AsyncSession,
+    *,
+    action: str,
+    tenant_id: UUID,
+    termination_id: UUID,
+    actor_id: UUID,
+    metadata: dict[str, Any],
+    request_id: str | None,
+) -> None:
+    await append_audit(
+        session,
+        action=action,
+        resource_type="account_termination_request",
+        resource_id=str(termination_id),
+        actor_realm="tenant",
+        actor_id=actor_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata=metadata,
+        request_id=request_id,
+    )
+
+
+async def _notify_outcome_and_audit(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    termination: AccountTerminationRequest,
+    sender_id: UUID,
+    subject: str,
+    content: str,
+    template_code: str,
+    message_key: str,
+    audit_action: str,
+    metadata: dict[str, Any],
+    request_id: str | None,
+) -> UUID | None:
+    message_id, skipped_reason = await _notify_subject(
+        session,
+        tenant_id=tenant_id,
+        sender_id=sender_id,
+        receiver_id=termination.subject_user_id,
+        subject=subject,
+        content=content,
+        idempotency_key=message_key,
+        template_code=template_code,
+        request_id=request_id,
+    )
+    metadata["notified"] = message_id is not None
+    metadata["message_id"] = str(message_id) if message_id is not None else None
+    if skipped_reason is not None:
+        metadata["notify_skipped_reason"] = skipped_reason
+    await _append_success_audit(
+        session,
+        action=audit_action,
+        tenant_id=tenant_id,
+        termination_id=termination.id,
+        actor_id=sender_id,
+        metadata=metadata,
+        request_id=request_id,
+    )
+    return message_id
+
+
+async def submit_self_appeal(
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    reason: str | None,
+    idempotency_key: str | None,
+    request_id: str | None = None,
+) -> AccountTerminationView:
+    """DEL-04：保留期只读账号本人提交申诉（RETENTION_READONLY → APPEALED）。"""
+
+    termination_id: UUID | None = None
+    try:
+        key = _require_idempotency_key(idempotency_key)
+        cleaned_reason = normalize_required_reason(reason)
+        async with db_session(tenant_id=tenant_id) as session:
+            termination = await _find_active_for_subject(
+                session, tenant_id, actor_id, for_update=True
+            )
+            existing = await _find_event_by_key(session, tenant_id, actor_id, key)
+            if existing is not None:
+                existing_request = termination
+                if existing_request is None or existing_request.id != existing.request_id:
+                    existing_request = await _termination_repo(session, tenant_id).get(
+                        existing.request_id
+                    )
+                if existing_request is None:
+                    raise TerminationError(
+                        "ACCOUNT_TERMINATION_NOT_APPEALABLE", "当前没有可申诉的保留期申请", 409
+                    )
+                termination_id = existing_request.id
+                expected_hash = transition_request_fingerprint(
+                    scope="appeal",
+                    actor_id=actor_id,
+                    termination_id=existing_request.id,
+                    reason=cleaned_reason,
+                )
+                return await _replay_existing_event(
+                    session,
+                    tenant_id,
+                    existing_request,
+                    existing=existing,
+                    expected_type="appealed",
+                    expected_hash=expected_hash,
+                )
+            if termination is None or termination.status != TERMINATION_RETENTION_READONLY:
+                raise TerminationError(
+                    "ACCOUNT_TERMINATION_NOT_APPEALABLE", "当前没有可申诉的保留期申请", 409
+                )
+            termination_id = termination.id
+            subject = await _user_repo(session, tenant_id).get(actor_id, with_for_update=True)
+            if subject is None or subject.status != "retention_readonly":
+                raise TerminationError(
+                    "ACCOUNT_TERMINATION_NOT_APPEALABLE", "当前账号状态不可申诉", 409
+                )
+            fingerprint = transition_request_fingerprint(
+                scope="appeal",
+                actor_id=actor_id,
+                termination_id=termination.id,
+                reason=cleaned_reason,
+            )
+            now = datetime.now(UTC)
+            termination.status = TERMINATION_APPEALED
+            termination.appeal_submitted_at = now
+            event = await _event_repo(session, tenant_id).add(
+                AccountTerminationEvent(
+                    tenant_id=tenant_id,
+                    request_id=termination.id,
+                    event_type="appealed",
+                    actor_id=actor_id,
+                    reason=cleaned_reason,
+                    idempotency_key=key,
+                    request_hash=fingerprint,
+                )
+            )
+            notified_count, first_message_id, skipped_reason = await _notify_appeal_reviewers(
+                session,
+                tenant_id=tenant_id,
+                termination=termination,
+                event_id=event.id,
+                request_id=request_id,
+            )
+            audit_metadata: dict[str, Any] = {
+                "subject_user_id": str(termination.subject_user_id),
+                "from_status": TERMINATION_RETENTION_READONLY,
+                "to_status": TERMINATION_APPEALED,
+                "appeal_submitted_at": now.isoformat(),
+                "notified": notified_count > 0,
+                "notified_count": notified_count,
+                "message_id": str(first_message_id) if first_message_id is not None else None,
+            }
+            if skipped_reason is not None:
+                audit_metadata["notify_skipped_reason"] = skipped_reason
+            await _append_success_audit(
+                session,
+                action="campus.account_termination.appealed",
+                tenant_id=tenant_id,
+                termination_id=termination.id,
+                actor_id=actor_id,
+                metadata=audit_metadata,
+                request_id=request_id,
+            )
+            await session.flush()
+            return await _to_view(session, tenant_id, termination, replayed=False)
+    except TerminationError as exc:
+        if exc.http_status in (403, 404, 409, 422):
+            await record_termination_denied(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                subject_user_id=actor_id,
+                request_id=request_id,
+                code=exc.code,
+                termination_id=termination_id,
+                action="appeal",
+                audit_action="campus.account_termination.appeal.denied",
+            )
+        raise
+    except IntegrityError as exc:
+        await record_termination_denied(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            subject_user_id=actor_id,
+            request_id=request_id,
+            code="IDEMPOTENCY_KEY_REUSED",
+            termination_id=termination_id,
+            action="appeal",
+            audit_action="campus.account_termination.appeal.denied",
+        )
+        raise TerminationError(
+            "IDEMPOTENCY_KEY_REUSED", "该 Idempotency-Key 已用于另一次账号删除/撤权操作", 409
+        ) from exc
+
+
+async def freeze_termination(
+    *,
+    tenant_id: UUID,
+    termination_id: UUID,
+    actor_id: UUID,
+    reason: str | None,
+    idempotency_key: str | None,
+    request_id: str | None = None,
+) -> AccountTerminationView:
+    """DEL-04：冻结保留期申请（RETENTION_READONLY → FROZEN，暂停倒计时）。"""
+
+    try:
+        key = _require_idempotency_key(idempotency_key)
+        cleaned_reason = normalize_required_reason(reason)
+        expected_hash = transition_request_fingerprint(
+            scope="freeze",
+            actor_id=actor_id,
+            termination_id=termination_id,
+            reason=cleaned_reason,
+        )
+        async with db_session(tenant_id=tenant_id) as session:
+            termination = await _termination_repo(session, tenant_id).get(
+                termination_id, with_for_update=True
+            )
+            if termination is None:
+                raise TerminationError("ACCOUNT_TERMINATION_NOT_FOUND", "申请不存在", 404)
+            existing = await _find_event_by_key(session, tenant_id, actor_id, key)
+            if existing is not None:
+                if existing.request_id != termination_id:
+                    raise TerminationError(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        "该 Idempotency-Key 已用于另一次账号删除/撤权操作",
+                        409,
+                    )
+                return await _replay_existing_event(
+                    session,
+                    tenant_id,
+                    termination,
+                    existing=existing,
+                    expected_type="frozen",
+                    expected_hash=expected_hash,
+                )
+            if termination.status != TERMINATION_RETENTION_READONLY:
+                raise TerminationError(
+                    "ACCOUNT_TERMINATION_NOT_FREEZABLE", "当前申请状态不可冻结", 409
+                )
+            now = datetime.now(UTC)
+            termination.status = TERMINATION_FROZEN
+            termination.freeze_started_at = now
+            termination.freeze_reason = cleaned_reason
+            event = await _event_repo(session, tenant_id).add(
+                AccountTerminationEvent(
+                    tenant_id=tenant_id,
+                    request_id=termination.id,
+                    event_type="frozen",
+                    actor_id=actor_id,
+                    reason=cleaned_reason,
+                    idempotency_key=key,
+                    request_hash=expected_hash,
+                )
+            )
+            audit_metadata: dict[str, Any] = {
+                "subject_user_id": str(termination.subject_user_id),
+                "from_status": TERMINATION_RETENTION_READONLY,
+                "to_status": TERMINATION_FROZEN,
+                "freeze_started_at": now.isoformat(),
+                "retention_end_at": (
+                    termination.retention_end_at.isoformat()
+                    if termination.retention_end_at is not None
+                    else None
+                ),
+            }
+            await _notify_outcome_and_audit(
+                session,
+                tenant_id=tenant_id,
+                termination=termination,
+                sender_id=actor_id,
+                subject=SUBJECT_FROZEN,
+                content="您的账号删除/撤权保留期已冻结，倒计时暂停，等待管理员人工复核。",
+                template_code=TEMPLATE_FROZEN,
+                message_key=f"account-termination-frozen-{event.id}",
+                audit_action="school.account_termination.frozen",
+                metadata=audit_metadata,
+                request_id=request_id,
+            )
+            await session.flush()
+            return await _to_view(session, tenant_id, termination, replayed=False)
+    except TerminationError as exc:
+        if exc.http_status in (403, 404, 409, 422):
+            await record_termination_denied(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                request_id=request_id,
+                code=exc.code,
+                termination_id=termination_id,
+                action="freeze",
+                audit_action="school.account_termination.freeze.denied",
+            )
+        raise
+    except IntegrityError as exc:
+        await record_termination_denied(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            code="IDEMPOTENCY_KEY_REUSED",
+            termination_id=termination_id,
+            action="freeze",
+            audit_action="school.account_termination.freeze.denied",
+        )
+        raise TerminationError(
+            "IDEMPOTENCY_KEY_REUSED", "该 Idempotency-Key 已用于另一次账号删除/撤权操作", 409
+        ) from exc
+
+
+async def unfreeze_termination(
+    *,
+    tenant_id: UUID,
+    termination_id: UUID,
+    actor_id: UUID,
+    reason: str | None,
+    extend_days: int | None,
+    idempotency_key: str | None,
+    request_id: str | None = None,
+) -> AccountTerminationView:
+    """DEL-04：冻结复核恢复/延长（FROZEN → RETENTION_READONLY）。"""
+
+    try:
+        key = _require_idempotency_key(idempotency_key)
+        cleaned_reason = normalize_required_reason(reason)
+        days = normalize_extend_days(extend_days)
+        expected_hash = transition_request_fingerprint(
+            scope="unfreeze",
+            actor_id=actor_id,
+            termination_id=termination_id,
+            reason=cleaned_reason,
+            extra=str(days),
+        )
+        async with db_session(tenant_id=tenant_id) as session:
+            termination = await _termination_repo(session, tenant_id).get(
+                termination_id, with_for_update=True
+            )
+            if termination is None:
+                raise TerminationError("ACCOUNT_TERMINATION_NOT_FOUND", "申请不存在", 404)
+            existing = await _find_event_by_key(session, tenant_id, actor_id, key)
+            if existing is not None:
+                if existing.request_id != termination_id:
+                    raise TerminationError(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        "该 Idempotency-Key 已用于另一次账号删除/撤权操作",
+                        409,
+                    )
+                return await _replay_existing_event(
+                    session,
+                    tenant_id,
+                    termination,
+                    existing=existing,
+                    expected_type="unfrozen",
+                    expected_hash=expected_hash,
+                )
+            if (
+                termination.status != TERMINATION_FROZEN
+                or termination.freeze_started_at is None
+                or termination.retention_end_at is None
+            ):
+                raise TerminationError(
+                    "ACCOUNT_TERMINATION_NOT_FROZEN", "当前申请状态不可解冻复核", 409
+                )
+            now = datetime.now(UTC)
+            previous_end = termination.retention_end_at
+            new_end = adjust_retention_end(
+                previous_end, termination.freeze_started_at, now, extend_days=days
+            )
+            paused_seconds = max(0, int((now - termination.freeze_started_at).total_seconds()))
+            termination.status = TERMINATION_RETENTION_READONLY
+            termination.retention_end_at = new_end
+            termination.freeze_started_at = None
+            termination.freeze_reason = None
+            event = await _event_repo(session, tenant_id).add(
+                AccountTerminationEvent(
+                    tenant_id=tenant_id,
+                    request_id=termination.id,
+                    event_type="unfrozen",
+                    actor_id=actor_id,
+                    reason=cleaned_reason,
+                    idempotency_key=key,
+                    request_hash=expected_hash,
+                )
+            )
+            audit_metadata: dict[str, Any] = {
+                "subject_user_id": str(termination.subject_user_id),
+                "from_status": TERMINATION_FROZEN,
+                "to_status": TERMINATION_RETENTION_READONLY,
+                "previous_retention_end_at": previous_end.isoformat(),
+                "retention_end_at": new_end.isoformat(),
+                "paused_seconds": paused_seconds,
+                "extend_days": days,
+            }
+            await _notify_outcome_and_audit(
+                session,
+                tenant_id=tenant_id,
+                termination=termination,
+                sender_id=actor_id,
+                subject=SUBJECT_UNFROZEN,
+                content=(
+                    "您的账号删除/撤权保留期已完成复核，倒计时恢复"
+                    f"（截止北京时间 {_beijing_date_text(new_end)}）。"
+                ),
+                template_code=TEMPLATE_UNFROZEN,
+                message_key=f"account-termination-unfrozen-{event.id}",
+                audit_action="school.account_termination.unfrozen",
+                metadata=audit_metadata,
+                request_id=request_id,
+            )
+            await session.flush()
+            return await _to_view(session, tenant_id, termination, replayed=False)
+    except TerminationError as exc:
+        if exc.http_status in (403, 404, 409, 422):
+            await record_termination_denied(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                request_id=request_id,
+                code=exc.code,
+                termination_id=termination_id,
+                action="unfreeze",
+                audit_action="school.account_termination.freeze.denied",
+            )
+        raise
+    except IntegrityError as exc:
+        await record_termination_denied(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            code="IDEMPOTENCY_KEY_REUSED",
+            termination_id=termination_id,
+            action="unfreeze",
+            audit_action="school.account_termination.freeze.denied",
+        )
+        raise TerminationError(
+            "IDEMPOTENCY_KEY_REUSED", "该 Idempotency-Key 已用于另一次账号删除/撤权操作", 409
+        ) from exc
+
+
+async def review_appeal(
+    *,
+    tenant_id: UUID,
+    termination_id: UUID,
+    actor_id: UUID,
+    decision: str,
+    reason: str | None,
+    idempotency_key: str | None,
+    request_id: str | None = None,
+) -> AccountTerminationView:
+    """DEL-04：处理申诉（APPEALED → 维持 RETENTION_READONLY / 撤销 REJECTED 恢复 active）。"""
+
+    families: list[UUID] = []
+    try:
+        key = _require_idempotency_key(idempotency_key)
+        cleaned_reason = normalize_required_reason(reason)
+        if decision not in ("maintain", "revoke"):
+            raise TerminationError(
+                "ACCOUNT_TERMINATION_DECISION_INVALID", "复核结论非法", 422, field="decision"
+            )
+        expected_type = "appeal_maintained" if decision == "maintain" else "appeal_revoked"
+        expected_hash = transition_request_fingerprint(
+            scope=f"appeal_review:{decision}",
+            actor_id=actor_id,
+            termination_id=termination_id,
+            reason=cleaned_reason,
+        )
+        async with db_session(tenant_id=tenant_id) as session:
+            termination = await _termination_repo(session, tenant_id).get(
+                termination_id, with_for_update=True
+            )
+            if termination is None:
+                raise TerminationError("ACCOUNT_TERMINATION_NOT_FOUND", "申请不存在", 404)
+            existing = await _find_event_by_key(session, tenant_id, actor_id, key)
+            if existing is not None:
+                if existing.request_id != termination_id:
+                    raise TerminationError(
+                        "IDEMPOTENCY_KEY_REUSED",
+                        "该 Idempotency-Key 已用于另一次账号删除/撤权操作",
+                        409,
+                    )
+                return await _replay_existing_event(
+                    session,
+                    tenant_id,
+                    termination,
+                    existing=existing,
+                    expected_type=expected_type,
+                    expected_hash=expected_hash,
+                )
+            if (
+                termination.status != TERMINATION_APPEALED
+                or termination.appeal_submitted_at is None
+                or termination.retention_end_at is None
+            ):
+                raise TerminationError(
+                    "ACCOUNT_TERMINATION_NOT_APPEALED", "当前申请状态不可处理申诉", 409
+                )
+            now = datetime.now(UTC)
+            if decision == "maintain":
+                previous_end = termination.retention_end_at
+                new_end = adjust_retention_end(
+                    previous_end, termination.appeal_submitted_at, now
+                )
+                paused_seconds = max(
+                    0, int((now - termination.appeal_submitted_at).total_seconds())
+                )
+                termination.status = TERMINATION_RETENTION_READONLY
+                termination.retention_end_at = new_end
+                termination.appeal_submitted_at = None
+                event = await _event_repo(session, tenant_id).add(
+                    AccountTerminationEvent(
+                        tenant_id=tenant_id,
+                        request_id=termination.id,
+                        event_type="appeal_maintained",
+                        actor_id=actor_id,
+                        reason=cleaned_reason,
+                        idempotency_key=key,
+                        request_hash=expected_hash,
+                    )
+                )
+                audit_metadata: dict[str, Any] = {
+                    "subject_user_id": str(termination.subject_user_id),
+                    "decision": "maintain",
+                    "from_status": TERMINATION_APPEALED,
+                    "to_status": TERMINATION_RETENTION_READONLY,
+                    "previous_retention_end_at": previous_end.isoformat(),
+                    "retention_end_at": new_end.isoformat(),
+                    "paused_seconds": paused_seconds,
+                }
+                await _notify_outcome_and_audit(
+                    session,
+                    tenant_id=tenant_id,
+                    termination=termination,
+                    sender_id=actor_id,
+                    subject=SUBJECT_APPEAL_MAINTAINED,
+                    content=(
+                        "您的账号删除/撤权申诉已复核，维持原处理；保留期继续计算"
+                        f"（截止北京时间 {_beijing_date_text(new_end)}）。"
+                    ),
+                    template_code=TEMPLATE_APPEAL_MAINTAINED,
+                    message_key=f"account-termination-appeal-maintained-{event.id}",
+                    audit_action="school.account_termination.appeal_maintained",
+                    metadata=audit_metadata,
+                    request_id=request_id,
+                )
+            else:
+                subject = await _user_repo(session, tenant_id).get(
+                    termination.subject_user_id, with_for_update=True
+                )
+                if subject is None or subject.status != "retention_readonly":
+                    raise TerminationError(
+                        "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE",
+                        "被处理账号当前状态不可恢复",
+                        409,
+                    )
+                changed = await session.execute(
+                    text(
+                        "update public.users set status = 'active', "
+                        "token_version = token_version + 1, updated_at = now() "
+                        "where id = :uid and tenant_id = :tid and status = 'retention_readonly'"
+                    ),
+                    {"uid": termination.subject_user_id, "tid": tenant_id},
+                )
+                if cast(Any, changed).rowcount != 1:
+                    raise TerminationError(
+                        "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE",
+                        "被处理账号当前状态不可恢复",
+                        409,
+                    )
+                # raw SQL 更新后同步身份映射，避免后续通知读到旧 retention_readonly。
+                await session.refresh(subject)
+                families = list(
+                    (
+                        await session.execute(
+                            text(
+                                "select distinct family_id from public.refresh_tokens "
+                                "where user_id = :uid and tenant_id = :tid "
+                                "and revoked_at is null and expires_at > now()"
+                            ),
+                            {"uid": termination.subject_user_id, "tid": tenant_id},
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                await session.execute(
+                    text(
+                        "update public.refresh_tokens set revoked_at = now(), "
+                        "revoked_reason = 'admin_revoke' "
+                        "where user_id = :uid and tenant_id = :tid "
+                        "and revoked_at is null and expires_at > now()"
+                    ),
+                    {"uid": termination.subject_user_id, "tid": tenant_id},
+                )
+                termination.status = TERMINATION_REJECTED
+                termination.appeal_submitted_at = None
+                event = await _event_repo(session, tenant_id).add(
+                    AccountTerminationEvent(
+                        tenant_id=tenant_id,
+                        request_id=termination.id,
+                        event_type="appeal_revoked",
+                        actor_id=actor_id,
+                        reason=cleaned_reason,
+                        idempotency_key=key,
+                        request_hash=expected_hash,
+                    )
+                )
+                audit_metadata = {
+                    "subject_user_id": str(termination.subject_user_id),
+                    "decision": "revoke",
+                    "from_status": TERMINATION_APPEALED,
+                    "to_status": TERMINATION_REJECTED,
+                    "sessions_revoked": len(families),
+                }
+                await _notify_outcome_and_audit(
+                    session,
+                    tenant_id=tenant_id,
+                    termination=termination,
+                    sender_id=actor_id,
+                    subject=SUBJECT_APPEAL_REVOKED,
+                    content="您的账号删除/撤权申诉已复核通过并撤销原处理，账号已恢复正常使用。",
+                    template_code=TEMPLATE_APPEAL_REVOKED,
+                    message_key=f"account-termination-appeal-revoked-{event.id}",
+                    audit_action="school.account_termination.appeal_revoked",
+                    metadata=audit_metadata,
+                    request_id=request_id,
+                )
+            await session.flush()
+            view = await _to_view(session, tenant_id, termination, replayed=False)
+    except TerminationError as exc:
+        if exc.http_status in (403, 404, 409, 422):
+            await record_termination_denied(
+                tenant_id=tenant_id,
+                actor_id=actor_id,
+                request_id=request_id,
+                code=exc.code,
+                termination_id=termination_id,
+                action=decision,
+                audit_action="school.account_termination.appeal.denied",
+            )
+        raise
+    except IntegrityError as exc:
+        await record_termination_denied(
+            tenant_id=tenant_id,
+            actor_id=actor_id,
+            request_id=request_id,
+            code="IDEMPOTENCY_KEY_REUSED",
+            termination_id=termination_id,
+            action=decision,
+            audit_action="school.account_termination.appeal.denied",
+        )
+        raise TerminationError(
+            "IDEMPOTENCY_KEY_REUSED", "该 Idempotency-Key 已用于另一次账号删除/撤权操作", 409
+        ) from exc
+    if families:
+        await revocation.delete_sessions(families, realm="tenant")
+    return view
+
+
 async def record_termination_denied(
     *,
     tenant_id: UUID,
@@ -1023,10 +1897,18 @@ async def record_termination_denied(
 __all__ = [
     "AccountTerminationView",
     "TerminationError",
+    "adjust_retention_end",
     "decide_termination_approval",
+    "freeze_termination",
+    "normalize_extend_days",
+    "normalize_required_reason",
     "normalize_termination_reason",
     "record_termination_denied",
+    "review_appeal",
     "submit_admin_termination",
+    "submit_self_appeal",
     "submit_self_termination",
     "termination_request_fingerprint",
+    "transition_request_fingerprint",
+    "unfreeze_termination",
 ]

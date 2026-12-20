@@ -130,6 +130,7 @@
 | `campus.message.view/send` | 消息（系统/审批+师生 1:1） |
 | `campus.leave.create/withdraw` | 请假 |
 | `campus.account_termination.request` | 自助删除 |
+| `campus.account_termination.appeal` | 本人在账号删除保留期提交申诉（全部租户内置角色默认含） |
 | `campus.nav` | 业务入口导航 |
 
 ### 3.4 审计/观测
@@ -199,6 +200,7 @@
 | C 端清会话/导航 | `campus.conversation.clear` `campus.nav` | — | — | — | √ | — | — | √ | √ |
 | C 端请假 | `campus.leave.create/withdraw` | — | — | — | √ | — | — | √ | — |
 | C 端删除申请 | `campus.account_termination.request` | — | — | — | √ | — | — | √ | √ |
+| C 端保留期申诉（本人） | `campus.account_termination.appeal` | — | — | — | √ | √ | √ | √ | √ |
 
 > 「KB 删除」与「账号撤权申请/申诉/冻结」「C 端清会话/导航」三行是补齐分区时加的：§3 有码、§4 却没有
 > 对应行，等于矩阵口径漏了这些权限点（分区测试会直接报「行并集 ≠ 目录」）。KB 删除按 §5-5 高风险口径
