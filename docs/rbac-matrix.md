@@ -113,6 +113,7 @@
 | `school.approval.todo` | 待办/审批 |
 | `school.approval.leave` | 请假审批 |
 | `school.approval.account_termination` | 删除/撤权审批 |
+| `school.approval.config` | 审批超时提醒/升级阈值配置（仅校方超管默认拥有） |
 | `school.message.view/send` | 校方消息 |
 | `school.message.read` | B 端已读 |
 | `school.audit.view` | 本校审计 |
@@ -193,6 +194,7 @@
 | KB 块编辑确认/派生 | `school.kb.chunk.confirm` | — | — | — | √ | — | — | — | — |
 | KB 沙箱忽略 ACL | `school.kb.retrieval_test.unfiltered` | — | — | — | √ | — | — | — | — |
 | 审批待办/请假/删除 | `school.approval.todo/leave/account_termination` | — | — | — | √ | △ | △ | — | — |
+| 审批超时配置 | `school.approval.config` | — | — | — | √ | — | — | — | — |
 | 校方消息 | `school.message.view/send/read` | — | — | — | √ | √ | △ | — | — |
 | 校方审计 | `school.audit.view` | — | — | — | √ | △ | — | — | — |
 | 账号撤权申请/申诉/冻结 | `school.account_termination.request/appeal/freeze` | — | — | — | √ | △ | — | — | — |

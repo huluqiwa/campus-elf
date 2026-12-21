@@ -171,14 +171,15 @@ PENDING → APPROVED
 
 | 事件 | 守卫 | 副作用 |
 |---|---|---|
-| 提交 | 类型/数据范围/附件 | 创建 steps；通知审批人 |
-| 通过 | 非提交人（或例外开启+理由） | 执行业务动作；通知；审计 |
-| 驳回 | 理由必填 | 通知提交人；审计 |
-| 取消 | 提交人/管理员 | 通知；审计 |
-| 超时 | 24h 提醒/48h 升级 | 通知；不自动通过 |
+| 提交 | 类型/数据范围/附件 | 创建 steps；给可审批人发 `APPROVAL_TODO` 系统站内信 |
+| 通过 | 非提交人（或例外开启+理由） | 执行业务动作；KB/LEAVE 通知提交人 `APPROVAL_APPROVED`；给抄送人发 `APPROVAL_CC_DECIDED`；审计 |
+| 驳回 | 理由必填 | KB/LEAVE 通知提交人 `APPROVAL_REJECTED`；给抄送人发 `APPROVAL_CC_DECIDED`；审计 |
+| 取消 | 提交人/管理员 | 通知可审批人 `APPROVAL_CANCELLED`；给抄送人发 `APPROVAL_CC_DECIDED`；审计 |
+| 超时 | 24h 提醒/48h 升级（阈值按审批类型可配） | 不改状态；给可审批人发 `APPROVAL_TIMEOUT_REMINDER` / 给升级收件人发 `APPROVAL_TIMEOUT_ESCALATED`；步骤 `reminded_at`/`escalated_at` 各最多一次；写审计；不自动通过 |
 
 - 类型注册：KB_DOCUMENT、LEAVE、ACCOUNT_TERMINATION、MCP_SKILLS（二期）、ANNOUNCEMENT（二期）、SKIN（二期）、KB_CUSTOMIZATION（二期）、CREATION（三期）。
 - 提交人不能自批；超管例外默认关闭；SaaS 审核员不得审核自己提交学校。
+- **M5-APV-05 落地注记（2026-12-21）**：超时扫描不引入 `EXPIRED` 状态，`PENDING → APPROVED/REJECTED/CANCELLED` 状态机不变；`approval_steps.reminded_at/escalated_at` 仅记录阈值通知已发送，CHECK `escalated_at IS NULL OR reminded_at IS NOT NULL`。抄送（`approval_cc_recipients`）只在 PENDING 期间由提交人或该类型审批人整体替换，抄送人不获得审批/撤销权，不改变状态机。升级收件人按内置 `school_super_admin` → `school.role.manage` → `school.approval.todo` 回退，均排除提交人/被处理人；无收件人也落时间戳并写 `notified=false` 审计。ACCOUNT_TERMINATION 的结果通知仍由 termination 域专用模板负责，不重复发。
 
 ---
 

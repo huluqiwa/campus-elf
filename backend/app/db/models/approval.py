@@ -57,11 +57,22 @@ class ApprovalType(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base)
     __table_args__ = (
         UniqueConstraint("id", "tenant_id", name="uq_approval_types_id_tenant_id"),
         UniqueConstraint("tenant_id", "code", name="uq_approval_types_tenant_code"),
+        CheckConstraint("remind_after_hours BETWEEN 1 AND 720", name="remind_hours_range"),
+        CheckConstraint("escalate_after_hours BETWEEN 1 AND 720", name="escalate_hours_range"),
+        CheckConstraint(
+            "escalate_after_hours > remind_after_hours", name="timeout_hours_ordered"
+        ),
     )
 
     code: Mapped[str] = mapped_column(String(64), nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    remind_after_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("24")
+    )
+    escalate_after_hours: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("48")
+    )
 
 
 class ApprovalRequest(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
@@ -203,6 +214,10 @@ class ApprovalStep(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base)
         UniqueConstraint(
             "tenant_id", "request_id", "step_no", name="uq_approval_steps_tenant_request_step"
         ),
+        CheckConstraint(
+            "escalated_at IS NULL OR reminded_at IS NOT NULL",
+            name="timeout_markers_ordered",
+        ),
         Index("ix_approval_steps_tenant_approver_status", "tenant_id", "approver_id", "status"),
     )
 
@@ -213,6 +228,8 @@ class ApprovalStep(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base)
     acted_by: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
     acted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     comment: Mapped[str | None] = mapped_column(Text)
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ApprovalAction(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
@@ -259,3 +276,47 @@ class ApprovalAction(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Bas
     action: Mapped[str] = mapped_column(String(16), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
     idempotency_key: Mapped[str | None] = mapped_column(String(128))
+
+
+class ApprovalCcRecipient(UUIDPrimaryKeyMixin, TenantScopedMixin, TimestampMixin, Base):
+    """审批抄送人（M5-APV-05；只读可见与站内信通知，不授予审批权）。"""
+
+    __tablename__ = "approval_cc_recipients"
+    __table_args__ = (
+        UniqueConstraint("id", "tenant_id", name="uq_approval_cc_recipients_id_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "request_id",
+            "user_id",
+            name="uq_approval_cc_recipients_tenant_request_user",
+        ),
+        ForeignKeyConstraint(
+            ["request_id", "tenant_id"],
+            ["approval_requests.id", "approval_requests.tenant_id"],
+            name="fk_approval_cc_recipients_request_id_approval_requests",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["user_id", "tenant_id"],
+            ["users.id", "users.tenant_id"],
+            name="fk_approval_cc_recipients_user_id_users",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
+            ["added_by", "tenant_id"],
+            ["users.id", "users.tenant_id"],
+            name="fk_approval_cc_recipients_added_by_users",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_approval_cc_recipients_tenant_request", "tenant_id", "request_id"),
+        Index(
+            "ix_approval_cc_recipients_tenant_user",
+            "tenant_id",
+            "user_id",
+            "created_at",
+        ),
+    )
+
+    request_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    user_id: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)
+    added_by: Mapped[UUID] = mapped_column(PgUUID(as_uuid=True), nullable=False)

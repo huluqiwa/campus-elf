@@ -21,13 +21,20 @@ from pydantic import BaseModel, StringConstraints
 
 from app.api.pagination import PageResponse
 from app.approval.service import (
+    ApprovalCcRecipientView,
     ApprovalDetail,
     ApprovalError,
     ApprovalRequestView,
+    ApprovalTypeConfigView,
     get_request_detail,
     get_request_type_code,
+    list_approval_type_configs,
+    list_cc,
     list_done,
     list_todo,
+    record_approval_admin_denied,
+    replace_cc_recipients,
+    update_approval_type_config,
 )
 from app.auth.principal import (
     CurrentPrincipal,
@@ -59,6 +66,9 @@ from app.termination.service import (
 )
 
 router = APIRouter(prefix="/school/approvals", tags=["school-approvals"])
+approval_types_router = APIRouter(
+    prefix="/school/approval-types", tags=["school-approval-types"]
+)
 
 TodoDep = require_permission("school.approval.todo", realm="tenant")
 KbApproverDep = require_permission("school.kb.approval", realm="tenant")
@@ -102,6 +112,93 @@ _approval_actor.__rbac_permissions__ = (  # type: ignore[attr-defined]
 _approval_actor.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
 ApprovalActorDep = Depends(_approval_actor)
 
+
+_CC_EDITOR_PERMISSION_CODES: tuple[str, ...] = (
+    "school.approval.todo",
+    "school.kb.approval",
+    "school.approval.leave",
+    "school.approval.account_termination",
+    "school.kb.upload",
+    "campus.leave.create",
+)
+
+
+async def _approval_cc_editor(
+    request: Request, principal: CurrentPrincipal
+) -> Principal:
+    """抄送设置入口：租户上下文即可进入，具体“提交人或该类型审批人”由服务层按单判定。"""
+
+    if principal.realm != "tenant" or principal.tenant_id is None:
+        await ensure_permission(principal, "school.approval.todo", request, realm="tenant")
+    return principal
+
+
+_approval_cc_editor.__rbac_permissions__ = _CC_EDITOR_PERMISSION_CODES  # type: ignore[attr-defined]
+_approval_cc_editor.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
+ApprovalCcEditorDep = Depends(_approval_cc_editor)
+
+
+async def _approval_config_editor(
+    request: Request, principal: CurrentPrincipal
+) -> Principal:
+    """超时配置修改入口：缺权限时写 `school.approval.type.denied` 后 403。"""
+
+    if principal.realm != "tenant" or principal.tenant_id is None:
+        await ensure_permission(principal, "school.approval.config", request, realm="tenant")
+        raise HTTPException(status_code=403, detail="审批配置只在校方租户上下文内可用")
+    tenant_id = principal.tenant_id
+    if not principal.has_permission("school.approval.config"):
+        await record_approval_admin_denied(
+            tenant_id=tenant_id,
+            actor_id=principal.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code="AUTH_PERMISSION_DENIED",
+            action="update_config",
+            resource_type="approval_type",
+            resource_id=request.path_params.get("code", "approval_type"),
+            audit_action="school.approval.type.denied",
+        )
+        raise HTTPException(
+            status_code=403, detail="缺少权限：school.approval.config"
+        )
+    return principal
+
+
+_approval_config_editor.__rbac_permissions__ = ("school.approval.config",)  # type: ignore[attr-defined]
+_approval_config_editor.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
+ApprovalConfigEditorDep = Depends(_approval_config_editor)
+
+
+async def _approval_config_reader(
+    request: Request, principal: CurrentPrincipal
+) -> Principal:
+    """超时配置查看入口：缺权限时写 `school.approval.type.denied` 后 403。"""
+
+    if principal.realm != "tenant" or principal.tenant_id is None:
+        await ensure_permission(principal, "school.approval.config", request, realm="tenant")
+        raise HTTPException(status_code=403, detail="审批配置只在校方租户上下文内可用")
+    tenant_id = principal.tenant_id
+    if not principal.has_permission("school.approval.config"):
+        await record_approval_admin_denied(
+            tenant_id=tenant_id,
+            actor_id=principal.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code="AUTH_PERMISSION_DENIED",
+            action="view_config",
+            resource_type="approval_type",
+            resource_id="approval_type",
+            audit_action="school.approval.type.denied",
+        )
+        raise HTTPException(
+            status_code=403, detail="缺少权限：school.approval.config"
+        )
+    return principal
+
+
+_approval_config_reader.__rbac_permissions__ = ("school.approval.config",)  # type: ignore[attr-defined]
+_approval_config_reader.__rbac_realm__ = "tenant"  # type: ignore[attr-defined]
+ApprovalConfigReaderDep = Depends(_approval_config_reader)
+
 MAX_PAGE_SIZE = 100
 DEFAULT_PAGE_SIZE = 20
 
@@ -116,6 +213,8 @@ class ApprovalStepResponse(BaseModel):
     acted_by: UUID | None
     acted_at: datetime | None
     comment: str | None
+    reminded_at: datetime | None = None
+    escalated_at: datetime | None = None
 
 
 class ApprovalActionResponse(BaseModel):
@@ -147,12 +246,53 @@ class ApprovalRequestResponse(BaseModel):
     completed_at: datetime | None
 
 
+class ApprovalCcRecipientResponse(BaseModel):
+    """审批抄送人（只读可见，不授予审批权）。"""
+
+    id: UUID
+    user_id: UUID
+    added_by: UUID
+    created_at: datetime
+
+
 class ApprovalDetailResponse(BaseModel):
-    """审批单详情（单 + 步骤 + 动作）。"""
+    """审批单详情（单 + 步骤 + 动作 + 抄送人）。"""
 
     request: ApprovalRequestResponse
     steps: list[ApprovalStepResponse]
     actions: list[ApprovalActionResponse]
+    cc_recipients: list[ApprovalCcRecipientResponse] = []
+
+
+class ApprovalCcReplacePayload(BaseModel):
+    """整体替换抄送人列表（user_ids 必填，去重后最多 20 人，由服务层校验）。"""
+
+    user_ids: list[UUID]
+
+
+class ApprovalCcResponse(BaseModel):
+    """审批单抄送人列表响应。"""
+
+    request_id: UUID
+    recipients: list[ApprovalCcRecipientResponse]
+
+
+class ApprovalTypeConfigResponse(BaseModel):
+    """审批类型超时配置（未落库类型由服务层按默认值合成展示）。"""
+
+    code: str
+    name: str
+    enabled: bool
+    remind_after_hours: int
+    escalate_after_hours: int
+
+
+class ApprovalTypeConfigUpdatePayload(BaseModel):
+    """更新审批类型超时配置（理由 1–200 字与阈值边界由服务层校验并审计）。"""
+
+    remind_after_hours: int
+    escalate_after_hours: int
+    reason: str
 
 
 class KbApprovalDecidePayload(BaseModel):
@@ -195,6 +335,25 @@ def _request_response(view: ApprovalRequestView) -> ApprovalRequestResponse:
     )
 
 
+def _cc_response(recipient: ApprovalCcRecipientView) -> ApprovalCcRecipientResponse:
+    return ApprovalCcRecipientResponse(
+        id=recipient.id,
+        user_id=recipient.user_id,
+        added_by=recipient.added_by,
+        created_at=recipient.created_at,
+    )
+
+
+def _config_response(config: ApprovalTypeConfigView) -> ApprovalTypeConfigResponse:
+    return ApprovalTypeConfigResponse(
+        code=config.code,
+        name=config.name,
+        enabled=config.enabled,
+        remind_after_hours=config.remind_after_hours,
+        escalate_after_hours=config.escalate_after_hours,
+    )
+
+
 def _detail_response(detail: ApprovalDetail) -> ApprovalDetailResponse:
     return ApprovalDetailResponse(
         request=_request_response(detail.request),
@@ -207,6 +366,8 @@ def _detail_response(detail: ApprovalDetail) -> ApprovalDetailResponse:
                 acted_by=step.acted_by,
                 acted_at=step.acted_at,
                 comment=step.comment,
+                reminded_at=step.reminded_at,
+                escalated_at=step.escalated_at,
             )
             for step in detail.steps
         ],
@@ -220,6 +381,7 @@ def _detail_response(detail: ApprovalDetail) -> ApprovalDetailResponse:
             )
             for action in detail.actions
         ],
+        cc_recipients=[_cc_response(recipient) for recipient in detail.cc_recipients],
     )
 
 
@@ -228,8 +390,10 @@ async def list_approval_todo(
     viewer: Annotated[Principal, TodoDep],
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
+    type_code: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
 ) -> PageResponse[ApprovalRequestResponse]:
-    """待办：全部 PENDING 审批单（默认 20，上限 100）。"""
+    """待办：全部 PENDING 审批单（默认 20，上限 100），可选按类型过滤。"""
 
     tenant_id = _tenant_or_403(viewer)
     async with db_session(tenant_id=tenant_id) as session:
@@ -243,6 +407,8 @@ async def list_approval_todo(
                 can_view_termination=viewer.has_permission(
                     "school.approval.account_termination"
                 ),
+                type_code=type_code,
+                status=status,
             )
         except ApprovalError as exc:
             raise _http_error(exc) from exc
@@ -257,8 +423,10 @@ async def list_approval_done(
     viewer: Annotated[Principal, TodoDep],
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
     cursor: Annotated[str | None, Query()] = None,
+    type_code: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
 ) -> PageResponse[ApprovalRequestResponse]:
-    """已办：与当前用户有过动作往来的审批单。"""
+    """已办：与当前用户有过动作往来的审批单，可选按类型/终态过滤。"""
 
     tenant_id = _tenant_or_403(viewer)
     async with db_session(tenant_id=tenant_id) as session:
@@ -272,6 +440,41 @@ async def list_approval_done(
                 can_view_termination=viewer.has_permission(
                     "school.approval.account_termination"
                 ),
+                type_code=type_code,
+                status=status,
+            )
+        except ApprovalError as exc:
+            raise _http_error(exc) from exc
+    return PageResponse(
+        items=[_request_response(row) for row in rows],
+        next_cursor=next_cursor,
+    )
+
+
+@router.get("/cc", response_model=PageResponse[ApprovalRequestResponse])
+async def list_approval_cc(
+    viewer: Annotated[Principal, TodoDep],
+    limit: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+    cursor: Annotated[str | None, Query()] = None,
+    type_code: Annotated[str | None, Query()] = None,
+    status: Annotated[str | None, Query()] = None,
+) -> PageResponse[ApprovalRequestResponse]:
+    """抄送我的审批单，可选按类型/终态过滤。"""
+
+    tenant_id = _tenant_or_403(viewer)
+    async with db_session(tenant_id=tenant_id) as session:
+        try:
+            rows, next_cursor = await list_cc(
+                session,
+                tenant_id=tenant_id,
+                actor_id=viewer.user_id,
+                limit=limit,
+                cursor=cursor,
+                can_view_termination=viewer.has_permission(
+                    "school.approval.account_termination"
+                ),
+                type_code=type_code,
+                status=status,
             )
         except ApprovalError as exc:
             raise _http_error(exc) from exc
@@ -315,6 +518,54 @@ async def get_approval_detail(
             detail={"code": "APPROVAL_NOT_FOUND", "message": "审批单不存在"},
         )
     return _detail_response(detail)
+
+
+@router.put("/{approval_request_id}/cc", response_model=ApprovalCcResponse)
+async def put_approval_cc(
+    approval_request_id: UUID,
+    viewer: Annotated[Principal, ApprovalCcEditorDep],
+    payload: ApprovalCcReplacePayload,
+    request: Request,
+) -> ApprovalCcResponse:
+    """整体替换审批单抄送人（仅 PENDING；提交人或该类型审批人可改）。"""
+
+    tenant_id = _tenant_or_403(viewer)
+    actor_permissions = frozenset(
+        code
+        for code in (
+            "school.kb.approval",
+            "school.approval.leave",
+            "school.approval.account_termination",
+        )
+        if viewer.has_permission(code)
+    )
+    try:
+        async with db_session(tenant_id=tenant_id) as session:
+            recipients = await replace_cc_recipients(
+                session,
+                tenant_id=tenant_id,
+                request_id=approval_request_id,
+                actor_id=viewer.user_id,
+                user_ids=payload.user_ids,
+                actor_permissions=actor_permissions,
+            )
+    except ApprovalError as exc:
+        await record_approval_admin_denied(
+            tenant_id=tenant_id,
+            actor_id=viewer.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code=exc.code,
+            action="update_cc",
+            resource_type="approval_request",
+            resource_id=str(approval_request_id),
+            audit_action="school.approval.cc.denied",
+            metadata={"approval_request_id": str(approval_request_id)},
+        )
+        raise _http_error(exc) from exc
+    return ApprovalCcResponse(
+        request_id=approval_request_id,
+        recipients=[_cc_response(recipient) for recipient in recipients],
+    )
 
 
 async def _decide_approval(
@@ -520,3 +771,52 @@ async def cancel_kb_approval(
 
 def _outcome_request(outcome: ApprovalOutcome) -> ApprovalRequestResponse:
     return _request_response(outcome.request)
+
+
+@approval_types_router.get("", response_model=list[ApprovalTypeConfigResponse])
+async def get_approval_type_configs(
+    viewer: Annotated[Principal, ApprovalConfigReaderDep],
+) -> list[ApprovalTypeConfigResponse]:
+    """列出三类审批的超时催办/升级配置（不落库类型按默认值合成展示）。"""
+
+    tenant_id = _tenant_or_403(viewer)
+    async with db_session(tenant_id=tenant_id) as session:
+        configs = await list_approval_type_configs(session, tenant_id=tenant_id)
+    return [_config_response(config) for config in configs]
+
+
+@approval_types_router.put("/{code}", response_model=ApprovalTypeConfigResponse)
+async def put_approval_type_config(
+    code: str,
+    viewer: Annotated[Principal, ApprovalConfigEditorDep],
+    payload: ApprovalTypeConfigUpdatePayload,
+    request: Request,
+) -> ApprovalTypeConfigResponse:
+    """更新某类型审批的超时阈值（仅持 school.approval.config 者，理由必填并审计）。"""
+
+    tenant_id = _tenant_or_403(viewer)
+    try:
+        async with db_session(tenant_id=tenant_id) as session:
+            config = await update_approval_type_config(
+                session,
+                tenant_id=tenant_id,
+                code=code,
+                remind_after_hours=payload.remind_after_hours,
+                escalate_after_hours=payload.escalate_after_hours,
+                reason=payload.reason,
+                actor_id=viewer.user_id,
+            )
+    except ApprovalError as exc:
+        await record_approval_admin_denied(
+            tenant_id=tenant_id,
+            actor_id=viewer.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code=exc.code,
+            action="update_config",
+            resource_type="approval_type",
+            resource_id=code,
+            audit_action="school.approval.type.denied",
+            metadata={"type_code": code},
+        )
+        raise _http_error(exc) from exc
+    return _config_response(config)

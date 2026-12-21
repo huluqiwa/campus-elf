@@ -10,6 +10,7 @@ from app.db.models.ai import (
 )
 from app.db.models.approval import (
     ApprovalAction,
+    ApprovalCcRecipient,
     ApprovalRequest,
     ApprovalStep,
     ApprovalType,
@@ -73,6 +74,7 @@ __all__ = [
     "AccountTerminationEvent",
     "AccountTerminationRequest",
     "ApprovalAction",
+    "ApprovalCcRecipient",
     "ApprovalRequest",
     "ApprovalStep",
     "ApprovalType",

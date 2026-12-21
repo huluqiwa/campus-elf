@@ -83,6 +83,7 @@ _DEFINITIONS: tuple[tuple[str, str], ...] = (
     ("school.approval.todo", "查看待办与审批列表"),
     ("school.approval.leave", "审批请假申请"),
     ("school.approval.account_termination", "审批账号删除/撤权申请"),
+    ("school.approval.config", "配置审批超时提醒与升级阈值"),
     ("school.message.view", "查看校方消息"),
     ("school.message.send", "发送校方消息"),
     ("school.message.read", "标记校方消息已读"),
