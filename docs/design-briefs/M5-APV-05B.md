@@ -8,7 +8,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-21 |
-| 状态 | 已实现并验证（2026-12-21，分支 `feature/20261221-apv-05b-approval-frontend`；待独立审查与 PR） |
+| 状态 | 已合并：PR #226 → squash `a9d26d1`（2026-12-21；独立复审通过；PR CI 与 main push CI 全绿） |
 | 关联功能点 | M5-APV-05B：管理端审批中心三页签/筛选、抄送人展示与设置、超时状态展示、超时阈值配置页 |
 | 验收引用 | `docs/spec.md` §3.4 APV-05、`docs/design.md` §4.5、`docs/milestone.md` §8 M5、TD-577 |
 
