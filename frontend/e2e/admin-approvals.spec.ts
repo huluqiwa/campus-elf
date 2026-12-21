@@ -445,7 +445,7 @@ test("抄送设置：远程搜索候选、保存 {user_ids}、姓名回显与详
   await expect.poll(() => mock.captures.candidateUrls.at(-1) ?? "").toContain("q=%E6%9D%8E");
   await page
     .locator(".el-select-dropdown__item:visible", {
-      hasText: FIXTURE_CC_CANDIDATES[0]?.display_name,
+      hasText: FIXTURE_CC_CANDIDATES[0]?.display_name ?? "",
     })
     .first()
     .click();
