@@ -1,6 +1,6 @@
 """M5-DEL-05 迁移往返与只读结构核对（独立临时库）。
 
-升级到 head → 核对新表/列/约束/RLS/GRANT/部分索引 → downgrade -1 逐件退回
+升级到 head → 核对新表/列/约束/RLS/GRANT/部分索引 → downgrade 到 DEL-05 父版本逐件退回
 → 再升级可重放 → `alembic check` 无漂移。
 """
 
@@ -155,7 +155,9 @@ def test_del05_migration_round_trip_and_schema_gate() -> None:
         index_def = str(index_rows[0]["indexdef"])
         assert "retention_end_at" in index_def and "RETENTION_READONLY" in index_def
 
-        downgrade(config, "-1")
+        # head 后续新增迁移后，"-1" 只会降最新一条；固定退到 DEL-05 的父版本，
+        # 验证 DEL-05 本身的 downgrade 与后续迁移可整体重放。
+        downgrade(config, "b8c0e2f4a6d8")
         assert not asyncio.run(table_exists(dsn, "deletion_proofs"))
         assert not asyncio.run(
             column_exists(dsn, "account_termination_requests", "proof_id")
