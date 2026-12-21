@@ -3,6 +3,8 @@ import { expect, test, type Page } from "@playwright/test";
 import { mockAuth } from "./helpers/auth-mock";
 import {
   FIXTURE_APPROVAL_REQUESTS,
+  FIXTURE_CC_CANDIDATES,
+  SELF,
   approvalPayload,
   approvalRequest,
   leaveApprovalPayload,
@@ -363,4 +365,273 @@ test("请假审批：只持待办码时不给通过/驳回并提示缺请假审�
   await expect(drawer.getByTestId("approval-approve")).toHaveCount(0);
   await expect(drawer.getByTestId("approval-reject")).toHaveCount(0);
   await expect(drawer.getByTestId("approval-cancel")).toHaveCount(0);
+});
+
+test("三页签与筛选：抄送列表、类型/状态筛选透传、筛选变更重置游标回第 1 页", async ({ page }) => {
+  const many = Array.from({ length: 25 }, (_, index) =>
+    approvalRequest({
+      id: `93000000-0000-0000-0000-${String(index).padStart(12, "0")}`,
+      title: `抄送样例 ${index}`,
+      submitter_id: "95000000-0000-0000-0000-000000000009",
+      payload: approvalPayload(),
+    }),
+  );
+  const ccRecipients = Object.fromEntries(
+    many.map((item) => [
+      item.id,
+      [
+        {
+          id: `cc000000-0000-0000-0000-${item.id.slice(-12)}`,
+          user_id: SELF,
+          added_by: "95000000-0000-0000-0000-000000000009",
+          created_at: "2026-11-06T10:05:00Z",
+          display_name: "当前用户",
+        },
+      ],
+    ]),
+  );
+  const mock = await mockApprovalsApi(page, {
+    requests: [...many, ...FIXTURE_APPROVAL_REQUESTS],
+    ccRecipients,
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await expect(page.getByTestId("approval-filter-status-todo")).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "抄送" }).click();
+  await expect(page.getByTestId("approval-page-info-cc")).toContainText("第 1 页");
+  await expect(page.getByTestId("approval-table").locator(".el-table__row")).toHaveCount(20);
+  await page.getByTestId("approval-next-cc").click();
+  await expect(page.getByTestId("approval-page-info-cc")).toContainText("第 2 页");
+
+  await page.getByTestId("approval-filter-type-cc").click();
+  await page.locator(".el-select-dropdown__item:visible", { hasText: "请假申请" }).first().click();
+  await expect(page.getByTestId("approval-page-info-cc")).toContainText("第 1 页");
+  await expect(page.getByTestId("approval-table").locator(".el-table__row")).toHaveCount(0);
+  const filteredUrl = mock.captures.listUrls.at(-1) ?? "";
+  expect(filteredUrl).toContain("type_code=LEAVE");
+  expect(filteredUrl).not.toContain("cursor=");
+
+  // 已办：状态筛选只允许三个终态；筛选后列表只剩驳回单
+  await page.getByRole("tab", { name: "已办" }).click();
+  await expect(page.getByTestId("approval-filter-status-done")).toBeVisible();
+  await page.getByTestId("approval-filter-status-done").click();
+  await page.locator(".el-select-dropdown__item:visible", { hasText: "已驳回" }).first().click();
+  await expect(page.getByTestId("approval-table").locator(".el-table__row")).toHaveCount(1);
+  await expect(page.getByTestId("approval-table")).toContainText("可疑附件");
+  expect(mock.captures.listUrls.at(-1) ?? "").toContain("status=REJECTED");
+});
+
+test("抄送设置：远程搜索候选、保存 {user_ids}、姓名回显与详情刷新", async ({ page }) => {
+  const mock = await mockApprovalsApi(page);
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await openRow(page, PENDING_OTHER);
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer.getByTestId("approval-cc-empty")).toContainText("暂无抄送人");
+  await expect(drawer.getByTestId("approval-step-reminded")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-timeout-hint")).toContainText("不会自动过期");
+
+  await drawer.getByTestId("approval-cc-edit").click();
+  const dialog = page.getByTestId("approval-cc-dialog");
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => mock.captures.candidateUrls.length).toBeGreaterThan(0);
+
+  const select = dialog.getByTestId("approval-cc-select");
+  await select.click();
+  await select.locator("input").first().fill("李");
+  await expect.poll(() => mock.captures.candidateUrls.at(-1) ?? "").toContain("q=%E6%9D%8E");
+  await page
+    .locator(".el-select-dropdown__item:visible", {
+      hasText: FIXTURE_CC_CANDIDATES[0]?.display_name ?? "",
+    })
+    .first()
+    .click();
+  await dialog.locator(".el-dialog__header").click();
+  await dialog.getByTestId("approval-cc-save").click();
+
+  await expect(dialog).toBeHidden();
+  expect(mock.captures.ccReplaceCalls).toEqual([
+    {
+      id: PENDING_OTHER,
+      body: { user_ids: [FIXTURE_CC_CANDIDATES[0]?.id] },
+    },
+  ]);
+  await expect(drawer.getByTestId("approval-cc-item")).toContainText("李老师");
+});
+
+test("详情：终态只读、抄送人姓名空值回退短 ID、超时催办/升级标签", async ({ page }) => {
+  const approved = approvalRequest({
+    id: "94000000-0000-0000-0000-000000000001",
+    title: "知识库文档审批：终态抄送样例",
+    status: "APPROVED",
+    result: "approve",
+    completed_at: "2026-11-07T12:00:00Z",
+  });
+  const pending = approvalRequest({ id: "94000000-0000-0000-0000-000000000002" });
+  const mock = await mockApprovalsApi(page, {
+    requests: [approved, pending],
+    ccRecipients: {
+      [approved.id]: [
+        {
+          id: "cc-orphan",
+          user_id: "95000000-0000-0000-0000-000000000999",
+          added_by: "95000000-0000-0000-0000-000000000009",
+          created_at: "2026-11-06T10:05:00Z",
+          display_name: null,
+        },
+      ],
+    },
+    stepsById: {
+      [pending.id]: [
+        {
+          reminded_at: "2026-11-07T08:00:00Z",
+          escalated_at: "2026-11-08T08:00:00Z",
+        },
+      ],
+    },
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await page.getByRole("tab", { name: "已办" }).click();
+  await page.getByTestId(`approval-row-${approved.id}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer.getByTestId("approval-status")).toContainText("已通过");
+  await expect(drawer.getByTestId("approval-cc-item")).toContainText("用户 000999");
+  await expect(drawer.getByTestId("approval-cc-edit")).toHaveCount(0);
+  await drawer.getByTestId("approval-drawer-close").click();
+
+  await page.getByRole("tab", { name: "待办" }).click();
+  await page.getByTestId(`approval-row-${pending.id}`).click();
+  await expect(drawer.getByTestId("approval-step-reminded")).toContainText("已催办");
+  await expect(drawer.getByTestId("approval-step-escalated")).toContainText("已升级");
+  const detailCallsBefore = mock.captures.detailIds.length;
+  expect(detailCallsBefore).toBeGreaterThanOrEqual(2);
+});
+
+test("抄送入口按后端 can_edit_cc：LEAVE 非本单指定审批人不显示编辑按钮", async ({ page }) => {
+  const nonAssigned = approvalRequest({
+    id: "95000000-0000-0000-0000-000000000101",
+    type_code: "LEAVE",
+    title: "李四 请假申请（1天）",
+    submitter_id: "95000000-0000-0000-0000-000000000009",
+    document_version_id: null,
+    leave_request_id: "80000000-0000-0000-0000-000000000101",
+    payload: leaveApprovalPayload({
+      approver_id: "95000000-0000-0000-0000-000000000001",
+    }),
+  });
+  await mockApprovalsApi(page, { requests: [nonAssigned] });
+  await mockAuth(page, { authenticated: true, user: { permissions: LEAVE_ONLY } });
+
+  await page.goto("/approvals");
+  await page.getByTestId(`approval-row-${nonAssigned.id}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer.getByTestId("approval-leave-snapshot")).toBeVisible();
+  await expect(drawer.getByTestId("approval-cc-edit")).toHaveCount(0);
+});
+
+test("抄送保存 422：服务端 message 提示、重读详情、弹窗保留且本地抄送不被污染", async ({
+  page,
+}) => {
+  const mock = await mockApprovalsApi(page, {
+    ccReplaceFailure: {
+      status: 422,
+      code: "APPROVAL_CC_RECIPIENT_INVALID",
+      message: "不能把提交人加为抄送人",
+    },
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await openRow(page, PENDING_OTHER);
+  const drawer = page.getByTestId("approval-drawer");
+  await drawer.getByTestId("approval-cc-edit").click();
+  const dialog = page.getByTestId("approval-cc-dialog");
+  await expect(dialog).toBeVisible();
+  const select = dialog.getByTestId("approval-cc-select");
+  await select.click();
+  await expect.poll(() => mock.captures.candidateUrls.length).toBeGreaterThan(0);
+  await page.locator(".el-select-dropdown__item:visible", { hasText: "李老师" }).first().click();
+  await dialog.locator(".el-dialog__header").click();
+  const detailCount = mock.captures.detailIds.length;
+  await dialog.getByTestId("approval-cc-save").click();
+
+  await expect(page.getByText("不能把提交人加为抄送人").first()).toBeVisible();
+  await expect(dialog).toBeVisible();
+  await expect.poll(() => mock.captures.detailIds.length).toBeGreaterThan(detailCount);
+  await expect(drawer.getByTestId("approval-cc-empty")).toBeVisible();
+  await dialog.getByTestId("approval-cc-cancel").click();
+  await expect(dialog).toBeHidden();
+  await expect(drawer.getByTestId("approval-cc-item")).toHaveCount(0);
+});
+
+test("抄送保存 409：提示后关闭弹窗并刷新为终态，编辑入口消失", async ({ page }) => {
+  const mock = await mockApprovalsApi(page, {
+    ccReplaceFailure: {
+      status: 409,
+      code: "APPROVAL_ALREADY_DECIDED",
+      message: "该审批单已有最终结论",
+    },
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await openRow(page, PENDING_OTHER);
+  const drawer = page.getByTestId("approval-drawer");
+  await drawer.getByTestId("approval-cc-edit").click();
+  const dialog = page.getByTestId("approval-cc-dialog");
+  await expect(dialog).toBeVisible();
+  const select = dialog.getByTestId("approval-cc-select");
+  await select.click();
+  await expect.poll(() => mock.captures.candidateUrls.length).toBeGreaterThan(0);
+  await page.locator(".el-select-dropdown__item:visible", { hasText: "李老师" }).first().click();
+  await dialog.locator(".el-dialog__header").click();
+
+  const target = mock.state.requests.find((item) => item.id === PENDING_OTHER);
+  if (target) {
+    target.status = "APPROVED";
+    target.result = "approve";
+    target.completed_at = "2026-11-07T09:00:00Z";
+  }
+  await dialog.getByTestId("approval-cc-save").click();
+
+  await expect(page.getByText("该审批单已有最终结论").first()).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(drawer.getByTestId("approval-status")).toContainText("已通过");
+  await expect(drawer.getByTestId("approval-cc-edit")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-cc-item")).toHaveCount(0);
+});
+
+test("抄送保存 403：沿用全局服务端 message 提示并重读详情，本地状态不被污染", async ({ page }) => {
+  const mock = await mockApprovalsApi(page, {
+    ccReplaceFailure: {
+      status: 403,
+      code: "APPROVAL_CC_FORBIDDEN",
+      message: "仅提交人或该类型审批人可设置抄送",
+    },
+  });
+  await mockAuth(page, { authenticated: true, user: { permissions: ALL } });
+
+  await page.goto("/approvals");
+  await openRow(page, PENDING_OTHER);
+  const drawer = page.getByTestId("approval-drawer");
+  await drawer.getByTestId("approval-cc-edit").click();
+  const dialog = page.getByTestId("approval-cc-dialog");
+  await expect(dialog).toBeVisible();
+  const select = dialog.getByTestId("approval-cc-select");
+  await select.click();
+  await expect.poll(() => mock.captures.candidateUrls.length).toBeGreaterThan(0);
+  await page.locator(".el-select-dropdown__item:visible", { hasText: "李老师" }).first().click();
+  await dialog.locator(".el-dialog__header").click();
+  const detailCount = mock.captures.detailIds.length;
+  await dialog.getByTestId("approval-cc-save").click();
+
+  await expect(page.getByText("仅提交人或该类型审批人可设置抄送").first()).toBeVisible();
+  await expect.poll(() => mock.captures.detailIds.length).toBeGreaterThan(detailCount);
+  expect(mock.captures.ccReplaceCalls).toHaveLength(1);
+  await expect(drawer.getByTestId("approval-cc-item")).toHaveCount(0);
 });

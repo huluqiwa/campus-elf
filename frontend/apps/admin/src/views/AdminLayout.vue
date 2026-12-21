@@ -24,6 +24,12 @@ const MENU: MenuItem[] = [
   { index: "/kb/upload", title: "上传文档", permission: "school.kb.upload" },
   // M3 KB-02B：审批中心（通过/驳回另有 school.kb.approval，抽屉内按码给控件）
   { index: "/approvals", title: "审批中心", permission: "school.approval.todo" },
+  // M5-APV-05B：审批超时配置独立菜单，挂 school.approval.config
+  {
+    index: "/settings/approval-types",
+    title: "审批超时配置",
+    permission: "school.approval.config",
+  },
   { index: "/imports", title: "批量导入", permission: "school.personnel.import" },
   { index: "/rollover", title: "学年流转", permission: "school.org.manage" },
   { index: "/settings/roles", title: "角色权限", permission: "school.role.manage" },

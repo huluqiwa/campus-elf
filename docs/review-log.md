@@ -1,5 +1,21 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第十一个功能点：M5-APV-05B 审批中心前端（2026-12-21，分支 `feature/20261221-apv-05b-approval-frontend`）
+
+- 审查方式：独立 Organizer 上下文只读复审 `git diff --staged`，对照 `docs/design-briefs/M5-APV-05B.md`、`AGENTS.md` 与已合并后端契约；未修改文件。
+- 范围：后端 `backend/app/approval/service.py`（`ApprovalCcCandidateView`/`display_name`/`can_edit_cc`/`_cc_edit_allowed`/`_cc_display_names`/`list_cc_candidates`）与 `backend/app/api/school_approvals.py`（响应字段、`GET /school/approvals/{id}/cc-candidates`、拒绝审计）；后端测试 `tests/test_approval_cc_edit_unit.py`、`tests/integration/test_approval_apv05b.py`、`tests/business/test_bs_m5_apv05_approval_timeouts.py`；前端 `packages/api-client/src/approvals.ts`/`approvals.test.ts`/`index.ts`、`apps/admin/src/approval-logic.ts`/`approval-logic.test.ts`/`views/ApprovalsView.vue`/`components/ApprovalDetailDrawer.vue`/`views/ApprovalTypeSettingsView.vue`/`router/index.ts`/`views/AdminLayout.vue`；`e2e/helpers/approval-mock.ts`/`e2e/admin-approvals.spec.ts`/`e2e/admin-approval-types.spec.ts`；设计简报与 design/handoff/README/test-plan/tech-debt。
+- **首轮审查结论：1 Blocker / 2 Major / 5 Minor，不通过。**
+  - **B1（Blocker）LEAVE 抄送越权**：`replace_cc_recipients` 对 LEAVE 未限定为本单指定审批人，持 `school.approval.leave` 的非指定教师可改抄送。修复：`_cc_edit_allowed` 对 LEAVE 同时校验 `school.approval.leave` 与 `approval_steps.approver_id=actor_id`；集成测试新增同租非指定教师 403 `APPROVAL_CC_FORBIDDEN`、跨租教师 404、抄送表无副作用断言。
+  - **M1（Major）外键删除动作与设计不一致**：`approval_cc_recipients` 模型/迁移外键动作与设计不符。修复：`request_id` 为 `CASCADE`，`user_id`/`added_by` 为 `RESTRICT`；迁移回环测试断言 `confdeltype` 为 `c/r/r`，`alembic check` 无漂移。
+  - **M2（Major）通知正文携带标题/PII**：`ApprovalTarget` 与模板正文带审批单标题/请假事由等。修复：删除 `title`，`notify.py` 8 个模板正文仅用审批类型中文名与进度/结果，`timeout.py` 锁查询不再读 `r.title`；集成/业务测试断言正文不含“张三”/请假事由，设计简报同步。
+  - **Minor（均已修复）**：①配置 GET 拒权无审计 → 新增 `_approval_config_reader`，GET 缺权限写 `school.approval.type.denied` `action=view_config`；②抄送人未要求 `school.approval.todo` → `replace_cc_recipients` 增加权限校验，无 todo 账号 422 并写拒绝审计；③`user_ids` 可缺省导致静默清空 → 改为必填，缺字段 422；④KB 上传者未被排除出催办/升级候选 → `notify.py` 经 `approval_requests → kb_document_versions.created_by` 排除上传者并登记裸 SQL 豁免，单测覆盖上传者与其他审批人并存；⑤补齐跨租 404、同租非指定教师 403、无 todo 抄送人 422、缺 `user_ids` 422、外键删除动作等断言。
+- **复审结论：通过 —— 0 Blocker / 0 Major / 2 Minor（非阻断）。** 确认首轮 1 Blocker、2 Major、5 Minor 均已落地并验证；`ApprovalDetailDrawer` 403/409/422 处理、远程搜索 250ms 防抖+请求序号守卫、`ApprovalsView` 三页签独立游标栈/筛选重置/失败保留旧行、`can_edit_cc` 与 `TodoDep` 入口组合、后端候选过滤/审计/终止额外权限、测试断言真实性均核验通过；未发现新增权限/租户/状态机/数据一致性回归。
+  - 本地复跑：受影响后端测试 **41 passed**（审批集成、迁移回环、业务场景、通知/超时单测、裸 SQL 守卫、worker 设置、路由权限清单）；`ruff check`、`mypy --no-incremental app tests`（411 文件）、`bandit -r app`、`bandit -r alembic -s B608`、`alembic check`（`No new upgrade operations detected.`）通过；前端 `pnpm -r test:unit`（api-client 136 / admin 214）、`pnpm -r typecheck`、改动文件 eslint、`pnpm build` 通过；Playwright mock E2E `admin-approvals.spec.ts + admin-approval-types.spec.ts + admin-menu-permissions.spec.ts` **29 passed**，`admin-kb.spec.ts` 入口回归 4 passed。
+  - 审查后一致性小修：详情无抄送空态文案与设计简报统一为「暂无抄送人」（`ApprovalDetailDrawer.vue` + mock E2E 断言）；`docs/design.md`/`tech-debt.md`/`handoff.md`/`README.md`/`test-plan.md` 回写并统一简报 D2 文案。
+  - **残留 Minor（不阻断，已处置）**：①`update_approval_type_config()` 更新前未加行锁，两管理员并发 PUT 可能后写覆盖且审计 `before/after` 链不连贯 → 登记 **TD-583**（复查时点：M5 收尾评审或多管理员同时配置超时阈值引发反馈时），后续在锁内读 `before` 并补并发 PUT 集成测试；②设计简报 D2 旧表述与落地不一致 → 已统一为「提交人恒可；LEAVE 仅本单指定审批人；其余按类型审批权限」。
+  - **合并**：待提交/PR/CI 回填。
+- 本地验证（复审后）：见上；新增/修改/未提交文件与 `docs/design-briefs/M5-APV-05B.md` 一并通过提交前 `git status`/`git diff --staged` 检查。**未做**：全栈新链（本机缺依赖，以 mock E2E + 后端集成/业务为门禁证据）、20 人上限单独 mock E2E（后端/组件 `multiple-limit` 已设）、消息中心页面/系统消息文案（TD-582）、终止审批决定按钮（TD-567）、候选拼音/工号/部门与分页（TD-581）。
+
 ### M5 第四个功能点：LEAVE-04 C 端请假页面（2026-12-18，分支 `feature/20261218-m5-leave-c-ui`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-LEAVE-04-C-UI.md`、`AGENTS.md` 与已合并后端 `app/api/campus_leaves.py`/`app/leave/service.py` 契约；未修改文件。

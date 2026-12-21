@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 
 import { useAuthStore } from "../stores/auth";
 import AdminLayout from "../views/AdminLayout.vue";
+import ApprovalTypeSettingsView from "../views/ApprovalTypeSettingsView.vue";
 import ApprovalsView from "../views/ApprovalsView.vue";
 import ChangePasswordView from "../views/ChangePasswordView.vue";
 import ClassesView from "../views/ClassesView.vue";
@@ -87,6 +88,13 @@ export const router = createRouter({
           name: "approvals",
           component: ApprovalsView,
           meta: { requiresAuth: true, permission: "school.approval.todo" },
+        },
+        {
+          // M5-APV-05B：审批超时配置独立路由/菜单，挂 school.approval.config
+          path: "settings/approval-types",
+          name: "approval-type-settings",
+          component: ApprovalTypeSettingsView,
+          meta: { requiresAuth: true, permission: "school.approval.config" },
         },
         {
           path: "imports",

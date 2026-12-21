@@ -4,11 +4,16 @@ import { ApiError } from "@campus-elf/api-client";
 import type { ApprovalRequestView } from "@campus-elf/api-client";
 
 import {
+  APPROVAL_STATUS_FILTER_OPTIONS,
+  APPROVAL_TYPE_FILTER_OPTIONS,
+  approvalConfigErrorMessage,
   approvalErrorCode,
+  approvalListQuery,
   approvalReasonError,
   approvalStatusMeta,
-  actionLabel,
+  approvalTimeoutConfigErrors,
   approvalTypeLabel,
+  actionLabel,
   approveConfirmText,
   approveSuccessText,
   cancelGate,
@@ -16,6 +21,8 @@ import {
   kbEntryConflictMessage,
   leaveSnapshot,
   rejectSuccessText,
+  shortUserId,
+  userDisplayName,
 } from "./approval-logic";
 
 function request(overrides: Partial<ApprovalRequestView> = {}): ApprovalRequestView {
@@ -28,6 +35,8 @@ function request(overrides: Partial<ApprovalRequestView> = {}): ApprovalRequestV
     reject_reason: null,
     submitter_id: "u-1",
     document_version_id: "v-1",
+    leave_request_id: null,
+    account_termination_request_id: null,
     payload: null,
     current_step: 1,
     created_at: "2026-11-07T00:00:00Z",
@@ -58,7 +67,116 @@ describe("actionLabel / approvalTypeLabel", () => {
     expect(actionLabel("???")).toBe("未知动作（???）");
     expect(approvalTypeLabel("KB_DOCUMENT")).toBe("知识库文档");
     expect(approvalTypeLabel("LEAVE")).toBe("请假申请");
+    expect(approvalTypeLabel("ACCOUNT_TERMINATION")).toBe("账号删除/撤权");
     expect(approvalTypeLabel("CUSTOM_TYPE")).toBe("未知类型（CUSTOM_TYPE）");
+  });
+});
+
+describe("筛选选项与查询参数", () => {
+  it("类型三选项 + 全部；状态仅三个终态 + 全部", () => {
+    expect(APPROVAL_TYPE_FILTER_OPTIONS.map((item) => item.value)).toEqual([
+      "",
+      "KB_DOCUMENT",
+      "LEAVE",
+      "ACCOUNT_TERMINATION",
+    ]);
+    expect(APPROVAL_STATUS_FILTER_OPTIONS.map((item) => item.value)).toEqual([
+      "",
+      "APPROVED",
+      "REJECTED",
+      "CANCELLED",
+    ]);
+  });
+
+  it("过滤空值；待办不透传 status；游标为空不携带", () => {
+    expect(approvalListQuery("todo", { typeCode: "LEAVE", status: "APPROVED" }, 20, null)).toEqual({
+      limit: 20,
+      type_code: "LEAVE",
+    });
+    expect(approvalListQuery("todo", {}, 20, "cur-1")).toEqual({ limit: 20, cursor: "cur-1" });
+    expect(
+      approvalListQuery("done", { typeCode: "KB_DOCUMENT", status: "REJECTED" }, 20, "cur-2"),
+    ).toEqual({ limit: 20, cursor: "cur-2", type_code: "KB_DOCUMENT", status: "REJECTED" });
+    expect(approvalListQuery("cc", { typeCode: "  ", status: "CANCELLED" }, 20, "")).toEqual({
+      limit: 20,
+      status: "CANCELLED",
+    });
+  });
+});
+
+describe("抄送人显示名回退", () => {
+  it("有姓名用姓名；空/空白回退「用户 短ID」", () => {
+    expect(shortUserId("1234567890")).toBe("567890");
+    expect(shortUserId("abc")).toBe("abc");
+    expect(userDisplayName("李老师", "1234567890")).toBe("李老师");
+    expect(userDisplayName("  ", "1234567890")).toBe("用户 567890");
+    expect(userDisplayName(null, "1234567890")).toBe("用户 567890");
+  });
+});
+
+describe("超时配置校验", () => {
+  const valid = { remind_after_hours: 24, escalate_after_hours: 48, reason: "调整阈值" };
+
+  it("边界：1/720 通过；0、721、非整数、升级≤提醒拒绝", () => {
+    expect(approvalTimeoutConfigErrors(valid)).toEqual({});
+    expect(
+      approvalTimeoutConfigErrors({
+        remind_after_hours: 1,
+        escalate_after_hours: 720,
+        reason: "x",
+      }),
+    ).toEqual({});
+    expect(
+      approvalTimeoutConfigErrors({ ...valid, remind_after_hours: 0 }).remind_after_hours,
+    ).toContain("1–720");
+    expect(
+      approvalTimeoutConfigErrors({ ...valid, escalate_after_hours: 721 }).escalate_after_hours,
+    ).toContain("1–720");
+    expect(
+      approvalTimeoutConfigErrors({ ...valid, remind_after_hours: 1.5 }).remind_after_hours,
+    ).toContain("整数");
+    expect(
+      approvalTimeoutConfigErrors({ ...valid, remind_after_hours: 48, escalate_after_hours: 48 })
+        .escalate_after_hours,
+    ).toContain("晚于提醒");
+  });
+
+  it("理由：空白拒绝；200 码点放行；201 拒绝（含 emoji 按码点）", () => {
+    expect(approvalTimeoutConfigErrors({ ...valid, reason: "   " }).reason).toBe("请填写修改理由");
+    expect(approvalTimeoutConfigErrors({ ...valid, reason: "😀".repeat(200) })).toEqual({});
+    expect(approvalTimeoutConfigErrors({ ...valid, reason: "😀".repeat(201) }).reason).toContain(
+      "200",
+    );
+  });
+});
+
+describe("超时配置保存错误文案", () => {
+  it("服务端 message 优先；错误码/403 兜底；未知走 fallback", () => {
+    expect(
+      approvalConfigErrorMessage(
+        new ApiError("服务端说明", 422, {
+          code: "APPROVAL_TIMEOUT_CONFIG_INVALID",
+          message: "服务端说明",
+        }),
+        "兜底",
+      ),
+    ).toBe("服务端说明");
+    expect(
+      approvalConfigErrorMessage(
+        new ApiError("失败", 422, { code: "APPROVAL_TIMEOUT_CONFIG_INVALID" }),
+        "兜底",
+      ),
+    ).toContain("1–720");
+    expect(
+      approvalConfigErrorMessage(
+        new ApiError("失败", 422, { code: "APPROVAL_CONFIG_REASON_INVALID" }),
+        "兜底",
+      ),
+    ).toContain("200");
+    expect(approvalConfigErrorMessage(new ApiError("失败", 403, undefined), "兜底")).toContain(
+      "审批超时配置",
+    );
+    expect(approvalConfigErrorMessage(new Error("boom"), "兜底")).toBe("兜底");
   });
 });
 
