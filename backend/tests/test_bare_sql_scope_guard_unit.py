@@ -155,6 +155,20 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
             "同上：脱敏主体请假/终止审批载荷中的直接标识快照；经请假/终止申请归属 join + 显式 tenant_id"
         ),
     },
+    "app/approval/notify.py": {
+        "users": "审批系统通知收件人解析（M5-APV-05）：按权限/内置角色查同租 active 用户，授权判据本身不按数据范围裁剪；显式 tenant_id + 租户连接 RLS 双重隔离",
+        "user_roles": "同上：收件人权限/角色判定需读取用户↔角色绑定（授权判据，不能反过来被范围限制）；显式 tenant_id",
+        "roles": "同上：超时升级收件人按内置角色 school_super_admin 只读筛选；显式 tenant_id",
+        "role_permissions": "同上：按权限码查可审批人/回退收件人的只读授权映射；显式 tenant_id",
+        "account_termination_requests": "同上：终止审批通知需读取 subject_user_id 以排除被处理人（只读单行），显式 tenant_id",
+        "approval_requests": "同上：KB 审批通知需经审批单关联文档版本读取上传者并排除（只读单行），显式 tenant_id",
+        "kb_document_versions": "同上：读取 KB 文档版本 created_by 以排除上传者（只读单行），显式 tenant_id",
+    },
+    "app/approval/timeout.py": {
+        "approval_requests": "审批超时 worker（M5-APV-05）：每单租户事务 FOR UPDATE SKIP LOCKED 锁单复核 PENDING 与超时阈值；显式 tenant_id + RLS 双重隔离",
+        "approval_steps": "同上：联表锁定当前步骤并落 reminded_at/escalated_at 时间戳；显式 tenant_id",
+        "approval_types": "同上：联表读取每类型提醒/升级阈值；显式 tenant_id",
+    },
 }
 
 # 豁免条目上限：超过就说明"直连"正在变成常态，必须回头收敛到仓储。
@@ -164,7 +178,8 @@ SCOPE_EXEMPTIONS: dict[str, dict[str, str]] = {
 # M4-AI06/07：+persistence.py（会话持久化按 user_id 精确操作本人数据）
 # M5-DEL-01/02/03：+termination/service.py（账号删除/撤权状态迁移与凭证吊销，同 account_admin）
 # M5-DEL-05：+termination/expiry.py（到期匿名化跨 A5 多表同事务，无单一主体仓储原语）
-MAX_EXEMPT_MODULES = 18
+# M5-APV-05：+approval/notify.py + approval/timeout.py（收件人授权判据/超时锁单与多表联查，无单一仓储原语）
+MAX_EXEMPT_MODULES = 20
 
 # 已知命名盲区（M2-ORG02 复审登记）：`sa_update(Model)` 形态不匹配下方 update 正则。
 # 当前两处使用（retry CAS / 看门狗收口）均为「行经仓储取得 + 条件更新」的正当路径且 RLS 生效；

@@ -222,6 +222,21 @@ async def _find_by_tenant_key(
     return cast(Message | None, (await session.execute(stmt)).scalar_one_or_none())
 
 
+async def _find_by_system_key(
+    session: AsyncSession, tenant_id: UUID, key: str
+) -> Message | None:
+    stmt = (
+        _message_repo(session, tenant_id)
+        .base_query()
+        .where(
+            Message.sender_id.is_(None),
+            Message.sender_platform_id.is_(None),
+            Message.idempotency_key == key,
+        )
+    )
+    return cast(Message | None, (await session.execute(stmt)).scalar_one_or_none())
+
+
 async def _find_by_platform_key(
     session: AsyncSession, tenant_id: UUID, platform_user_id: UUID, key: str
 ) -> Message | None:
@@ -540,6 +555,97 @@ async def create_tenant_message_in_session(
         resource_id=str(message.id),
         actor_realm="tenant",
         actor_id=sender_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata=audit_metadata,
+        request_id=request_id,
+    )
+    return message, delivery
+
+
+async def create_system_message_in_session(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    receiver_id: UUID,
+    content: str,
+    subject: str | None = None,
+    idempotency_key: str,
+    template_code: str | None = None,
+    request_id: str | None = None,
+    allow_retention_readonly_receiver: bool = False,
+) -> tuple[Message, MessageDelivery | None]:
+    """在调用方事务内写入一条系统站内信（M5-APV-05；发送者为系统，不借管理员账号）。
+
+    口径：
+    - `sender_id`/`sender_platform_id` 均为 NULL，线程为 TENANT 通道且 `created_by=NULL`；
+    - 仅校验同租 active 收件人（显式开关时允许 retention_readonly 收件人，与终止域同口径）；
+    - 幂等键走 `uq_messages_tenant_system_key` 部分唯一索引；同租同键已存在时幂等返回既有消息，不重复写审计；
+      不提交，由调用方负责事务；
+    - 审计 actor_realm='system'、actor_id=NULL，metadata 只含 id/通道/模板码等非敏感字段。
+    """
+
+    key = _require_idempotency_key(idempotency_key)
+    body = normalize_message_content(content)
+    subject_clean = normalize_subject(subject)
+    existing = await _find_by_system_key(session, tenant_id, key)
+    if existing is not None:
+        # 同租同键系统消息已存在：幂等返回既有消息，不重复写线程/投递/outbox/审计。
+        return existing, None
+    receiver = await _user_repo(session, tenant_id).get(receiver_id)
+    if receiver is None:
+        raise MessageError("MESSAGE_RECIPIENT_NOT_FOUND", "收件人不存在", 404)
+    receiver_allowed = receiver.status == "active" or (
+        allow_retention_readonly_receiver and receiver.status == "retention_readonly"
+    )
+    if not receiver_allowed:
+        raise MessageError("MESSAGE_RECIPIENT_UNAVAILABLE", "收件人账号不可用", 409)
+    thread = MessageThread(
+        tenant_id=tenant_id,
+        channel=CHANNEL_TENANT,
+        source_tenant_id=tenant_id,
+        subject=subject_clean,
+        created_by=None,
+        created_by_platform_id=None,
+    )
+    await _thread_repo(session, tenant_id).add(thread)
+    await session.flush()
+    now = datetime.now(UTC)
+    message = Message(
+        tenant_id=tenant_id,
+        thread_id=thread.id,
+        sender_id=None,
+        sender_platform_id=None,
+        receiver_id=receiver_id,
+        content=body,
+        template_code=template_code,
+        idempotency_key=key,
+        request_hash=message_fingerprint(
+            thread_id=None,
+            receiver_id=receiver_id,
+            subject=subject_clean,
+            content=body,
+        ),
+    )
+    await _message_repo(session, tenant_id).add(message)
+    delivery = await _queue_email_if_available(session, tenant_id, message, receiver, now)
+    audit_metadata: dict[str, object] = {
+        "message_id": str(message.id),
+        "thread_id": str(thread.id),
+        "channel": CHANNEL_TENANT,
+        "delivery_id": str(delivery.id) if delivery is not None else None,
+        "email_queued": delivery is not None,
+        "system": True,
+    }
+    if template_code is not None:
+        audit_metadata["template_code"] = template_code
+    await append_audit(
+        session,
+        action="school.message.sent",
+        resource_type="message",
+        resource_id=str(message.id),
+        actor_realm="system",
+        actor_id=None,
         tenant_id=tenant_id,
         result="success",
         metadata=audit_metadata,

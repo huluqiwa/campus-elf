@@ -14,6 +14,7 @@ from arq.cron import CronJob
 from arq.typing import StartupShutdown, WorkerCoroutine
 from arq.worker import Function
 
+from app.approval.timeout import process_approval_timeouts
 from app.config import Settings, get_settings
 from app.kb.build_task import build_kb_version, retry_stale_build_jobs
 from app.kb.scan_task import retry_pending_kb_scans, scan_kb_version
@@ -208,6 +209,28 @@ class WorkerSettings:
             CronJob(
                 "process_account_termination_expiry",
                 cast(WorkerCoroutine, process_account_termination_expiry),
+                month=None,
+                day=None,
+                weekday=None,
+                hour=None,
+                minute=minute,
+                second=0,
+                microsecond=0,
+                run_at_startup=False,
+                unique=True,
+                job_id=None,
+                timeout_s=900,
+                keep_result_s=None,
+                keep_result_forever=None,
+                max_tries=None,
+            )
+            for minute in range(0, 60, 5)
+        ],
+        # 审批超时催办/升级（M5-APV-05）：每 5 分钟 12 个点，显式 900s 超时。
+        *[
+            CronJob(
+                "process_approval_timeouts",
+                cast(WorkerCoroutine, process_approval_timeouts),
                 month=None,
                 day=None,
                 weekday=None,

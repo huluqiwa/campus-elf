@@ -14,6 +14,7 @@
 - 附件表/多步审批/超时提醒/通知不在本点（TD-286 → M5 APV-01 完整版）。
 """
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -25,19 +26,43 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.approval.sod import ApprovalSeparationError, evaluate_self_approval
+from app.audit.writer import append_audit
+from app.core.metrics import record_audit_write_failure
 from app.db.models.approval import (
     APPROVAL_TYPE_ACCOUNT_TERMINATION,
     APPROVAL_TYPE_KB_DOCUMENT,
     APPROVAL_TYPE_LEAVE,
     ApprovalAction,
+    ApprovalCcRecipient,
     ApprovalRequest,
     ApprovalStep,
     ApprovalType,
 )
+from app.db.models.identity import User
 from app.db.repository import ScopeBypass, TenantScopedRepository
+from app.db.session import db_session
+
+logger = logging.getLogger(__name__)
 
 REASON_MAX_LENGTH = 500
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
+SUPPORTED_APPROVAL_TYPES: tuple[str, ...] = (
+    APPROVAL_TYPE_KB_DOCUMENT,
+    APPROVAL_TYPE_LEAVE,
+    APPROVAL_TYPE_ACCOUNT_TERMINATION,
+)
+DONE_STATUS_FILTERS: frozenset[str] = frozenset({"APPROVED", "REJECTED", "CANCELLED"})
+TYPE_DECIDE_PERMISSIONS: dict[str, str] = {
+    APPROVAL_TYPE_KB_DOCUMENT: "school.kb.approval",
+    APPROVAL_TYPE_LEAVE: "school.approval.leave",
+    APPROVAL_TYPE_ACCOUNT_TERMINATION: "school.approval.account_termination",
+}
+DEFAULT_REMIND_AFTER_HOURS = 24
+DEFAULT_ESCALATE_AFTER_HOURS = 48
+MIN_TIMEOUT_HOURS = 1
+MAX_TIMEOUT_HOURS = 720
+MAX_CC_RECIPIENTS = 20
+CONFIG_REASON_MAX_LENGTH = 200
 _TYPE_NAMES: dict[str, str] = {
     APPROVAL_TYPE_KB_DOCUMENT: "知识库文档版本审批",
     APPROVAL_TYPE_LEAVE: "请假审批",
@@ -75,6 +100,25 @@ class ApprovalStepView:
     acted_by: UUID | None
     acted_at: datetime | None
     comment: str | None
+    reminded_at: datetime | None = None
+    escalated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalCcRecipientView:
+    id: UUID
+    user_id: UUID
+    added_by: UUID
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalTypeConfigView:
+    code: str
+    name: str
+    enabled: bool
+    remind_after_hours: int
+    escalate_after_hours: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +153,7 @@ class ApprovalDetail:
     request: ApprovalRequestView
     steps: tuple[ApprovalStepView, ...]
     actions: tuple[ApprovalActionView, ...]
+    cc_recipients: tuple[ApprovalCcRecipientView, ...] = ()
 
 
 def _request_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[ApprovalRequest]:
@@ -121,6 +166,18 @@ def _step_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepo
 
 def _action_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[ApprovalAction]:
     return TenantScopedRepository(session, ApprovalAction, tenant_id, scope=_REPOSITORY_BYPASS)
+
+
+def _cc_repository(
+    session: AsyncSession, tenant_id: UUID
+) -> TenantScopedRepository[ApprovalCcRecipient]:
+    return TenantScopedRepository(
+        session, ApprovalCcRecipient, tenant_id, scope=_REPOSITORY_BYPASS
+    )
+
+
+def _type_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[ApprovalType]:
+    return TenantScopedRepository(session, ApprovalType, tenant_id, scope=_REPOSITORY_BYPASS)
 
 
 def _request_view(request: ApprovalRequest, type_code: str) -> ApprovalRequestView:
@@ -151,6 +208,27 @@ def _step_view(step: ApprovalStep) -> ApprovalStepView:
         acted_by=step.acted_by,
         acted_at=step.acted_at,
         comment=step.comment,
+        reminded_at=step.reminded_at,
+        escalated_at=step.escalated_at,
+    )
+
+
+def _cc_view(recipient: ApprovalCcRecipient) -> ApprovalCcRecipientView:
+    return ApprovalCcRecipientView(
+        id=recipient.id,
+        user_id=recipient.user_id,
+        added_by=recipient.added_by,
+        created_at=recipient.created_at,
+    )
+
+
+def _type_config_view(approval_type: ApprovalType) -> ApprovalTypeConfigView:
+    return ApprovalTypeConfigView(
+        code=approval_type.code,
+        name=approval_type.name,
+        enabled=approval_type.enabled,
+        remind_after_hours=approval_type.remind_after_hours,
+        escalate_after_hours=approval_type.escalate_after_hours,
     )
 
 
@@ -173,9 +251,7 @@ async def ensure_type(
     INSERT 放在 SAVEPOINT 里，撞唯一约束时回滚到保存点后重查（外层事务不受污染）。
     """
 
-    repository: TenantScopedRepository[ApprovalType] = TenantScopedRepository(
-        session, ApprovalType, tenant_id, scope=_REPOSITORY_BYPASS
-    )
+    repository = _type_repository(session, tenant_id)
     stmt = repository.base_query().where(ApprovalType.code == code)
     existing = cast(
         ApprovalType | None, (await session.execute(stmt)).scalar_one_or_none()
@@ -187,6 +263,8 @@ async def ensure_type(
         code=code,
         name=_TYPE_NAMES.get(code, code),
         enabled=True,
+        remind_after_hours=DEFAULT_REMIND_AFTER_HOURS,
+        escalate_after_hours=DEFAULT_ESCALATE_AFTER_HOURS,
     )
     try:
         async with session.begin_nested():
@@ -281,15 +359,14 @@ async def submit_request(
     await request_repository.add(request)
     await session.flush()
 
-    await step_repository.add(
-        ApprovalStep(
-            tenant_id=tenant_id,
-            request_id=request.id,
-            step_no=1,
-            status="PENDING",
-            approver_id=approver_id,
-        )
+    step = ApprovalStep(
+        tenant_id=tenant_id,
+        request_id=request.id,
+        step_no=1,
+        status="PENDING",
+        approver_id=approver_id,
     )
+    await step_repository.add(step)
     await action_repository.add(
         ApprovalAction(
             tenant_id=tenant_id,
@@ -299,6 +376,13 @@ async def submit_request(
         )
     )
     await session.flush()
+    from app.approval import notify as approval_notify
+
+    await approval_notify.notify_submitted(
+        session,
+        tenant_id=tenant_id,
+        target=approval_notify.ApprovalTarget.from_request(request, step, approval_type.code),
+    )
     return _request_view(request, approval_type.code)
 
 
@@ -499,7 +583,18 @@ async def decide_request(
                 409,
             ) from exc
         raise
-    return _request_view(request, (await _type_code(session, tenant_id, request.type_id)))
+    type_code = await _type_code(session, tenant_id, request.type_id)
+    from app.approval import notify as approval_notify
+
+    cc_user_ids = await _cc_user_ids(session, tenant_id, request.id)
+    await approval_notify.notify_decided(
+        session,
+        tenant_id=tenant_id,
+        target=approval_notify.ApprovalTarget.from_request(request, step, type_code),
+        result=action,
+        cc_user_ids=cc_user_ids,
+    )
+    return _request_view(request, type_code)
 
 
 async def cancel_request(
@@ -540,7 +635,8 @@ async def cancel_request(
     step.acted_by = actor_id
     step.acted_at = now
 
-    await _action_repository(session, tenant_id).add(
+    action_repository = _action_repository(session, tenant_id)
+    await action_repository.add(
         ApprovalAction(
             tenant_id=tenant_id,
             request_id=request.id,
@@ -550,7 +646,17 @@ async def cancel_request(
         )
     )
     await session.flush()
-    return _request_view(request, (await _type_code(session, tenant_id, request.type_id)))
+    type_code = await _type_code(session, tenant_id, request.type_id)
+    from app.approval import notify as approval_notify
+
+    cc_user_ids = await _cc_user_ids(session, tenant_id, request.id)
+    await approval_notify.notify_cancelled(
+        session,
+        tenant_id=tenant_id,
+        target=approval_notify.ApprovalTarget.from_request(request, step, type_code),
+        cc_user_ids=cc_user_ids,
+    )
+    return _request_view(request, type_code)
 
 
 async def _type_code(session: AsyncSession, tenant_id: UUID, type_id: UUID) -> str:
@@ -569,6 +675,8 @@ async def list_todo(
     limit: int = 20,
     cursor: str | None = None,
     can_view_termination: bool = False,
+    type_code: str | None = None,
+    status: str | None = None,
 ) -> tuple[list[ApprovalRequestView], str | None]:
     """待办（created_at DESC, id DESC 游标分页）。
 
@@ -613,11 +721,20 @@ async def list_todo(
         )
         visibility_clauses.append(ApprovalRequest.type_id.not_in(termination_type_ids))
     visibility = and_(*visibility_clauses)
+    if status is not None:
+        raise ApprovalError("APPROVAL_FILTER_INVALID", "待办固定为 PENDING，不支持状态筛选", 422)
+    _validate_type_code_filter(type_code)
+    todo_extra: Any = and_(ApprovalRequest.status == "PENDING", visibility)
+    if type_code is not None:
+        todo_extra = and_(
+            todo_extra,
+            ApprovalRequest.type_id.in_(await _type_id_filter(session, tenant_id, type_code)),
+        )
     try:
         rows, next_cursor = await repository.list_cursor(
             limit=limit,
             cursor=cursor,
-            extra=and_(ApprovalRequest.status == "PENDING", visibility),
+            extra=todo_extra,
         )
     except ValueError as exc:
         raise ApprovalError("INVALID_CURSOR", "分页游标无效", 400) from exc
@@ -633,12 +750,17 @@ async def list_done(
     limit: int = 20,
     cursor: str | None = None,
     can_view_termination: bool = False,
+    type_code: str | None = None,
+    status: str | None = None,
 ) -> tuple[list[ApprovalRequestView], str | None]:
     """已办：与当前用户有过动作往来（提交/通过/驳回/撤销）的审批单。
 
-    ACCOUNT_TERMINATION 单仅对持 `school.approval.account_termination` 者返回（D4-A）。
+    ACCOUNT_TERMINATION 单仅对持 `school.approval.account_termination` 者返回（D4-A）；
+    可选按类型码与终态结果过滤（M5-APV-05）。
     """
 
+    _validate_type_code_filter(type_code)
+    _validate_status_filter(status)
     repository = _request_repository(session, tenant_id)
     action_repository = _action_repository(session, tenant_id)
     # 子查询同样走仓储 base_query（带租户谓词），避免裸 select 触发守卫。
@@ -650,12 +772,19 @@ async def list_done(
     done_extra: Any = ApprovalRequest.id.in_(acted_ids)
     if not can_view_termination:
         termination_type_ids = (
-            TenantScopedRepository(session, ApprovalType, tenant_id, scope=_REPOSITORY_BYPASS)
+            _type_repository(session, tenant_id)
             .base_query()
             .where(ApprovalType.code == APPROVAL_TYPE_ACCOUNT_TERMINATION)
             .with_only_columns(ApprovalType.id)
         )
         done_extra = and_(done_extra, ApprovalRequest.type_id.not_in(termination_type_ids))
+    if type_code is not None:
+        done_extra = and_(
+            done_extra,
+            ApprovalRequest.type_id.in_(await _type_id_filter(session, tenant_id, type_code)),
+        )
+    if status is not None:
+        done_extra = and_(done_extra, ApprovalRequest.status == status)
     try:
         rows, next_cursor = await repository.list_cursor(
             limit=limit, cursor=cursor, extra=done_extra
@@ -664,6 +793,390 @@ async def list_done(
         raise ApprovalError("INVALID_CURSOR", "分页游标无效", 400) from exc
     type_codes = await _type_codes_for(session, tenant_id, rows)
     return [_request_view(row, type_codes[row.type_id]) for row in rows], next_cursor
+
+
+async def list_cc(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    limit: int = 20,
+    cursor: str | None = None,
+    can_view_termination: bool = False,
+    type_code: str | None = None,
+    status: str | None = None,
+) -> tuple[list[ApprovalRequestView], str | None]:
+    """抄送我的审批单（与当前用户被抄送记录关联；可选类型/终态过滤）。"""
+
+    _validate_type_code_filter(type_code)
+    _validate_status_filter(status)
+    repository = _request_repository(session, tenant_id)
+    cc_ids = (
+        _cc_repository(session, tenant_id)
+        .base_query()
+        .where(ApprovalCcRecipient.user_id == actor_id)
+        .with_only_columns(ApprovalCcRecipient.request_id)
+    )
+    cc_extra: Any = ApprovalRequest.id.in_(cc_ids)
+    if not can_view_termination:
+        termination_type_ids = (
+            _type_repository(session, tenant_id)
+            .base_query()
+            .where(ApprovalType.code == APPROVAL_TYPE_ACCOUNT_TERMINATION)
+            .with_only_columns(ApprovalType.id)
+        )
+        cc_extra = and_(cc_extra, ApprovalRequest.type_id.not_in(termination_type_ids))
+    if type_code is not None:
+        cc_extra = and_(
+            cc_extra,
+            ApprovalRequest.type_id.in_(await _type_id_filter(session, tenant_id, type_code)),
+        )
+    if status is not None:
+        cc_extra = and_(cc_extra, ApprovalRequest.status == status)
+    try:
+        rows, next_cursor = await repository.list_cursor(
+            limit=limit, cursor=cursor, extra=cc_extra
+        )
+    except ValueError as exc:
+        raise ApprovalError("INVALID_CURSOR", "分页游标无效", 400) from exc
+    type_codes = await _type_codes_for(session, tenant_id, rows)
+    return [_request_view(row, type_codes[row.type_id]) for row in rows], next_cursor
+
+
+def _validate_type_code_filter(type_code: str | None) -> None:
+    if type_code is not None and type_code not in SUPPORTED_APPROVAL_TYPES:
+        raise ApprovalError(
+            "APPROVAL_FILTER_INVALID", "审批类型筛选值不合法", 422
+        )
+
+
+def _validate_status_filter(status: str | None) -> None:
+    if status is not None and status not in DONE_STATUS_FILTERS:
+        raise ApprovalError(
+            "APPROVAL_FILTER_INVALID", "审批状态筛选值不合法", 422
+        )
+
+
+async def _type_id_filter(session: AsyncSession, tenant_id: UUID, type_code: str) -> list[UUID]:
+    type_id = (
+        await session.execute(
+            _type_repository(session, tenant_id)
+            .base_query()
+            .where(ApprovalType.code == type_code)
+            .with_only_columns(ApprovalType.id)
+        )
+    ).scalar_one_or_none()
+    return [type_id] if type_id is not None else []
+
+
+def _user_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[User]:
+    return TenantScopedRepository(
+        session, User, tenant_id, scope=_REPOSITORY_BYPASS, owner_attr="id"
+    )
+
+
+async def _cc_recipients(
+    session: AsyncSession, tenant_id: UUID, request_id: UUID
+) -> list[ApprovalCcRecipient]:
+    rows = (
+        await session.execute(
+            _cc_repository(session, tenant_id)
+            .base_query()
+            .where(ApprovalCcRecipient.request_id == request_id)
+            .order_by(ApprovalCcRecipient.created_at.asc(), ApprovalCcRecipient.id.asc())
+        )
+    ).scalars().all()
+    return list(rows)
+
+
+async def _cc_user_ids(session: AsyncSession, tenant_id: UUID, request_id: UUID) -> list[UUID]:
+    return [row.user_id for row in await _cc_recipients(session, tenant_id, request_id)]
+
+
+async def list_approval_cc_recipients(
+    session: AsyncSession, *, tenant_id: UUID, request_id: UUID
+) -> list[ApprovalCcRecipientView]:
+    """列出某审批单抄送人（调用方保证可见性）。"""
+
+    return [_cc_view(row) for row in await _cc_recipients(session, tenant_id, request_id)]
+
+
+async def replace_cc_recipients(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    request_id: UUID,
+    actor_id: UUID,
+    user_ids: list[UUID],
+    actor_permissions: frozenset[str],
+) -> list[ApprovalCcRecipientView]:
+    """整体替换审批单抄送人（M5-APV-05 D2）：仅 PENDING；提交人或该类型审批人可改（LEAVE 须为本单指定审批人）。"""
+
+    request = await _locked_request(session, tenant_id, request_id)
+    if request is None:
+        raise ApprovalError("APPROVAL_NOT_FOUND", "审批单不存在", 404)
+    if request.status != "PENDING":
+        raise ApprovalError(
+            "APPROVAL_ALREADY_DECIDED",
+            "该审批单已有最终结论，不能设置抄送",
+            409,
+            extra={"status": request.status, "result": request.result},
+        )
+    type_code = await _type_code(session, tenant_id, request.type_id)
+    allowed = actor_id == request.submitter_id
+    if not allowed:
+        if type_code == APPROVAL_TYPE_LEAVE:
+            # LEAVE 单按人指派审批：只有持请假审批权限且为本单指定审批人的教师可改抄送，
+            # 不能仅凭类型权限让同租其他教师把自己加入抄送后读取请假内容。
+            step_rows = (
+                await session.execute(
+                    _step_repository(session, tenant_id)
+                    .base_query()
+                    .where(ApprovalStep.request_id == request_id)
+                )
+            ).scalars().all()
+            assigned = any(step.approver_id == actor_id for step in step_rows)
+            allowed = bool("school.approval.leave" in actor_permissions and assigned)
+        else:
+            allowed = bool(
+                actor_permissions.intersection({TYPE_DECIDE_PERMISSIONS.get(type_code, "")})
+            )
+    if not allowed:
+        raise ApprovalError(
+            "APPROVAL_CC_FORBIDDEN", "仅提交人或该类型审批人可设置抄送", 403
+        )
+    unique_ids = sorted(set(user_ids), key=str)
+    if len(unique_ids) > MAX_CC_RECIPIENTS:
+        raise ApprovalError(
+            "APPROVAL_CC_LIMIT_EXCEEDED",
+            f"每张审批单最多设置 {MAX_CC_RECIPIENTS} 个抄送人",
+            422,
+        )
+    from app.approval import notify as approval_notify
+
+    todo_permission_ids = set(
+        await approval_notify.active_user_ids_with_permission(
+            session, tenant_id, "school.approval.todo"
+        )
+    )
+    termination_permission_ids: set[UUID] | None = None
+    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION:
+        termination_permission_ids = set(
+            await approval_notify.active_user_ids_with_permission(
+                session, tenant_id, "school.approval.account_termination"
+            )
+        )
+    user_repo = _user_repository(session, tenant_id)
+    for user_id in unique_ids:
+        if user_id == request.submitter_id:
+            raise ApprovalError(
+                "APPROVAL_CC_RECIPIENT_INVALID", "不能把提交人加为抄送人", 422
+            )
+        recipient = await user_repo.get(user_id)
+        if recipient is None or recipient.status != "active":
+            raise ApprovalError(
+                "APPROVAL_CC_RECIPIENT_INVALID", "抄送人必须是本校启用中的账号", 422
+            )
+        if user_id not in todo_permission_ids:
+            raise ApprovalError(
+                "APPROVAL_CC_RECIPIENT_INVALID",
+                "抄送人须持审批中心访问权限（school.approval.todo）",
+                422,
+            )
+        if termination_permission_ids is not None and user_id not in termination_permission_ids:
+            raise ApprovalError(
+                "APPROVAL_CC_RECIPIENT_INVALID",
+                "账号删除/撤权审批的抄送人必须持对应审批权限",
+                422,
+            )
+    cc_repo = _cc_repository(session, tenant_id)
+    existing_rows = await _cc_recipients(session, tenant_id, request_id)
+    existing_by_user = {row.user_id: row for row in existing_rows}
+    new_set = set(unique_ids)
+    removed_ids: list[UUID] = []
+    for user_id, row in existing_by_user.items():
+        if user_id not in new_set:
+            await cc_repo.delete(row)
+            removed_ids.append(user_id)
+    added_rows: list[ApprovalCcRecipient] = []
+    for user_id in unique_ids:
+        if user_id not in existing_by_user:
+            row = ApprovalCcRecipient(
+                tenant_id=tenant_id,
+                request_id=request_id,
+                user_id=user_id,
+                added_by=actor_id,
+            )
+            await cc_repo.add(row)
+            added_rows.append(row)
+    await session.flush()
+    await approval_notify.notify_cc_added(
+        session,
+        tenant_id=tenant_id,
+        target=approval_notify.ApprovalTarget.from_request(request, None, type_code),
+        added_rows=added_rows,
+    )
+    await append_audit(
+        session,
+        action="school.approval.cc.updated",
+        resource_type="approval_request",
+        resource_id=str(request_id),
+        actor_realm="tenant",
+        actor_id=actor_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata={
+            "approval_request_id": str(request_id),
+            "type_code": type_code,
+            "added_user_ids": [str(row.user_id) for row in added_rows],
+            "removed_user_ids": [str(uid) for uid in sorted(removed_ids, key=str)],
+            "total_recipients": len(unique_ids),
+        },
+    )
+    return [_cc_view(row) for row in await _cc_recipients(session, tenant_id, request_id)]
+
+
+async def list_approval_type_configs(
+    session: AsyncSession, *, tenant_id: UUID
+) -> list[ApprovalTypeConfigView]:
+    """列出三类审批超时配置（未落库类型按默认值合成展示，不写库）。"""
+
+    rows = (
+        await session.execute(_type_repository(session, tenant_id).base_query())
+    ).scalars().all()
+    by_code = {row.code: row for row in rows}
+    result: list[ApprovalTypeConfigView] = []
+    for code in SUPPORTED_APPROVAL_TYPES:
+        row = by_code.get(code)
+        if row is not None:
+            result.append(_type_config_view(row))
+        else:
+            result.append(
+                ApprovalTypeConfigView(
+                    code=code,
+                    name=_TYPE_NAMES[code],
+                    enabled=True,
+                    remind_after_hours=DEFAULT_REMIND_AFTER_HOURS,
+                    escalate_after_hours=DEFAULT_ESCALATE_AFTER_HOURS,
+                )
+            )
+    return result
+
+
+async def update_approval_type_config(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    code: str,
+    remind_after_hours: int,
+    escalate_after_hours: int,
+    reason: str,
+    actor_id: UUID,
+) -> ApprovalTypeConfigView:
+    """更新某类型审批超时阈值（仅校方超管权限入口；理由必填并写审计）。"""
+
+    if code not in SUPPORTED_APPROVAL_TYPES:
+        raise ApprovalError("APPROVAL_TYPE_NOT_FOUND", "审批类型不存在", 404)
+    if (
+        isinstance(remind_after_hours, bool)
+        or isinstance(escalate_after_hours, bool)
+        or not MIN_TIMEOUT_HOURS <= remind_after_hours <= MAX_TIMEOUT_HOURS
+        or not MIN_TIMEOUT_HOURS <= escalate_after_hours <= MAX_TIMEOUT_HOURS
+        or escalate_after_hours <= remind_after_hours
+    ):
+        raise ApprovalError(
+            "APPROVAL_TIMEOUT_CONFIG_INVALID",
+            f"超时阈值须为 {MIN_TIMEOUT_HOURS}–{MAX_TIMEOUT_HOURS} 小时且升级阈值大于提醒阈值",
+            422,
+        )
+    cleaned_reason = reason.strip() if reason else ""
+    if not cleaned_reason or len(cleaned_reason) > CONFIG_REASON_MAX_LENGTH:
+        raise ApprovalError(
+            "APPROVAL_CONFIG_REASON_INVALID",
+            f"修改审批超时配置必须填写 1–{CONFIG_REASON_MAX_LENGTH} 字理由",
+            422,
+        )
+    await ensure_type(session, tenant_id=tenant_id, code=code)
+    # 行锁串行化并发配置修改：保证后写者的 before 基于先写者提交后的值，审计链连贯。
+    approval_type = (
+        await session.execute(
+            _type_repository(session, tenant_id)
+            .base_query()
+            .where(ApprovalType.code == code)
+            .with_for_update()
+        )
+    ).scalar_one()
+    before = {
+        "remind_after_hours": approval_type.remind_after_hours,
+        "escalate_after_hours": approval_type.escalate_after_hours,
+    }
+    approval_type.remind_after_hours = remind_after_hours
+    approval_type.escalate_after_hours = escalate_after_hours
+    await session.flush()
+    await append_audit(
+        session,
+        action="school.approval.type.updated",
+        resource_type="approval_type",
+        resource_id=code,
+        actor_realm="tenant",
+        actor_id=actor_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata={
+            "type_code": code,
+            "before": before,
+            "after": {
+                "remind_after_hours": remind_after_hours,
+                "escalate_after_hours": escalate_after_hours,
+            },
+            "reason": cleaned_reason,
+        },
+    )
+    return _type_config_view(approval_type)
+
+
+async def record_approval_admin_denied(
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    request_id: str | None,
+    code: str,
+    action: str,
+    resource_type: str,
+    resource_id: str,
+    audit_action: str,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """独立事务写抄送/配置等审批管理拒绝审计（仅 id/码/动作，不落敏感文本）。"""
+
+    flushed = False
+    try:
+        async with db_session(tenant_id=tenant_id) as session:
+            payload: dict[str, Any] = {"code": code, "action": action}
+            if metadata:
+                payload.update(metadata)
+            await append_audit(
+                session,
+                action=audit_action,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                actor_realm="tenant",
+                actor_id=actor_id,
+                tenant_id=tenant_id,
+                result="denied",
+                metadata=payload,
+                request_id=request_id,
+            )
+            flushed = True
+    except Exception as exc:  # 审计故障不得放行或阻断业务拒绝
+        if flushed:
+            record_audit_write_failure(audit_action)
+        logger.warning(
+            "审批管理拒绝审计写入失败：%s.%s",
+            type(exc).__module__,
+            type(exc).__name__,
+            extra={"approval_request_id": resource_id},
+        )
 
 
 async def _type_codes_for(
@@ -718,28 +1231,6 @@ async def get_request_detail(
         return None
     type_code = await _type_code(session, tenant_id, request.type_id)
     step_repository = _step_repository(session, tenant_id)
-    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION and not can_view_termination:
-        return None
-    if type_code == APPROVAL_TYPE_LEAVE:
-        if viewer_id is None:
-            return None
-        assigned = (
-            await session.execute(
-                step_repository.base_query().where(
-                    ApprovalStep.request_id == request_id,
-                    or_(
-                        and_(
-                            ApprovalStep.step_no == request.current_step,
-                            ApprovalStep.approver_id == viewer_id,
-                        ),
-                        ApprovalStep.acted_by == viewer_id,
-                    ),
-                )
-            )
-        ).scalars().first()
-        if assigned is None:
-            return None
-    action_repository = _action_repository(session, tenant_id)
     steps = (
         (
             await session.execute(
@@ -751,6 +1242,24 @@ async def get_request_detail(
         .scalars()
         .all()
     )
+    cc_rows = await _cc_recipients(session, tenant_id, request_id)
+    is_cc = viewer_id is not None and any(row.user_id == viewer_id for row in cc_rows)
+    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION and not can_view_termination:
+        return None
+    if type_code == APPROVAL_TYPE_LEAVE:
+        if viewer_id is None:
+            return None
+        assigned = any(
+            (
+                step.step_no == request.current_step
+                and step.approver_id == viewer_id
+            )
+            or step.acted_by == viewer_id
+            for step in steps
+        )
+        if not assigned and not is_cc:
+            return None
+    action_repository = _action_repository(session, tenant_id)
     actions = (
         (
             await session.execute(
@@ -766,4 +1275,5 @@ async def get_request_detail(
         request=_request_view(request, type_code),
         steps=tuple(_step_view(step) for step in steps),
         actions=tuple(_action_view(action) for action in actions),
+        cc_recipients=tuple(_cc_view(row) for row in cc_rows),
     )
