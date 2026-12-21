@@ -8,7 +8,7 @@
  * - 驳回理由前端先拦（strip 非空 + ≤500 码点），通过是一次确认（动作终态不可撤）；
  * - 409 `APPROVAL_ALREADY_DECIDED` 说明别人已处理：提示后重读详情，不让用户对着旧状态操作。
  */
-import type { ApprovalDetailView } from "@campus-elf/api-client";
+import type { ApprovalCcCandidateView, ApprovalDetailView } from "@campus-elf/api-client";
 import { ApiError, toUserMessage } from "@campus-elf/api-client";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
@@ -26,6 +26,7 @@ import {
   decideGate,
   leaveSnapshot,
   rejectSuccessText,
+  userDisplayName,
 } from "../approval-logic";
 
 const props = defineProps<{
@@ -50,7 +51,18 @@ const rejectReason = ref("");
 const deciding = ref(false);
 const cancelling = ref(false);
 
+const ccDialogVisible = ref(false);
+const ccSelectedIds = ref<string[]>([]);
+const ccOptions = ref<ApprovalCcCandidateView[]>([]);
+const ccCandidatesLoading = ref(false);
+const ccCandidatesHasMore = ref(false);
+const ccSaving = ref(false);
+const ccNameCache = new Map<string, string | null>();
+let ccSearchSeq = 0;
+let ccSearchTimer: ReturnType<typeof setTimeout> | null = null;
+
 const request = computed(() => detail.value?.request ?? null);
+const ccRecipients = computed(() => detail.value?.cc_recipients ?? []);
 const gates = computed(() => {
   const current = request.value;
   return {
@@ -103,6 +115,9 @@ async function loadDetail(requestId: string, generation: number): Promise<void> 
     if (generation !== loadGeneration) return;
     detail.value = fresh;
     rejectReason.value = "";
+    for (const recipient of fresh.cc_recipients) {
+      ccNameCache.set(recipient.user_id, recipient.display_name);
+    }
   } catch (error) {
     if (generation !== loadGeneration) return;
     detail.value = null;
@@ -126,11 +141,126 @@ watch(
     detail.value = null;
     rejectReason.value = "";
     loading.value = false;
+    ccDialogVisible.value = false;
+    ccSelectedIds.value = [];
+    ccOptions.value = [];
+    ccCandidatesHasMore.value = false;
+    ccSearchSeq += 1;
+    if (ccSearchTimer) {
+      clearTimeout(ccSearchTimer);
+      ccSearchTimer = null;
+    }
     if (!open || id === null) return;
     void loadDetail(id, generation);
   },
   { immediate: true },
 );
+
+function optionFor(id: string): ApprovalCcCandidateView {
+  return { id, display_name: ccNameCache.get(id) ?? null };
+}
+
+function mergeSelectedOptions(results: ApprovalCcCandidateView[]): void {
+  const resultIds = new Set(results.map((item) => item.id));
+  for (const item of results) ccNameCache.set(item.id, item.display_name);
+  const selectedOnly = ccSelectedIds.value
+    .filter((id) => !resultIds.has(id))
+    .map((id) => optionFor(id));
+  ccOptions.value = [...selectedOnly, ...results];
+}
+
+function openCcDialog(): void {
+  if (!detail.value?.can_edit_cc || !request.value) return;
+  for (const recipient of detail.value.cc_recipients) {
+    ccNameCache.set(recipient.user_id, recipient.display_name);
+  }
+  ccSelectedIds.value = detail.value.cc_recipients.map((item) => item.user_id);
+  ccOptions.value = ccSelectedIds.value.map((id) => optionFor(id));
+  ccCandidatesHasMore.value = false;
+  ccDialogVisible.value = true;
+  void searchCcCandidates("");
+}
+
+async function searchCcCandidates(query: string): Promise<void> {
+  const id = props.requestId;
+  if (!id) return;
+  const seq = ++ccSearchSeq;
+  ccCandidatesLoading.value = true;
+  try {
+    const q = query.trim();
+    const data = await approvalsApi.listCcCandidates(id, {
+      q: q || undefined,
+      limit: 20,
+    });
+    if (seq !== ccSearchSeq) return;
+    ccCandidatesHasMore.value = data.has_more;
+    mergeSelectedOptions(data.items);
+  } catch (error) {
+    if (seq !== ccSearchSeq) return;
+    reportError(error, "抄送候选人搜索失败");
+  } finally {
+    if (seq === ccSearchSeq) ccCandidatesLoading.value = false;
+  }
+}
+
+function onCcSearch(query: string): void {
+  if (ccSearchTimer) clearTimeout(ccSearchTimer);
+  ccSearchTimer = setTimeout(() => {
+    ccSearchTimer = null;
+    void searchCcCandidates(query);
+  }, 250);
+}
+
+async function onSaveCc(): Promise<void> {
+  const current = request.value;
+  if (!current) return;
+  if (ccSelectedIds.value.length > 20) {
+    ElMessage.warning("最多设置 20 位抄送人");
+    return;
+  }
+  ccSaving.value = true;
+  try {
+    const result = await approvalsApi.replaceCc(current.id, ccSelectedIds.value);
+    if (detail.value) {
+      detail.value = {
+        ...detail.value,
+        cc_recipients: result.recipients,
+      };
+    }
+    for (const recipient of result.recipients) {
+      ccNameCache.set(recipient.user_id, recipient.display_name);
+    }
+    ccDialogVisible.value = false;
+    ElMessage.success("已更新抄送人");
+    emit("changed");
+    await reload();
+  } catch (error) {
+    await handleCcError(error);
+  } finally {
+    ccSaving.value = false;
+  }
+}
+
+async function handleCcError(error: unknown): Promise<void> {
+  if (error instanceof ApiError && error.status === 409) {
+    ElMessage.warning(toUserMessage(error, "审批单状态已变化，已刷新为最新状态"));
+    ccDialogVisible.value = false;
+    emit("changed");
+    await reload();
+    return;
+  }
+  if (error instanceof ApiError && error.status === 422) {
+    ElMessage.error(toUserMessage(error, "抄送人设置不合法"));
+    await reload();
+    return;
+  }
+  if (error instanceof ApiError && error.status === 403) {
+    await reload();
+    if (!detail.value?.can_edit_cc) ccDialogVisible.value = false;
+    return;
+  }
+  reportError(error, "保存抄送失败");
+}
 
 /** 终态后重读详情：状态、步骤与动作留痕都以服务端为准。 */
 async function reload(): Promise<void> {
@@ -358,12 +488,33 @@ function stepStatusMeta(status: string) {
 
         <section class="section" data-testid="approval-steps">
           <h3>审批步骤</h3>
-          <p v-for="step in detail?.steps ?? []" :key="step.id" class="step-row">
-            第 {{ step.step_no }} 步 · {{ stepStatusMeta(step.status).label }}
-            <template v-if="step.acted_by"> · {{ actorLabel(step.acted_by) }}</template>
-            <template v-if="step.acted_at"> · {{ formatDateTime(step.acted_at) }}</template>
-            <template v-if="step.comment"> · 理由：{{ step.comment }}</template>
-          </p>
+          <p class="gate-hint" data-testid="approval-timeout-hint">超时仅提醒/升级，不会自动过期</p>
+          <div v-for="step in detail?.steps ?? []" :key="step.id" class="step-block">
+            <p class="step-row">
+              第 {{ step.step_no }} 步 · {{ stepStatusMeta(step.status).label }}
+              <template v-if="step.acted_by"> · {{ actorLabel(step.acted_by) }}</template>
+              <template v-if="step.acted_at"> · {{ formatDateTime(step.acted_at) }}</template>
+              <template v-if="step.comment"> · 理由：{{ step.comment }}</template>
+            </p>
+            <div v-if="step.reminded_at || step.escalated_at" class="timeout-tags">
+              <el-tag
+                v-if="step.reminded_at"
+                size="small"
+                type="warning"
+                data-testid="approval-step-reminded"
+              >
+                已催办 {{ formatDateTime(step.reminded_at) }}
+              </el-tag>
+              <el-tag
+                v-if="step.escalated_at"
+                size="small"
+                type="danger"
+                data-testid="approval-step-escalated"
+              >
+                已升级 {{ formatDateTime(step.escalated_at) }}
+              </el-tag>
+            </div>
+          </div>
         </section>
 
         <section class="section" data-testid="approval-actions">
@@ -373,6 +524,31 @@ function stepStatusMeta(status: string) {
             {{ formatDateTime(action.created_at) }}
             <template v-if="action.reason"> · 理由：{{ action.reason }}</template>
           </p>
+        </section>
+
+        <section class="section" data-testid="approval-cc">
+          <div class="section-head">
+            <h3>抄送人</h3>
+            <el-button
+              v-if="detail?.can_edit_cc"
+              size="small"
+              data-testid="approval-cc-edit"
+              @click="openCcDialog"
+            >
+              编辑抄送
+            </el-button>
+          </div>
+          <template v-if="ccRecipients.length > 0">
+            <p
+              v-for="recipient in ccRecipients"
+              :key="recipient.id"
+              class="step-row"
+              data-testid="approval-cc-item"
+            >
+              {{ userDisplayName(recipient.display_name, recipient.user_id) }}
+            </p>
+          </template>
+          <p v-else class="muted" data-testid="approval-cc-empty">暂无抄送人</p>
         </section>
 
         <section
@@ -444,6 +620,52 @@ function stepStatusMeta(status: string) {
       </template>
     </div>
   </el-drawer>
+
+  <el-dialog
+    v-model="ccDialogVisible"
+    title="编辑抄送"
+    width="520px"
+    data-testid="approval-cc-dialog"
+  >
+    <div class="cc-dialog-body">
+      <p class="gate-hint">按姓名搜索并选择抄送人，最多 20 人；不选人保存可清空抄送。</p>
+      <el-select
+        v-model="ccSelectedIds"
+        multiple
+        filterable
+        remote
+        :remote-method="onCcSearch"
+        :loading="ccCandidatesLoading"
+        :multiple-limit="20"
+        collapse-tags
+        collapse-tags-tooltip
+        placeholder="输入姓名搜索"
+        class="cc-select"
+        data-testid="approval-cc-select"
+      >
+        <el-option
+          v-for="option in ccOptions"
+          :key="option.id"
+          :label="userDisplayName(option.display_name, option.id)"
+          :value="option.id"
+        />
+      </el-select>
+      <p v-if="ccCandidatesHasMore" class="gate-hint" data-testid="approval-cc-has-more">
+        候选结果较多，请输入姓名缩小范围
+      </p>
+    </div>
+    <template #footer>
+      <el-button data-testid="approval-cc-cancel" @click="ccDialogVisible = false">取消</el-button>
+      <el-button
+        type="primary"
+        :loading="ccSaving"
+        data-testid="approval-cc-save"
+        @click="onSaveCc"
+      >
+        保存
+      </el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -471,6 +693,30 @@ function stepStatusMeta(status: string) {
 .section h3 {
   margin: 0;
   font-size: 14px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.step-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.timeout-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cc-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cc-select {
+  width: 100%;
 }
 .step-row {
   margin: 0;

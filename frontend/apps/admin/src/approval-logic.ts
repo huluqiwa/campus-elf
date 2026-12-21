@@ -6,16 +6,20 @@
  */
 
 import { ApiError } from "@campus-elf/api-client";
-import type { ApprovalRequestView } from "@campus-elf/api-client";
+import type { ApprovalListQuery, ApprovalRequestView } from "@campus-elf/api-client";
 
 import { codePointLength } from "./logic";
 
 /** 审批中心页面的入口码（`AdminLayout` 菜单与路由 `meta.permission` 同源）。 */
 export const APPROVAL_TODO_CODE = "school.approval.todo";
+/** 审批超时配置页入口/接口权限码。 */
+export const APPROVAL_CONFIG_CODE = "school.approval.config";
 /** 通过/驳回的权限码（后端 KB 审批类型）。 */
 export const KB_APPROVAL_CODE = "school.kb.approval";
 /** 请假审批类型的通过/驳回权限码（后端 LEAVE 类型）。 */
 export const LEAVE_APPROVAL_CODE = "school.approval.leave";
+/** 账号删除/撤权审批类型权限码（本页仅用于展示/筛选，决定按钮另点 TD-567）。 */
+export const ACCOUNT_TERMINATION_APPROVAL_CODE = "school.approval.account_termination";
 /** 提交审批与撤销自助路径的权限码（后端 `UploaderDep`）。 */
 export const KB_UPLOAD_CODE = "school.kb.upload";
 /** 创建构建的权限码（后端 `BuilderDep`）。 */
@@ -23,6 +27,11 @@ export const KB_BUILD_CODE = "school.kb.build";
 
 /** 驳回理由长度上限，与后端 `KbApprovalDecidePayload` 的 `max_length=500` 同界。 */
 export const APPROVAL_REASON_MAX_LENGTH = 500;
+/** 超时阈值边界（与后端 `MIN_TIMEOUT_HOURS` / `MAX_TIMEOUT_HOURS` 同界）。 */
+export const TIMEOUT_MIN_HOURS = 1;
+export const TIMEOUT_MAX_HOURS = 720;
+/** 配置修改理由上限（与后端 `CONFIG_REASON_MAX_LENGTH` 同界）。 */
+export const CONFIG_REASON_MAX_LENGTH = 200;
 
 /** 本页能决定与展示的审批类型（与后端动态分发同口径）。 */
 export const SUPPORTED_TYPE_CODES: readonly string[] = ["KB_DOCUMENT", "LEAVE"];
@@ -66,10 +75,127 @@ export function actionLabel(action: string): string {
 const TYPE_LABELS: Record<string, string> = {
   KB_DOCUMENT: "知识库文档",
   LEAVE: "请假申请",
+  ACCOUNT_TERMINATION: "账号删除/撤权",
 };
 
 export function approvalTypeLabel(typeCode: string): string {
   return TYPE_LABELS[typeCode] ?? `未知类型（${typeCode}）`;
+}
+
+export type ApprovalTabKey = "todo" | "done" | "cc";
+
+export interface ApprovalFilterOption {
+  value: string;
+  label: string;
+}
+
+/** 类型筛选选项：空串 = 全部。 */
+export const APPROVAL_TYPE_FILTER_OPTIONS: readonly ApprovalFilterOption[] = [
+  { value: "", label: "全部类型" },
+  { value: "KB_DOCUMENT", label: "知识库文档" },
+  { value: "LEAVE", label: "请假申请" },
+  { value: "ACCOUNT_TERMINATION", label: "账号删除/撤权" },
+];
+
+/** 状态筛选选项：仅已办/抄送可用的三个终态（待办恒为 PENDING，后端传 status 会 422）。 */
+export const APPROVAL_STATUS_FILTER_OPTIONS: readonly ApprovalFilterOption[] = [
+  { value: "", label: "全部状态" },
+  { value: "APPROVED", label: "已通过" },
+  { value: "REJECTED", label: "已驳回" },
+  { value: "CANCELLED", label: "已撤销" },
+];
+
+/** 生成列表查询参数：过滤空串；待办页签不透传 status。 */
+export function approvalListQuery(
+  tab: ApprovalTabKey,
+  filters: { typeCode?: string; status?: string },
+  limit: number,
+  cursor?: string | null,
+): ApprovalListQuery {
+  const query: ApprovalListQuery = { limit };
+  if (cursor) query.cursor = cursor;
+  const typeCode = filters.typeCode?.trim();
+  if (typeCode) query.type_code = typeCode;
+  const status = tab === "todo" ? "" : filters.status?.trim();
+  if (status) query.status = status;
+  return query;
+}
+
+/** 展示名回退：后端 display_name 可空（孤儿/匿名化账号），用短 ID 兜底。 */
+export function shortUserId(userId: string): string {
+  return userId.length > 6 ? userId.slice(-6) : userId;
+}
+
+export function userDisplayName(displayName: string | null | undefined, userId: string): string {
+  const trimmed = displayName?.trim();
+  return trimmed ? trimmed : `用户 ${shortUserId(userId)}`;
+}
+
+export interface TimeoutConfigInput {
+  remind_after_hours: number | null | undefined;
+  escalate_after_hours: number | null | undefined;
+  reason: string;
+}
+
+export interface TimeoutConfigErrors {
+  remind_after_hours?: string;
+  escalate_after_hours?: string;
+  reason?: string;
+}
+
+function timeoutHoursError(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || !Number.isInteger(value)) {
+    return "请输入 1–720 的整数小时";
+  }
+  if (value < TIMEOUT_MIN_HOURS || value > TIMEOUT_MAX_HOURS) {
+    return `小时数需在 ${TIMEOUT_MIN_HOURS}–${TIMEOUT_MAX_HOURS} 之间`;
+  }
+  return null;
+}
+
+/** 超时配置表单校验：返回字段级错误；空对象表示通过。 */
+export function approvalTimeoutConfigErrors(input: TimeoutConfigInput): TimeoutConfigErrors {
+  const errors: TimeoutConfigErrors = {};
+  const remindError = timeoutHoursError(input.remind_after_hours);
+  if (remindError) errors.remind_after_hours = remindError;
+  const escalateError = timeoutHoursError(input.escalate_after_hours);
+  if (escalateError) errors.escalate_after_hours = escalateError;
+  if (
+    !remindError &&
+    !escalateError &&
+    (input.escalate_after_hours as number) <= (input.remind_after_hours as number)
+  ) {
+    errors.escalate_after_hours = "升级时间必须晚于提醒时间";
+  }
+  const reason = input.reason.trim();
+  if (!reason) {
+    errors.reason = "请填写修改理由";
+  } else if (codePointLength(reason) > CONFIG_REASON_MAX_LENGTH) {
+    errors.reason = `修改理由不能超过 ${CONFIG_REASON_MAX_LENGTH} 个字`;
+  }
+  return errors;
+}
+
+/** 超时配置保存错误：服务端 message 为主，错误码/状态码兜底。 */
+export function approvalConfigErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const detail = error.detail;
+    if (typeof detail === "string" && detail.trim()) return detail;
+    if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+      const message = (detail as { message?: unknown }).message;
+      if (typeof message === "string" && message.trim()) return message;
+    }
+    const code = approvalErrorCode(error);
+    if (code === "APPROVAL_TIMEOUT_CONFIG_INVALID") {
+      return "提醒/升级小时数不合法：需为 1–720 的整数，且升级时间必须晚于提醒时间";
+    }
+    if (code === "APPROVAL_CONFIG_REASON_INVALID") {
+      return "修改理由必填，且不能超过 200 个字";
+    }
+    if (error.status === 403) return "缺少「审批超时配置」权限，无法修改";
+    if (error.message && !/^请求失败（\d+）$/.test(error.message)) return error.message;
+  }
+  return fallback;
 }
 
 /**

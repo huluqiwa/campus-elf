@@ -62,10 +62,14 @@ async def test_bs_m5_apv05_leave_cc_timeout_notifications_end_to_end(env: LeaveE
     await _seed_extras(env)
     cc_user_id = await _user_id(APV_CC)
     super_id = await _user_id(APV_SUPER)
+    await execute(
+        "update users set display_name = '抄送人甲' where id = :uid", uid=cc_user_id
+    )
     async with make_client() as client:
         student = await login(client, STUDENT)
         head = await login(client, HEAD_TEACHER)
         cc_user = await login(client, APV_CC)
+        super_user = await login(client, APV_SUPER)
 
         # 提交：审批人收到 APPROVAL_TODO；请假单与审批单都是 PENDING
         request_id = await _submit_leave(client, student, env, "bs-approve")
@@ -123,12 +127,34 @@ async def test_bs_m5_apv05_leave_cc_timeout_notifications_end_to_end(env: LeaveE
         assert remind_step["escalated_at"] is None
 
         # 审批人设置抄送 → 抄送人收到 APPROVAL_CC_ADDED
+        candidates = await client.get(
+            f"/api/v1/school/approvals/{request_id}/cc-candidates",
+            headers=head,
+            params={"q": "抄送人甲"},
+        )
+        assert candidates.status_code == 200, candidates.text
+        assert candidates.json() == {
+            "items": [{"id": str(cc_user_id), "display_name": "抄送人甲"}],
+            "has_more": False,
+        }
+        before_cc_detail = await client.get(
+            f"/api/v1/school/approvals/{request_id}", headers=head
+        )
+        assert before_cc_detail.status_code == 200
+        assert before_cc_detail.json()["can_edit_cc"] is True
         put_cc = await client.put(
             f"/api/v1/school/approvals/{request_id}/cc",
             headers=head,
             json={"user_ids": [str(cc_user_id)]},
         )
         assert put_cc.status_code == 200, put_cc.text
+        assert put_cc.json()["recipients"][0]["display_name"] == "抄送人甲"
+        cc_before_decision = await client.get(
+            f"/api/v1/school/approvals/{request_id}", headers=cc_user
+        )
+        assert cc_before_decision.status_code == 200
+        assert cc_before_decision.json()["can_edit_cc"] is False
+        assert cc_before_decision.json()["cc_recipients"][0]["display_name"] == "抄送人甲"
         assert len(
             await _messages(template_code="APPROVAL_CC_ADDED", receiver_id=cc_user_id)
         ) == 1
@@ -203,8 +229,15 @@ async def test_bs_m5_apv05_leave_cc_timeout_notifications_end_to_end(env: LeaveE
         )
         assert detail.status_code == 200
         assert [r["user_id"] for r in detail.json()["cc_recipients"]] == [str(cc_user_id)]
+        assert detail.json()["cc_recipients"][0]["display_name"] == "抄送人甲"
+        assert detail.json()["can_edit_cc"] is False
         assert detail.json()["steps"][0]["reminded_at"] is not None
         assert detail.json()["steps"][0]["escalated_at"] is not None
+        decided_candidates = await client.get(
+            f"/api/v1/school/approvals/{request_id}/cc-candidates", headers=head
+        )
+        assert decided_candidates.status_code == 409
+        assert decided_candidates.json()["detail"]["code"] == "APPROVAL_ALREADY_DECIDED"
 
         # 第二条：提交 → 抄送 → 驳回，验证 APPROVAL_REJECTED 与抄送人 CC_DECIDED
         rejected_request_id = await _submit_leave(client, student, env, "bs-reject")
@@ -249,3 +282,34 @@ async def test_bs_m5_apv05_leave_cc_timeout_notifications_end_to_end(env: LeaveE
             )
         )[0]
         assert rejected_leave["status"] == "REJECTED"
+
+        # 超时配置：超管修改 LEAVE 阈值 → GET 反映新值、库内生效、审计留痕
+        config_put = await client.put(
+            "/api/v1/school/approval-types/LEAVE",
+            headers=super_user,
+            json={
+                "remind_after_hours": 30,
+                "escalate_after_hours": 60,
+                "reason": "业务场景验证配置阈值",
+            },
+        )
+        assert config_put.status_code == 200, config_put.text
+        assert config_put.json()["remind_after_hours"] == 30
+        assert config_put.json()["escalate_after_hours"] == 60
+        configs = await client.get("/api/v1/school/approval-types", headers=super_user)
+        assert configs.status_code == 200
+        leave_config = next(item for item in configs.json() if item["code"] == "LEAVE")
+        assert leave_config["remind_after_hours"] == 30
+        assert leave_config["escalate_after_hours"] == 60
+        stored_config = (
+            await rows(
+                "select remind_after_hours, escalate_after_hours from approval_types "
+                "where code = 'LEAVE' and tenant_id = :tid",
+                tid=env.tenant_a,
+            )
+        )[0]
+        assert stored_config["remind_after_hours"] == 30
+        assert stored_config["escalate_after_hours"] == 60
+        config_audits = await _audits("school.approval.type.updated")
+        assert len(config_audits) == 1
+        assert config_audits[0]["metadata_json"]["reason"] == "业务场景验证配置阈值"

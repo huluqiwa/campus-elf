@@ -16,6 +16,7 @@
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -110,6 +111,13 @@ class ApprovalCcRecipientView:
     user_id: UUID
     added_by: UUID
     created_at: datetime
+    display_name: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ApprovalCcCandidateView:
+    id: UUID
+    display_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +162,7 @@ class ApprovalDetail:
     steps: tuple[ApprovalStepView, ...]
     actions: tuple[ApprovalActionView, ...]
     cc_recipients: tuple[ApprovalCcRecipientView, ...] = ()
+    can_edit_cc: bool = False
 
 
 def _request_repository(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[ApprovalRequest]:
@@ -213,13 +222,36 @@ def _step_view(step: ApprovalStep) -> ApprovalStepView:
     )
 
 
-def _cc_view(recipient: ApprovalCcRecipient) -> ApprovalCcRecipientView:
+def _cc_view(
+    recipient: ApprovalCcRecipient, display_name: str | None = None
+) -> ApprovalCcRecipientView:
     return ApprovalCcRecipientView(
         id=recipient.id,
         user_id=recipient.user_id,
         added_by=recipient.added_by,
         created_at=recipient.created_at,
+        display_name=display_name,
     )
+
+
+def _cc_edit_allowed(
+    request: ApprovalRequest,
+    type_code: str,
+    steps: Sequence[ApprovalStep],
+    actor_id: UUID,
+    actor_permissions: frozenset[str],
+) -> bool:
+    """设置抄送资格（PUT/详情 can_edit_cc/候选清单共用，避免规则漂移）。"""
+
+    if actor_id == request.submitter_id:
+        return True
+    if type_code == APPROVAL_TYPE_LEAVE:
+        # LEAVE 单按人指派审批：只有持请假审批权限且为本单指定审批人的教师可改抄送，
+        # 不能仅凭类型权限让同租其他教师把自己加入抄送后读取请假内容。
+        assigned = any(step.approver_id == actor_id for step in steps)
+        return bool("school.approval.leave" in actor_permissions and assigned)
+    required = TYPE_DECIDE_PERMISSIONS.get(type_code, "")
+    return bool(required and required in actor_permissions)
 
 
 def _type_config_view(approval_type: ApprovalType) -> ApprovalTypeConfigView:
@@ -893,12 +925,118 @@ async def _cc_user_ids(session: AsyncSession, tenant_id: UUID, request_id: UUID)
     return [row.user_id for row in await _cc_recipients(session, tenant_id, request_id)]
 
 
+async def _cc_display_names(
+    session: AsyncSession, tenant_id: UUID, user_ids: list[UUID]
+) -> dict[UUID, str | None]:
+    if not user_ids:
+        return {}
+    user_repo = _user_repository(session, tenant_id)
+    result = await session.execute(
+        user_repo.base_query()
+        .where(User.id.in_(set(user_ids)))
+        .with_only_columns(User.id, User.display_name)
+    )
+    return {row[0]: row[1] for row in result.all()}
+
+
+async def _cc_views_for_request(
+    session: AsyncSession, tenant_id: UUID, request_id: UUID
+) -> list[ApprovalCcRecipientView]:
+    rows = await _cc_recipients(session, tenant_id, request_id)
+    names = await _cc_display_names(session, tenant_id, [row.user_id for row in rows])
+    return [_cc_view(row, names.get(row.user_id)) for row in rows]
+
+
 async def list_approval_cc_recipients(
     session: AsyncSession, *, tenant_id: UUID, request_id: UUID
 ) -> list[ApprovalCcRecipientView]:
     """列出某审批单抄送人（调用方保证可见性）。"""
 
-    return [_cc_view(row) for row in await _cc_recipients(session, tenant_id, request_id)]
+    return await _cc_views_for_request(session, tenant_id, request_id)
+
+
+async def list_cc_candidates(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    request_id: UUID,
+    actor_id: UUID,
+    actor_permissions: frozenset[str],
+    q: str | None = None,
+    limit: int = 20,
+) -> tuple[list[ApprovalCcCandidateView], bool]:
+    """可按姓名搜索的抄送候选（只读；判定与 PUT 抄送共用）。"""
+
+    request = await _request_repository(session, tenant_id).get(request_id)
+    if request is None:
+        raise ApprovalError("APPROVAL_NOT_FOUND", "审批单不存在", 404)
+    if request.status != "PENDING":
+        raise ApprovalError(
+            "APPROVAL_ALREADY_DECIDED",
+            "该审批单已有最终结论，不能设置抄送",
+            409,
+            extra={"status": request.status, "result": request.result},
+        )
+    type_code = await _type_code(session, tenant_id, request.type_id)
+    steps = (
+        (
+            await session.execute(
+                _step_repository(session, tenant_id)
+                .base_query()
+                .where(ApprovalStep.request_id == request_id)
+                .order_by(ApprovalStep.step_no.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not _cc_edit_allowed(request, type_code, steps, actor_id, actor_permissions):
+        raise ApprovalError(
+            "APPROVAL_CC_FORBIDDEN", "仅提交人或该类型审批人可设置抄送", 403
+        )
+    from app.approval import notify as approval_notify
+
+    eligible_ids = set(
+        await approval_notify.active_user_ids_with_permission(
+            session, tenant_id, "school.approval.todo"
+        )
+    )
+    if type_code == APPROVAL_TYPE_ACCOUNT_TERMINATION:
+        eligible_ids &= set(
+            await approval_notify.active_user_ids_with_permission(
+                session, tenant_id, "school.approval.account_termination"
+            )
+        )
+    eligible_ids.discard(request.submitter_id)
+    if not eligible_ids:
+        return [], False
+    user_repo = _user_repository(session, tenant_id)
+    stmt = user_repo.base_query().where(
+        User.id.in_(eligible_ids),
+        User.status == "active",
+        User.id != request.submitter_id,
+    )
+    keyword = (q or "").strip()
+    if keyword:
+        escaped = (
+            keyword.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        stmt = stmt.where(
+            User.display_name.is_not(None),
+            User.display_name.ilike(f"%{escaped}%", escape="\\"),
+        )
+    candidate_stmt = (
+        stmt.order_by(User.display_name.asc().nulls_last(), User.id.asc())
+        .limit(limit + 1)
+        .with_only_columns(User.id, User.display_name)
+    )
+    candidate_rows = (await session.execute(candidate_stmt)).all()
+    has_more = len(candidate_rows) > limit
+    items = [
+        ApprovalCcCandidateView(id=row[0], display_name=row[1])
+        for row in candidate_rows[:limit]
+    ]
+    return items, has_more
 
 
 async def replace_cc_recipients(
@@ -923,25 +1061,19 @@ async def replace_cc_recipients(
             extra={"status": request.status, "result": request.result},
         )
     type_code = await _type_code(session, tenant_id, request.type_id)
-    allowed = actor_id == request.submitter_id
-    if not allowed:
-        if type_code == APPROVAL_TYPE_LEAVE:
-            # LEAVE 单按人指派审批：只有持请假审批权限且为本单指定审批人的教师可改抄送，
-            # 不能仅凭类型权限让同租其他教师把自己加入抄送后读取请假内容。
-            step_rows = (
-                await session.execute(
-                    _step_repository(session, tenant_id)
-                    .base_query()
-                    .where(ApprovalStep.request_id == request_id)
-                )
-            ).scalars().all()
-            assigned = any(step.approver_id == actor_id for step in step_rows)
-            allowed = bool("school.approval.leave" in actor_permissions and assigned)
-        else:
-            allowed = bool(
-                actor_permissions.intersection({TYPE_DECIDE_PERMISSIONS.get(type_code, "")})
+    step_rows = (
+        (
+            await session.execute(
+                _step_repository(session, tenant_id)
+                .base_query()
+                .where(ApprovalStep.request_id == request_id)
+                .order_by(ApprovalStep.step_no.asc())
             )
-    if not allowed:
+        )
+        .scalars()
+        .all()
+    )
+    if not _cc_edit_allowed(request, type_code, step_rows, actor_id, actor_permissions):
         raise ApprovalError(
             "APPROVAL_CC_FORBIDDEN", "仅提交人或该类型审批人可设置抄送", 403
         )
@@ -1033,7 +1165,7 @@ async def replace_cc_recipients(
             "total_recipients": len(unique_ids),
         },
     )
-    return [_cc_view(row) for row in await _cc_recipients(session, tenant_id, request_id)]
+    return await _cc_views_for_request(session, tenant_id, request_id)
 
 
 async def list_approval_type_configs(
@@ -1215,6 +1347,7 @@ async def get_request_detail(
     request_id: UUID,
     viewer_id: UUID | None = None,
     can_view_termination: bool = False,
+    viewer_permissions: frozenset[str] = frozenset(),
 ) -> ApprovalDetail | None:
     """审批单详情（含步骤与动作留痕；跨租/不存在一律 None）。
 
@@ -1271,9 +1404,22 @@ async def get_request_detail(
         .scalars()
         .all()
     )
+    cc_names = await _cc_display_names(
+        session, tenant_id, [row.user_id for row in cc_rows]
+    )
+    can_edit_cc = bool(
+        viewer_id is not None
+        and request.status == "PENDING"
+        and _cc_edit_allowed(
+            request, type_code, steps, viewer_id, viewer_permissions
+        )
+    )
     return ApprovalDetail(
         request=_request_view(request, type_code),
         steps=tuple(_step_view(step) for step in steps),
         actions=tuple(_action_view(action) for action in actions),
-        cc_recipients=tuple(_cc_view(row) for row in cc_rows),
+        cc_recipients=tuple(
+            _cc_view(row, cc_names.get(row.user_id)) for row in cc_rows
+        ),
+        can_edit_cc=can_edit_cc,
     )

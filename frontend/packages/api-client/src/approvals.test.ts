@@ -34,6 +34,8 @@ const REQUEST: ApprovalRequestView = {
   reject_reason: null,
   submitter_id: "u-1",
   document_version_id: "v-1",
+  leave_request_id: null,
+  account_termination_request_id: null,
   payload: { version_id: "v-1", document_title: "课程大纲" },
   current_step: 1,
   created_at: "2026-11-07T00:00:00Z",
@@ -43,7 +45,17 @@ const REQUEST: ApprovalRequestView = {
 const DETAIL: ApprovalDetailView = {
   request: REQUEST,
   steps: [
-    { id: "s-1", step_no: 1, status: "PENDING", acted_by: null, acted_at: null, comment: null },
+    {
+      id: "s-1",
+      step_no: 1,
+      status: "PENDING",
+      approver_id: null,
+      acted_by: null,
+      acted_at: null,
+      comment: null,
+      reminded_at: null,
+      escalated_at: null,
+    },
   ],
   actions: [
     {
@@ -54,20 +66,98 @@ const DETAIL: ApprovalDetailView = {
       created_at: "2026-11-07T00:00:00Z",
     },
   ],
+  cc_recipients: [],
+  can_edit_cc: false,
 };
 
 describe("createApprovalsApi", () => {
-  it("listTodo/listDone 带 cursor 与 limit 查询串", async () => {
+  it("listTodo/listDone/listCc 带 cursor、limit、type_code、status 查询串（空值省略）", async () => {
     const { session, calls } = sessionStub(() => ({
       body: { items: [REQUEST], next_cursor: null },
     }));
     const api = createApprovalsApi(session);
 
     await api.listTodo({ limit: 20, cursor: "cur-1" });
-    await api.listDone();
+    await api.listTodo({ limit: 20, type_code: "LEAVE", status: null });
+    await api.listDone({ limit: 20, type_code: "KB_DOCUMENT", status: "APPROVED" });
+    await api.listCc({ limit: 20, cursor: "cur 2", type_code: "LEAVE", status: "REJECTED" });
 
     expect(calls[0].path).toBe("/api/v1/school/approvals/todo?limit=20&cursor=cur-1");
-    expect(calls[1].path).toBe("/api/v1/school/approvals/done");
+    expect(calls[1].path).toBe("/api/v1/school/approvals/todo?limit=20&type_code=LEAVE");
+    expect(calls[2].path).toBe(
+      "/api/v1/school/approvals/done?limit=20&type_code=KB_DOCUMENT&status=APPROVED",
+    );
+    expect(calls[3].path).toBe(
+      "/api/v1/school/approvals/cc?limit=20&cursor=cur+2&type_code=LEAVE&status=REJECTED",
+    );
+  });
+
+  it("replaceCc 发 PUT {user_ids}；listCcCandidates 编码 q/limit", async () => {
+    const { session, calls } = sessionStub((path) => {
+      if (path.endsWith("/cc")) {
+        return {
+          body: {
+            request_id: "r-1",
+            recipients: [
+              {
+                id: "cc-1",
+                user_id: "u-2",
+                added_by: "u-1",
+                created_at: "2026-11-07T00:00:00Z",
+                display_name: "李老师",
+              },
+            ],
+          },
+        };
+      }
+      return { body: { items: [{ id: "u-2", display_name: "李老师" }], has_more: true } };
+    });
+    const api = createApprovalsApi(session);
+
+    const replaced = await api.replaceCc("r-1", ["u-2", "u-3"]);
+    await api.listCcCandidates("r-1", { q: "李 老师", limit: 10 });
+    await api.listCcCandidates("r-1");
+
+    expect(calls[0].path).toBe("/api/v1/school/approvals/r-1/cc");
+    expect(calls[0].init?.method).toBe("PUT");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ user_ids: ["u-2", "u-3"] });
+    expect(replaced.recipients[0]?.display_name).toBe("李老师");
+    expect(calls[1].path).toBe(
+      "/api/v1/school/approvals/r-1/cc-candidates?q=%E6%9D%8E+%E8%80%81%E5%B8%88&limit=10",
+    );
+    expect(calls[2].path).toBe("/api/v1/school/approvals/r-1/cc-candidates");
+  });
+
+  it("审批类型超时配置 GET/PUT 打到 approval-types", async () => {
+    const config = {
+      code: "LEAVE",
+      name: "请假审批",
+      enabled: true,
+      remind_after_hours: 30,
+      escalate_after_hours: 60,
+    };
+    const { session, calls } = sessionStub((path) =>
+      path.endsWith("/approval-types") ? { body: [config] } : { body: config },
+    );
+    const api = createApprovalsApi(session);
+
+    const list = await api.listApprovalTypeConfigs();
+    const updated = await api.updateApprovalTypeConfig("LEAVE", {
+      remind_after_hours: 30,
+      escalate_after_hours: 60,
+      reason: "调整阈值",
+    });
+
+    expect(calls[0].path).toBe("/api/v1/school/approval-types");
+    expect(calls[1].path).toBe("/api/v1/school/approval-types/LEAVE");
+    expect(calls[1].init?.method).toBe("PUT");
+    expect(JSON.parse(String(calls[1].init?.body))).toEqual({
+      remind_after_hours: 30,
+      escalate_after_hours: 60,
+      reason: "调整阈值",
+    });
+    expect(list[0]?.code).toBe("LEAVE");
+    expect(updated.remind_after_hours).toBe(30);
   });
 
   it("getDetail 按请求 id 取详情", async () => {

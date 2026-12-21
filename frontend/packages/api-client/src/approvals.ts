@@ -22,6 +22,8 @@ export interface ApprovalRequestView {
   submitter_id: string;
   /** 仅 KB_DOCUMENT 类型非空（引擎层可空列是为非 KB 类型预留）。 */
   document_version_id: string | null;
+  leave_request_id: string | null;
+  account_termination_request_id: string | null;
   payload: Record<string, unknown> | null;
   current_step: number;
   created_at: string;
@@ -33,9 +35,12 @@ export interface ApprovalStepView {
   id: string;
   step_no: number;
   status: string;
+  approver_id: string | null;
   acted_by: string | null;
   acted_at: string | null;
   comment: string | null;
+  reminded_at: string | null;
+  escalated_at: string | null;
 }
 
 /** 审批动作留痕（对齐 `ApprovalActionResponse`；`action ∈ submit/approve/reject/cancel`）。 */
@@ -47,11 +52,67 @@ export interface ApprovalActionView {
   created_at: string;
 }
 
+/** 审批抄送人（对齐 `ApprovalCcRecipientResponse`；`display_name` 可空，前端回退短 ID）。 */
+export interface ApprovalCcRecipientView {
+  id: string;
+  user_id: string;
+  added_by: string;
+  created_at: string;
+  display_name: string | null;
+}
+
+/** 抄送候选（对齐 `ApprovalCcCandidateResponse`；只含 id + 显示名）。 */
+export interface ApprovalCcCandidateView {
+  id: string;
+  display_name: string | null;
+}
+
+export interface ApprovalCcCandidateList {
+  items: ApprovalCcCandidateView[];
+  has_more: boolean;
+}
+
+export interface ApprovalCcReplaceResult {
+  request_id: string;
+  recipients: ApprovalCcRecipientView[];
+}
+
 /** 审批单详情（对齐 `ApprovalDetailResponse`）。 */
 export interface ApprovalDetailView {
   request: ApprovalRequestView;
   steps: ApprovalStepView[];
   actions: ApprovalActionView[];
+  cc_recipients: ApprovalCcRecipientView[];
+  can_edit_cc: boolean;
+}
+
+/** 待办/已办/抄送列表查询：`type_code` 可选；`status` 仅已办/抄送可传终态。 */
+export interface ApprovalListQuery {
+  limit?: number;
+  cursor?: string;
+  type_code?: string | null;
+  status?: string | null;
+}
+
+export interface ApprovalCcCandidatesQuery {
+  q?: string | null;
+  limit?: number;
+}
+
+/** 审批类型超时配置（对齐 `ApprovalTypeConfigResponse`）。 */
+export interface ApprovalTypeConfigView {
+  code: string;
+  name: string;
+  enabled: boolean;
+  remind_after_hours: number;
+  escalate_after_hours: number;
+}
+
+/** 更新审批类型超时配置（对齐 `ApprovalTypeConfigUpdatePayload`）。 */
+export interface ApprovalTypeConfigUpdateInput {
+  remind_after_hours: number;
+  escalate_after_hours: number;
+  reason: string;
 }
 
 /** 通过/驳回请求体：驳回理由必填由后端裁决（422），通过可不填。 */
@@ -80,10 +141,26 @@ export interface KbBuildJobResult {
 
 export interface ApprovalsApi {
   /** 待办：全部 PENDING 审批单（`school.approval.todo`）。 */
-  listTodo(query?: { limit?: number; cursor?: string }): Promise<Page<ApprovalRequestView>>;
+  listTodo(query?: ApprovalListQuery): Promise<Page<ApprovalRequestView>>;
   /** 已办：与本人有过动作往来（含自己提交的）的单——撤销入口在这里。 */
-  listDone(query?: { limit?: number; cursor?: string }): Promise<Page<ApprovalRequestView>>;
+  listDone(query?: ApprovalListQuery): Promise<Page<ApprovalRequestView>>;
+  /** 抄送我的审批单（`school.approval.todo`）。 */
+  listCc(query?: ApprovalListQuery): Promise<Page<ApprovalRequestView>>;
   getDetail(requestId: string): Promise<ApprovalDetailView>;
+  /** 整体替换抄送人（仅 PENDING 且当前用户有编辑资格；最多 20 人）。 */
+  replaceCc(requestId: string, userIds: string[]): Promise<ApprovalCcReplaceResult>;
+  /** 抄送候选人远程搜索（只下发 id + 显示名）。 */
+  listCcCandidates(
+    requestId: string,
+    query?: ApprovalCcCandidatesQuery,
+  ): Promise<ApprovalCcCandidateList>;
+  /** 超时配置列表（`school.approval.config`）。 */
+  listApprovalTypeConfigs(): Promise<ApprovalTypeConfigView[]>;
+  /** 更新某类型超时阈值（`school.approval.config`；理由必填）。 */
+  updateApprovalTypeConfig(
+    code: string,
+    input: ApprovalTypeConfigUpdateInput,
+  ): Promise<ApprovalTypeConfigView>;
   /** 通过（终态，不可撤销）。 */
   approve(requestId: string, input?: ApprovalDecideInput): Promise<ApprovalRequestView>;
   /** 驳回（终态；理由必填，后端 422 `REJECT_REASON_REQUIRED`）。 */
@@ -105,20 +182,50 @@ function jsonInit(method: string, body?: unknown): RequestInit {
   };
 }
 
+function listQuery(query: ApprovalListQuery = {}): string {
+  return buildQuery({
+    limit: query.limit,
+    cursor: query.cursor,
+    type_code: query.type_code,
+    status: query.status,
+  });
+}
+
 export function createApprovalsApi(session: { request: AuthSessionRequest }): ApprovalsApi {
   const request = session.request;
 
   return {
     async listTodo(query = {}) {
-      const qs = buildQuery({ limit: query.limit, cursor: query.cursor });
-      return request<Page<ApprovalRequestView>>(`/api/v1/school/approvals/todo${qs}`);
+      return request<Page<ApprovalRequestView>>(`/api/v1/school/approvals/todo${listQuery(query)}`);
     },
     async listDone(query = {}) {
-      const qs = buildQuery({ limit: query.limit, cursor: query.cursor });
-      return request<Page<ApprovalRequestView>>(`/api/v1/school/approvals/done${qs}`);
+      return request<Page<ApprovalRequestView>>(`/api/v1/school/approvals/done${listQuery(query)}`);
+    },
+    async listCc(query = {}) {
+      return request<Page<ApprovalRequestView>>(`/api/v1/school/approvals/cc${listQuery(query)}`);
     },
     async getDetail(requestId) {
       return request<ApprovalDetailView>(`/api/v1/school/approvals/${requestId}`);
+    },
+    async replaceCc(requestId, userIds) {
+      return request<ApprovalCcReplaceResult>(`/api/v1/school/approvals/${requestId}/cc`, {
+        ...jsonInit("PUT", { user_ids: userIds }),
+      });
+    },
+    async listCcCandidates(requestId, query = {}) {
+      const qs = buildQuery({ q: query.q, limit: query.limit });
+      return request<ApprovalCcCandidateList>(
+        `/api/v1/school/approvals/${requestId}/cc-candidates${qs}`,
+      );
+    },
+    async listApprovalTypeConfigs() {
+      return request<ApprovalTypeConfigView[]>("/api/v1/school/approval-types");
+    },
+    async updateApprovalTypeConfig(code, input) {
+      return request<ApprovalTypeConfigView>(
+        `/api/v1/school/approval-types/${encodeURIComponent(code)}`,
+        jsonInit("PUT", input),
+      );
     },
     async approve(requestId, input) {
       return request<ApprovalRequestView>(

@@ -21,6 +21,7 @@ from pydantic import BaseModel, StringConstraints
 
 from app.api.pagination import PageResponse
 from app.approval.service import (
+    ApprovalCcCandidateView,
     ApprovalCcRecipientView,
     ApprovalDetail,
     ApprovalError,
@@ -30,6 +31,7 @@ from app.approval.service import (
     get_request_type_code,
     list_approval_type_configs,
     list_cc,
+    list_cc_candidates,
     list_done,
     list_todo,
     record_approval_admin_denied,
@@ -253,6 +255,21 @@ class ApprovalCcRecipientResponse(BaseModel):
     user_id: UUID
     added_by: UUID
     created_at: datetime
+    display_name: str | None = None
+
+
+class ApprovalCcCandidateResponse(BaseModel):
+    """抄送候选人（只下发 id + 显示名，不下发登录名/学号/工号/邮箱）。"""
+
+    id: UUID
+    display_name: str | None = None
+
+
+class ApprovalCcCandidateListResponse(BaseModel):
+    """抄送候选清单（最多返回 limit 条，has_more 提示继续输入姓名缩小范围）。"""
+
+    items: list[ApprovalCcCandidateResponse]
+    has_more: bool = False
 
 
 class ApprovalDetailResponse(BaseModel):
@@ -262,6 +279,7 @@ class ApprovalDetailResponse(BaseModel):
     steps: list[ApprovalStepResponse]
     actions: list[ApprovalActionResponse]
     cc_recipients: list[ApprovalCcRecipientResponse] = []
+    can_edit_cc: bool = False
 
 
 class ApprovalCcReplacePayload(BaseModel):
@@ -341,6 +359,16 @@ def _cc_response(recipient: ApprovalCcRecipientView) -> ApprovalCcRecipientRespo
         user_id=recipient.user_id,
         added_by=recipient.added_by,
         created_at=recipient.created_at,
+        display_name=recipient.display_name,
+    )
+
+
+def _cc_candidate_response(
+    candidate: ApprovalCcCandidateView,
+) -> ApprovalCcCandidateResponse:
+    return ApprovalCcCandidateResponse(
+        id=candidate.id,
+        display_name=candidate.display_name,
     )
 
 
@@ -382,6 +410,7 @@ def _detail_response(detail: ApprovalDetail) -> ApprovalDetailResponse:
             for action in detail.actions
         ],
         cc_recipients=[_cc_response(recipient) for recipient in detail.cc_recipients],
+        can_edit_cc=detail.can_edit_cc,
     )
 
 
@@ -484,6 +513,50 @@ async def list_approval_cc(
     )
 
 
+@router.get(
+    "/{approval_request_id}/cc-candidates",
+    response_model=ApprovalCcCandidateListResponse,
+)
+async def list_approval_cc_candidates(
+    approval_request_id: UUID,
+    viewer: Annotated[Principal, TodoDep],
+    request: Request,
+    q: Annotated[str | None, Query(max_length=50)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> ApprovalCcCandidateListResponse:
+    """抄送候选（仅可编辑抄送者；只下发 id + 显示名）。"""
+
+    tenant_id = _tenant_or_403(viewer)
+    try:
+        async with db_session(tenant_id=tenant_id) as session:
+            items, has_more = await list_cc_candidates(
+                session,
+                tenant_id=tenant_id,
+                request_id=approval_request_id,
+                actor_id=viewer.user_id,
+                actor_permissions=viewer.permissions,
+                q=q,
+                limit=limit,
+            )
+    except ApprovalError as exc:
+        await record_approval_admin_denied(
+            tenant_id=tenant_id,
+            actor_id=viewer.user_id,
+            request_id=getattr(request.state, "request_id", None),
+            code=exc.code,
+            action="list_cc_candidates",
+            resource_type="approval_request",
+            resource_id=str(approval_request_id),
+            audit_action="school.approval.cc.denied",
+            metadata={"approval_request_id": str(approval_request_id)},
+        )
+        raise _http_error(exc) from exc
+    return ApprovalCcCandidateListResponse(
+        items=[_cc_candidate_response(item) for item in items],
+        has_more=has_more,
+    )
+
+
 @router.get("/{approval_request_id}", response_model=ApprovalDetailResponse)
 async def get_approval_detail(
     approval_request_id: UUID,
@@ -502,6 +575,7 @@ async def get_approval_detail(
             can_view_termination=viewer.has_permission(
                 "school.approval.account_termination"
             ),
+            viewer_permissions=viewer.permissions,
         )
     if detail is None:
         await record_leave_approval_denied(
