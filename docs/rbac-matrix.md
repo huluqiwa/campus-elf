@@ -80,6 +80,7 @@
 | `platform.audit.view` | 查看审计 |
 | `platform.audit.export` | 导出审计 |
 | `platform.message.view/send` | 平台消息 |
+| `platform.account_termination.review` | 复核本校唯一超管的账号删除/撤权申请（队列/详情/通过/驳回；仅平台超管默认持有） |
 | `platform.cross_tenant.read` | 跨租只读（只读事务+必填理由+强制审计；工单化二次授权延后 TD-153） |
 
 ### 3.2 校方
@@ -156,9 +157,9 @@
 > KB 上传（2026-10-22 改口径）：对持后台账号的角色默认开放（含教师 B 端）。配套约束：上传者**永不自批**（M1-E2 已交付，三道锁见 §5-4）；上传后设置查阅人群默认限本人/本人任课范围，**扩到全校需管理员二次确认并留审计**（M3，依赖 `school.kb.acl.manage`）。
 
 > **矩阵如何被机器校验（2026-10-23 补）**：每个权限组一行「对应权限码」，行与行不重不漏、并集等于
-> §3 的 61 码（M2-UI3 增 `school.role.delete`）；8 个角色列与 `backend/app/rbac/seeds.py` 的**出厂默认**逐列相等（√ 集合 = 该角色默认
+> §3 的 62 码（M2-UI3 增 `school.role.delete`；M5-DEL-SAAS 增 `platform.account_termination.review`）；8 个角色列与 `backend/app/rbac/seeds.py` 的**出厂默认**逐列相等（√ 集合 = 该角色默认
 > 权限集，△ 集合 ∉ 默认）。两个「范围内全量」角色按范围比对，不按 `seeds` 里的字面量：
-> 校方超管 = 全部租户域码；平台超管列只覆盖平台运维域码（16 个）——它的 `seeds` 默认按 §5-11 持有
+> 校方超管 = 全部租户域码；平台超管列只覆盖平台运维域码（17 个）——它的 `seeds` 默认按 §5-11 持有
 > 目录全量，但对租户域行仍是 —，因为平台主体走校方接口会被 realm 守卫拒绝（`require_permission(..., realm=)`），
 > 「持有码」≠「用得上」。断言在 `backend/tests/test_rbac_matrix_unit.py::test_matrix_section4_*`。
 
@@ -170,6 +171,7 @@
 | 平台配置编辑/审批 | `platform.config.edit/approve` | √ | — | — | — | — | — | — | — |
 | 平台审计 | `platform.audit.view/export` | √ | — | √ | — | — | — | — | — |
 | 平台消息 | `platform.message.view/send` | √ | √ | — | — | — | — | — | — |
+| 平台账号删除/撤权复核 | `platform.account_termination.review` | √ | — | — | — | — | — | — | — |
 | 平台跨租只读 | `platform.cross_tenant.read` | √ | — | — | — | — | — | — | — |
 | 本地 trace/Langfuse | `observability.trace.view` `observability.langfuse.access` | √ | △ | — | — | — | — | — | — |
 | 评估运行/报告 | `eval.run` `eval.report.view` | √ | △ | — | — | — | — | — | — |

@@ -38,6 +38,7 @@ INITIATORS = (INITIATOR_SELF, INITIATOR_ADMIN)
 
 TERMINATION_REQUESTED = "REQUESTED"
 TERMINATION_PENDING_APPROVAL = "PENDING_APPROVAL"
+TERMINATION_PENDING_SAAS_REVIEW = "PENDING_SAAS_REVIEW"
 TERMINATION_RETENTION_READONLY = "RETENTION_READONLY"
 TERMINATION_APPEALED = "APPEALED"
 TERMINATION_FROZEN = "FROZEN"
@@ -48,6 +49,7 @@ TERMINATION_CANCELLED = "CANCELLED"
 TERMINATION_STATUSES = (
     TERMINATION_REQUESTED,
     TERMINATION_PENDING_APPROVAL,
+    TERMINATION_PENDING_SAAS_REVIEW,
     TERMINATION_RETENTION_READONLY,
     TERMINATION_APPEALED,
     TERMINATION_FROZEN,
@@ -59,6 +61,7 @@ TERMINATION_STATUSES = (
 # 进行中的终止流程（占用「同一用户最多一份」的部分唯一索引）。
 ACTIVE_TERMINATION_STATUSES = (
     TERMINATION_PENDING_APPROVAL,
+    TERMINATION_PENDING_SAAS_REVIEW,
     TERMINATION_RETENTION_READONLY,
     TERMINATION_APPEALED,
     TERMINATION_FROZEN,
@@ -67,6 +70,8 @@ EVENT_TYPES = (
     "submitted",
     "approved",
     "rejected",
+    "saas_approved",
+    "saas_rejected",
     "appealed",
     "appeal_maintained",
     "appeal_revoked",
@@ -102,21 +107,28 @@ class AccountTerminationRequest(
         # APPEALED 记申诉暂停起点；FROZEN 记冻结暂停起点与理由；暂停互斥。
         CheckConstraint(
             "("
-            "(status = 'PENDING_APPROVAL' AND approved_by IS NULL"
+            "(status IN ('PENDING_APPROVAL', 'PENDING_SAAS_REVIEW') AND approved_by IS NULL"
+            " AND saas_reviewed_by IS NULL"
             " AND retention_start_at IS NULL AND retention_end_at IS NULL"
             " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
             " AND appeal_submitted_at IS NULL)"
-            " OR (status = 'RETENTION_READONLY' AND approved_by IS NOT NULL"
+            " OR (status = 'RETENTION_READONLY'"
+            " AND ((approved_by IS NOT NULL AND saas_reviewed_by IS NULL)"
+            " OR (approved_by IS NULL AND saas_reviewed_by IS NOT NULL))"
             " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
             " AND retention_end_at > retention_start_at"
             " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
             " AND appeal_submitted_at IS NULL)"
-            " OR (status = 'APPEALED' AND approved_by IS NOT NULL"
+            " OR (status = 'APPEALED'"
+            " AND ((approved_by IS NOT NULL AND saas_reviewed_by IS NULL)"
+            " OR (approved_by IS NULL AND saas_reviewed_by IS NOT NULL))"
             " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
             " AND retention_end_at > retention_start_at"
             " AND freeze_started_at IS NULL AND freeze_reason IS NULL"
             " AND appeal_submitted_at IS NOT NULL)"
-            " OR (status = 'FROZEN' AND approved_by IS NOT NULL"
+            " OR (status = 'FROZEN'"
+            " AND ((approved_by IS NOT NULL AND saas_reviewed_by IS NULL)"
+            " OR (approved_by IS NULL AND saas_reviewed_by IS NOT NULL))"
             " AND retention_start_at IS NOT NULL AND retention_end_at IS NOT NULL"
             " AND retention_end_at > retention_start_at"
             " AND freeze_started_at IS NOT NULL AND freeze_reason IS NOT NULL"
@@ -126,6 +138,24 @@ class AccountTerminationRequest(
             " AND appeal_submitted_at IS NULL)"
             ")",
             name="retention_fields_consistent",
+        ),
+        CheckConstraint(
+            "approved_by IS NULL OR saas_reviewed_by IS NULL",
+            name="approver_origin_exclusive",
+        ),
+        CheckConstraint(
+            "(saas_reviewed_by IS NULL AND saas_reviewed_at IS NULL"
+            " AND saas_review_decision IS NULL AND saas_review_reason IS NULL"
+            " AND saas_review_idempotency_key IS NULL AND saas_review_hash IS NULL)"
+            " OR (saas_reviewed_by IS NOT NULL AND saas_reviewed_at IS NOT NULL"
+            " AND saas_review_decision IN ('approve', 'reject')"
+            " AND saas_review_reason IS NOT NULL AND saas_review_reason <> ''"
+            " AND char_length(saas_review_reason) <= 500"
+            " AND saas_review_idempotency_key IS NOT NULL"
+            " AND char_length(saas_review_idempotency_key) BETWEEN 8 AND 128"
+            " AND saas_review_hash IS NOT NULL"
+            " AND char_length(saas_review_hash) = 64)",
+            name="saas_review_fields_consistent",
         ),
         CheckConstraint(
             "idempotency_key IS NULL OR char_length(idempotency_key) BETWEEN 8 AND 128",
@@ -164,6 +194,12 @@ class AccountTerminationRequest(
             ondelete="RESTRICT",
         ),
         ForeignKeyConstraint(
+            ["saas_reviewed_by"],
+            ["platform_users.id"],
+            name="fk_account_termination_requests_saas_reviewed_by_platform_users",
+            ondelete="RESTRICT",
+        ),
+        ForeignKeyConstraint(
             ["proof_id", "tenant_id"],
             ["deletion_proofs.id", "deletion_proofs.tenant_id"],
             name="fk_account_termination_requests_proof_id",
@@ -199,6 +235,21 @@ class AccountTerminationRequest(
             "created_at",
         ),
         Index(
+            "ix_account_termination_requests_tenant_created",
+            "tenant_id",
+            "created_at",
+        ),
+        # 平台复核幂等：同一平台复核人同键全局唯一（跨租也不得复用）；同键异载荷由请求指纹判断。
+        Index(
+            "uq_account_termination_requests_saas_reviewer_key",
+            "saas_reviewed_by",
+            "saas_review_idempotency_key",
+            unique=True,
+            postgresql_where=text(
+                "saas_reviewed_by IS NOT NULL AND saas_review_idempotency_key IS NOT NULL"
+            ),
+        ),
+        Index(
             "ix_account_termination_requests_due",
             "tenant_id",
             "retention_end_at",
@@ -213,6 +264,12 @@ class AccountTerminationRequest(
         String(24), nullable=False, server_default=TERMINATION_PENDING_APPROVAL
     )
     approved_by: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    saas_reviewed_by: Mapped[UUID | None] = mapped_column(PgUUID(as_uuid=True))
+    saas_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    saas_review_decision: Mapped[str | None] = mapped_column(String(16))
+    saas_review_reason: Mapped[str | None] = mapped_column(Text)
+    saas_review_idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    saas_review_hash: Mapped[str | None] = mapped_column(String(64))
     retention_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     retention_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     freeze_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -268,8 +325,10 @@ class AccountTerminationEvent(
     __table_args__ = (
         CheckConstraint(f"event_type IN ({_EVENT_TYPE_SQL})", name="event_type_valid"),
         CheckConstraint(
-            "(event_type = 'anonymized' AND actor_id IS NULL)"
-            " OR (event_type <> 'anonymized' AND actor_id IS NOT NULL)",
+            "((event_type IN ('anonymized', 'saas_approved', 'saas_rejected')"
+            " AND actor_id IS NULL)"
+            " OR (event_type NOT IN ('anonymized', 'saas_approved', 'saas_rejected')"
+            " AND actor_id IS NOT NULL))",
             name="event_actor_semantics",
         ),
         CheckConstraint(

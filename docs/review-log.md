@@ -1,5 +1,30 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第十四个功能点：M5-DEL-SAAS 唯一超管转 SaaS 平台复核（2026-12-22，分支 `feature/20261222-m5-del-saas`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`（28 文件），对照 `docs/design-briefs/M5-DEL-SAAS.md`（D1-A~D9-A，用户已确认 5 个高风险点）、`docs/design.md`、`docs/state-machines.md`、`AGENTS.md` 与既有账号终止/平台接口契约；未修改文件。审查代理 id `o_000QGOR7Igk`（同上下文复审）。
+- 范围：后端 `app/api/platform_account_terminations.py`、`app/termination/saas_review.py`、`app/termination/service.py`、`app/db/models/termination.py`、迁移 `e7b2c4d6f8a0_m5_del_saas_review.py`、`app/rbac/catalog.py`、`app/messaging/service.py`、`app/main.py` 与新增/调整测试；前端 `packages/api-client`、admin/campus `termination-logic`/组件/spec/mock E2E；文档 design-briefs/M5-DEL-SAAS、design、state-machines、rbac-matrix、test-plan、tech-debt、milestone、handoff、README。
+- **首轮审查结论：不通过 — 0 Blocker / 4 Major / 5 Minor。**
+  - **M1 幂等唯一索引被缩成租户内**：模型/迁移写成 `(tenant_id, saas_reviewed_by, saas_review_idempotency_key)`，与已确认 D6 全局唯一 `(saas_reviewed_by, saas_review_idempotency_key)` 不一致，跨租同复核人同键两边都能成功而非 409。
+  - **M2 平台拒绝审计漏目标租户列与 `decision`**：`record_platform_review_denied` 固定 `tenant_id=None`、metadata 缺 `decision`，API `_audited_http_error` 未传决定值，与文档「平台拒绝审计带目标租户」不符。
+  - **M3 文档/审查证据链未闭合**：暂存清单缺 handoff/README；milestone/tech-debt 先写「已完成/审查通过/见 review-log」但 review-log 无本次记录；test-plan 宣称迁移测试覆盖「降级遇存量阻断」但测试只空库往返。
+  - **M4 文档与实现契约漂移**：① 终局后再 review 实际 409 `ACCOUNT_TERMINATION_NOT_PENDING`，多处文档写 `ACCOUNT_TERMINATION_ALREADY_DECIDED`；② 列表 `status` 实现允许全部 10 档，文档写仅 3 档；③ 角色名文档写 `saas_super_admin`，实际 `platform_super_admin`；④ 补授文案「仅给存量仍持权限记录角色、不复活」与迁移/D3 无条件幂等补授矛盾；⑤ test-plan 迁移描述与测试不符。
+  - **Minor**：m1 `limit` 的 FastAPI `Query(ge=1,le=50)` 框架 422 不走服务拒绝审计；m2 迁移 downgrade 只删 `platform_super_admin` 授权，其它平台角色手工授予会留孤儿/阻断；m3 `create_platform_message_in_session` 与 `send_platform_message` 重复；m4 `_decision_view` 在 `saas_reviewed_at` 缺失时 `or datetime.now(UTC)` 伪造时间；m5 文档/测试证据细节统一并补用例。
+  - 审查员确认通过面：路由 `require_permission("platform.account_termination.review", realm="platform")` 默认仅 `platform_super_admin`；唯一超管分流不建 `approval_requests`、重复提交 409、恢复第二超管回本校审批；平台通过/驳回行锁状态机、六列与 `saas_*` 事件、`approved_by=NULL`、复用 `_enter_retention_readonly_for_subject`、通知/outbox/审计/事务后清会话、本校/冻结/申诉/到期兼容；列表/详情不泄漏 login_id/email/proof_object_key/scope_hash；前端适配正确。
+- **修复与本地复测（2026-12-22）**：
+  - M1：模型与迁移唯一索引改为全局 `(saas_reviewed_by, saas_review_idempotency_key)`（不含 `tenant_id`），迁移 docstring 同步，重建本地测试库迁移；新增集成用例 `test_same_reviewer_same_key_cross_tenant_rejected`（同复核人 A 租用过的键到 B 租复用 → 409 `IDEMPOTENCY_KEY_REUSED`、B 申请不变、拒绝审计写 B 租户列与 `decision=approve`、换新键可正常驳回）；迁移测试断言索引定义不含 `tenant_id`。
+  - M2：`record_platform_review_denied` 增加 `tenant_id`/`decision` 参数，metadata 恒含 `decision`（截断 32 字或 null）与 `target_tenant_id`；API 目标租户存在时写审计列 `tenant_id`，未知租户（`ACCOUNT_TERMINATION_TENANT_NOT_FOUND`）写 NULL；review 路由传截断决定值；集成测试断言有效租户 422/409/404 的 `tenant_id` 列、未知租户 NULL、metadata `decision`（含非法值 `maybe`）。文档明确入口权限 403 走 `auth.permission.denied`、框架级 UUID/非整数 422 不写自定义审计。
+  - M3：补齐 handoff §1、README 当前状态与 `docs/review-log.md` 本条目（如实写首轮不通过/修复/待复审/PR 未合并）；迁移测试新增 `test_del_saas_downgrade_blocked_with_platform_review_rows`（真实插入 `PENDING_SAAS_REVIEW` 行后 downgrade 抛 `cannot downgrade m5-del-saas` 且平台列仍在）；test-plan BS-33 同步为 7 + 2 例。
+  - M4：文档统一为 `ACCOUNT_TERMINATION_NOT_PENDING`、列表默认全部状态可按 10 档筛选、角色 `platform_super_admin`、平台超管按目录幂等补授 `ON CONFLICT DO NOTHING`（不依赖存量权限记录）、迁移测试描述与实际一致（`design.md`、`state-machines.md`、`M5-DEL-SAAS.md`、`test-plan.md`、`tech-debt.md`、`milestone.md`）。
+  - m1：列表 `limit` 去掉 FastAPI `Query` 约束改由服务 `_validate_limit` 校验并写审计，集成测试补 `limit=0`/`limit=100` 422 + `ACCOUNT_TERMINATION_LIMIT_INVALID` 审计断言；框架级 UUID/非整数 422 在文档明确豁免。
+  - m2：迁移 downgrade 先按权限码删除 `platform_role_permissions` 全部行（含手工授给其它平台角色）再删权限；迁移测试给 `platform_operator` 手工授码后降级，断言权限与全部授权行清零。
+  - m3：登记 TD-594（已延后，M6 消息服务整理 / 下次改动平台消息时复查；合并复用 + 一致性回归）。
+  - m4：`_decision_view` 缺 `saas_review_decision`/`saas_reviewed_at` 抛 `RuntimeError`，不再用空串或当前时间伪造。
+  - m5：与 M3/M4 一并统一文档与测试证据。
+  - 复测：后端核心批次 **33 passed**（`test_account_termination_saas_review.py` 7、`test_saas_review_unit.py` 2、`test_account_termination.py`、`test_bs_m5_del_saas.py` 2、`test_bs_m5_del_termination.py`）；其余受影响回归 **78 passed**（ui_api/expiry/message_center/rls_policy/rbac_matrix/route_permission_manifest/bare_sql_scope/migration_del_saas 2/migration_del05）；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（421 文件）、`mypy --no-incremental --explicit-package-bases scripts`、bandit（app/alembic）、`alembic check` 通过；前端本轮无新增改动，上一轮 `pnpm lint`/`typecheck`/`test:unit`/`build`/`format:check` 与 mock E2E 10+7 通过。
+- **复审发现与修复（同上下文续审，2026-12-22）**：复审发现审计列外键边缘风险——`review_platform_termination`/`list_platform_terminations` 先校验参数再 `_require_tenant`，若目标租户不存在且请求参数非法（如 `tenant_id=随机 UUID&status=NOPE`），API 会以非 `ACCOUNT_TERMINATION_TENANT_NOT_FOUND` 错误码调用拒绝审计，若直接把未知租户写入 `audit_logs.tenant_id` 会违反租户外键导致审计被吞。已在 `record_platform_review_denied` 同一平台会话写审计前 `select tenants` 校验目标租户存在，存在才写审计列 `tenant_id`，否则写 NULL（metadata 仍保留 `target_tenant_id`）；集成测试补 `unknown_tenant + status=NOPE` 422 且拒绝审计成功持久化、`tenant_id=NULL` 断言；修复后 `test_account_termination_saas_review.py` 7 passed、ruff 通过（上一轮核心 33 + 回归 78 passed 仍有效，修复仅涉及本文件与新增断言）。
+- **最终复审结论：通过 — 0 Blocker / 0 Major / 0 Minor，无残留问题，可提交并开 PR。**（首轮 0B/4M/5m 全部关闭；复审追加的审计外键边缘风险已修复并复核。）
+
 ### M5 第十三个功能点：M5-DEL-UI 账号删除/撤权查询与前端（2026-12-22，分支 `feature/20261222-m5-del-ui`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`（39 文件），对照 `docs/design-briefs/M5-DEL-UI.md`（D1-A～D9-A、§8）、`AGENTS.md` 与既有账号删除/撤权后端契约；未修改文件。

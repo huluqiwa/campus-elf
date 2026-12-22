@@ -39,9 +39,13 @@ function item(overrides: Partial<MyTerminationView> = {}): MyTerminationView {
 }
 
 describe("campus termination-logic 状态与文案", () => {
-  it("9 档状态有标签与色调；未知状态显示原码", () => {
+  it("10 档状态有标签与色调；未知状态显示原码", () => {
     expect(campusTerminationStatusMeta("PENDING_APPROVAL")).toEqual({
       label: "等待学校审批",
+      tone: "warning",
+    });
+    expect(campusTerminationStatusMeta("PENDING_SAAS_REVIEW")).toEqual({
+      label: "等待平台复核",
       tone: "warning",
     });
     expect(campusTerminationStatusMeta("RETENTION_READONLY").label).toBe("保留期只读");
@@ -51,6 +55,8 @@ describe("campus termination-logic 状态与文案", () => {
 
   it("事件、发起方式、时间兜底", () => {
     expect(campusTerminationEventLabel("appeal_revoked")).toBe("申诉通过，已恢复账号");
+    expect(campusTerminationEventLabel("saas_approved")).toBe("平台复核通过");
+    expect(campusTerminationEventLabel("saas_rejected")).toBe("平台复核驳回");
     expect(campusTerminationEventLabel("mystery")).toBe("未知事件（mystery）");
     expect(campusTerminationInitiatorLabel("SELF")).toBe("本人申请");
     expect(campusTerminationInitiatorLabel("ADMIN")).toBe("管理员发起");
@@ -79,6 +85,9 @@ describe("campus termination-logic 状态与文案", () => {
         }),
       ),
     ).toBe("申诉复核通过：已撤销删除，账号已恢复启用");
+    expect(campusTerminationOutcomeText(item({ status: "PENDING_SAAS_REVIEW" }))).toBe(
+      "等待平台复核，平台通过后将进入 5 天只读保留期",
+    );
     expect(campusTerminationOutcomeText(item({ status: "FROZEN" }))).toContain("人工复核");
     expect(campusTerminationOutcomeText(item({ status: "CANCELLED" }))).toBeNull();
   });
@@ -97,6 +106,7 @@ describe("campus termination-logic 权限与门禁", () => {
 
   it("有进行中申请时不能再次自助提交；无提交权限也不放行", () => {
     expect(isActiveTermination(item({ status: "REQUESTED" }))).toBe(true);
+    expect(isActiveTermination(item({ status: "PENDING_SAAS_REVIEW" }))).toBe(true);
     expect(isActiveTermination(item({ status: "RETENTION_READONLY" }))).toBe(true);
     expect(isActiveTermination(item({ status: "FROZEN" }))).toBe(true);
     expect(isActiveTermination(item({ status: "REJECTED" }))).toBe(false);
@@ -109,6 +119,11 @@ describe("campus termination-logic 权限与门禁", () => {
     );
     expect(blocked.allowed).toBe(false);
     expect(blocked.hint).toContain("进行中");
+    const saasBlocked = submitSelfGate(
+      [item({ status: "PENDING_SAAS_REVIEW" })],
+      [CAMPUS_TERMINATION_REQUEST_CODE],
+    );
+    expect(saasBlocked.allowed).toBe(false);
     expect(submitSelfGate([], [CAMPUS_TERMINATION_APPEAL_CODE]).allowed).toBe(false);
   });
 

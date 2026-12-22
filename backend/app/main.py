@@ -25,6 +25,9 @@ from app.api.campus_leaves import router as campus_leaves_router
 from app.api.campus_messages import router as campus_messages_router
 from app.api.health import router as health_router
 from app.api.metrics import router as metrics_router
+from app.api.platform_account_terminations import (
+    router as platform_account_terminations_router,
+)
 from app.api.platform_audit import router as platform_audit_router
 from app.api.platform_messages import router as platform_messages_router
 from app.api.platform_rbac import router as platform_rbac_router
@@ -189,6 +192,7 @@ def create_app(
     application.include_router(campus_feedback_router, prefix=settings.api_prefix)
     application.include_router(campus_leaves_router, prefix=settings.api_prefix)
     application.include_router(campus_messages_router, prefix=settings.api_prefix)
+    application.include_router(platform_account_terminations_router, prefix=settings.api_prefix)
     application.include_router(platform_audit_router, prefix=settings.api_prefix)
     application.include_router(platform_messages_router, prefix=settings.api_prefix)
     application.include_router(platform_tenants_router, prefix=settings.api_prefix)

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { mockAuth } from "./helpers/auth-mock";
-import { mockTerminationApi } from "./helpers/termination-mock";
+import { mockTerminationApi, terminationDetail } from "./helpers/termination-mock";
 
 // M5-DEL-UI 账号删除/撤权管理页（接口 mock）：
 // 任一读权限菜单/路由、列表游标与筛选、详情字段与状态/权限门禁、冻结→解冻、
@@ -311,4 +311,63 @@ test("发起：远程搜索候选、空理由拦截、首次失败后重试复�
     mock.captures.submitCalls[0]?.idempotencyKey,
   );
   expect(mock.captures.submitCalls[1]?.body).toEqual(mock.captures.submitCalls[0]?.body);
+});
+
+test("待平台复核：筛选/状态/提示/平台事件操作人可见，本校页不提供通过/驳回/申诉/冻结入口", async ({
+  page,
+}) => {
+  const saasPending = terminationDetail({
+    id: "term-saas",
+    status: "PENDING_SAAS_REVIEW",
+    subject_display_name: "超管老师",
+    subject_user_type: "school_admin",
+    reason: "唯一超管离职",
+    approval_request_id: null,
+    events: [
+      {
+        event_type: "submitted",
+        created_at: "2026-12-22T08:00:00Z",
+        actor_id: "admin-1",
+        actor_display_name: "管理员张",
+        reason: "唯一超管离职",
+      },
+      {
+        event_type: "saas_approved",
+        created_at: "2026-12-22T09:00:00Z",
+        actor_id: null,
+        actor_display_name: null,
+        reason: "核实离职材料",
+      },
+      {
+        event_type: "saas_rejected",
+        created_at: "2026-12-22T10:00:00Z",
+        actor_id: null,
+        actor_display_name: null,
+        reason: "需补充材料",
+      },
+    ],
+  });
+  const mock = await mockTerminationApi(page, { terminations: [saasPending] });
+  await mockAuth(page, { authenticated: true, user: { permissions: [REQUEST, FREEZE, APPEAL] } });
+
+  await page.goto("/account-terminations");
+  await expect(page.getByTestId("termination-status-term-saas")).toHaveText("等待平台复核");
+  await chooseOption(page, "termination-status-filter", "等待平台复核");
+  await expect(mock.captures.listUrls.at(-1)).toContain("status=PENDING_SAAS_REVIEW");
+
+  await page.getByTestId("termination-detail-btn-term-saas").click();
+  const drawer = page.getByTestId("termination-detail-drawer");
+  await expect(drawer.getByTestId("termination-detail-status")).toHaveText("等待平台复核");
+  await expect(drawer.getByTestId("termination-detail-subject-type")).toHaveText("校方管理员");
+  await expect(drawer.getByTestId("termination-detail-approval-id")).toHaveText("—");
+  await expect(drawer.getByTestId("termination-approval-hint")).toHaveText(
+    "等待平台复核，本校不提供通过/驳回",
+  );
+  await expect(drawer.getByTestId("termination-event-type-1")).toHaveText("平台复核通过");
+  await expect(drawer.getByTestId("termination-event-type-2")).toHaveText("平台复核驳回");
+  await expect(drawer.locator(".event-meta").nth(1)).toContainText("平台复核");
+  await expect(drawer.locator(".event-meta").nth(2)).toContainText("平台复核");
+  await expect(drawer.getByTestId("termination-freeze-btn")).toHaveCount(0);
+  await expect(drawer.getByTestId("termination-unfreeze-btn")).toHaveCount(0);
+  await expect(drawer.getByTestId("termination-review-appeal-btn")).toHaveCount(0);
 });

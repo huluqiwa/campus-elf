@@ -242,3 +242,80 @@ test("首屏失败：显示错误与重试，重试成功后恢复列表", async
   await page.getByTestId("campus-termination-retry").click();
   await expect(page.getByTestId("campus-termination-item-c-retention")).toBeVisible();
 });
+
+test("待平台复核与平台决定：状态/结果文案/事件标签可见，进行中禁止再次提交", async ({ page }) => {
+  await setup(
+    page,
+    {
+      campus: [
+        {
+          id: "c-saas-wait",
+          status: "PENDING_SAAS_REVIEW",
+          initiator_type: "SELF",
+          retention_start_at: null,
+          retention_end_at: null,
+          freeze_started_at: null,
+          appeal_submitted_at: null,
+          created_at: "2026-12-22T08:00:00Z",
+          reject_reason: null,
+          events: [{ event_type: "submitted", created_at: "2026-12-22T08:00:00Z" }],
+        },
+        {
+          id: "c-saas-approved",
+          status: "RETENTION_READONLY",
+          initiator_type: "ADMIN",
+          retention_start_at: "2026-12-22T10:00:00Z",
+          retention_end_at: "2026-12-27T10:00:00Z",
+          freeze_started_at: null,
+          appeal_submitted_at: null,
+          created_at: "2026-12-22T08:00:00Z",
+          reject_reason: null,
+          events: [
+            { event_type: "submitted", created_at: "2026-12-22T08:00:00Z" },
+            { event_type: "saas_approved", created_at: "2026-12-22T10:00:00Z" },
+          ],
+        },
+        {
+          id: "c-saas-rejected",
+          status: "REJECTED",
+          initiator_type: "ADMIN",
+          retention_start_at: null,
+          retention_end_at: null,
+          freeze_started_at: null,
+          appeal_submitted_at: null,
+          created_at: "2026-12-21T08:00:00Z",
+          reject_reason: "需补充离职证明",
+          events: [
+            { event_type: "submitted", created_at: "2026-12-21T08:00:00Z" },
+            { event_type: "saas_rejected", created_at: "2026-12-22T09:00:00Z" },
+          ],
+        },
+      ],
+    },
+    [REQUEST],
+  );
+
+  await page.goto("/account-termination");
+  await expect(page.getByTestId("campus-termination-status-c-saas-wait")).toHaveText(
+    "等待平台复核",
+  );
+  await expect(page.getByTestId("campus-termination-outcome-c-saas-wait")).toHaveText(
+    "等待平台复核，平台通过后将进入 5 天只读保留期",
+  );
+  await expect(page.getByTestId("campus-termination-submit-btn")).toBeDisabled();
+  await expect(page.getByTestId("campus-termination-submit-hint")).toHaveText(
+    "你已有进行中的申请，请在下方查看进度",
+  );
+  await expect(page.getByTestId("campus-termination-status-c-saas-approved")).toHaveText(
+    "保留期只读",
+  );
+  await expect(page.getByTestId("campus-termination-events-c-saas-approved")).toContainText(
+    "平台复核通过",
+  );
+  await expect(page.getByTestId("campus-termination-outcome-c-saas-rejected")).toHaveText(
+    "申请被驳回：需补充离职证明",
+  );
+  await expect(page.getByTestId("campus-termination-events-c-saas-rejected")).toContainText(
+    "平台复核驳回",
+  );
+});

@@ -209,17 +209,24 @@ DRAFT → PENDING → APPROVED
 
 ```text
 REQUESTED → PENDING_APPROVAL → APPROVED → RETENTION_READONLY
-                                         │  ├→ APPEALED → APPROVED/REJECTED
-                                         │  ├→ FROZEN → RETENTION_READONLY
-                                         │  └→ ANONYMIZED（到期 worker；DELETED 暂未落）
-                                         └→ REJECTED（恢复 ACTIVE）
+    │                                    │  ├→ APPEALED → APPROVED/REJECTED
+    │                                    │  ├→ FROZEN → RETENTION_READONLY
+    │                                    │  └→ ANONYMIZED（到期 worker；DELETED 暂未落）
+    │                                    └→ REJECTED（恢复 ACTIVE）
+    └→ PENDING_SAAS_REVIEW（唯一活跃超管；本校不生成审批单）
+         ├→ 平台通过（saas_approved）→ RETENTION_READONLY
+         └→ 平台驳回（saas_rejected）→ REJECTED（用户保持 ACTIVE）
 ```
 
 | 当前 | 事件 | 目标 | 守卫/副作用 |
 |---|---|---|---|
-| REQUESTED | 提交审批 | PENDING_APPROVAL | 自助/管理员；通知 |
+| REQUESTED | 提交审批 | PENDING_APPROVAL | 自助/管理员；通知；目标为唯一活跃超管时改走 `PENDING_SAAS_REVIEW`（不生成 `approval_requests`，审计 `routed_to=saas_review`） |
+| REQUESTED | 提交（唯一活跃超管） | PENDING_SAAS_REVIEW | 不生成本校审批单；重复提交 409 `ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS`；管理员发起通知文案为「已提交平台复核」 |
 | PENDING_APPROVAL | 通过 | RETENTION_READONLY | 用户状态切换为只读；递增 `token_version` 使现有 access/refresh 失效；允许重新登录但只签发只读会话；所有写接口 403；通知+审计 |
 | PENDING_APPROVAL | 拒绝 | REJECTED | 恢复原状态；通知 |
+| PENDING_SAAS_REVIEW | 平台通过（`POST /platform/tenants/{tenant_id}/account-terminations/{id}/review`，`decision=approve`，必填理由 1–500 字与 `Idempotency-Key`） | RETENTION_READONLY | 锁申请行；写平台复核六列；事件 `saas_approved`（`actor_id=NULL`）；用户转 `retention_readonly`、`token_version+1`、撤销 refresh 家族；PLATFORM 通道通知+邮件 outbox；平台审计 `platform.account_termination.approved`；提交后 best-effort 清 Redis 会话；到期/申诉/冻结路径与本校通过一致 |
+| PENDING_SAAS_REVIEW | 平台驳回（`decision=reject`，必填理由 1–500 字与 `Idempotency-Key`） | REJECTED | 锁申请行；写平台复核六列；事件 `saas_rejected`（`actor_id=NULL`，理由作为 C 端 `reject_reason` 来源）；用户保持 active；PLATFORM 通道通知+邮件 outbox；平台审计 `platform.account_termination.rejected`；可重新提交 |
+| PENDING_SAAS_REVIEW | 终局后再次 review / 同键异载荷（含跨租复用同键） | — | 非幂等重放的再次 review 409 `ACCOUNT_TERMINATION_NOT_PENDING`；同键同载荷重放 200 无新副作用（同一复核人 + 同一键 + 同申请 + 同指纹）；同键异载荷或跨租复用同键 409 `IDEMPOTENCY_KEY_REUSED`；均写 `platform.account_termination.review.denied`（同键同载荷重放除外） |
 | RETENTION_READONLY | 写操作 | — | 403；审计 |
 | RETENTION_READONLY | 申诉 | APPEALED | 通知管理员；倒计时暂停 |
 | RETENTION_READONLY | 冻结 | FROZEN | 暂停倒计时；人工复核 |
@@ -231,7 +238,7 @@ REQUESTED → PENDING_APPROVAL → APPROVED → RETENTION_READONLY
 **关键语义**
 - 审批通过后仍可登录，但只能申诉/只读；所有写操作拒绝。
 - 冻结 = 暂停删除倒计时 + 人工复核；不是禁止登录。
-- 唯一超管申请：本校不能自批，转 SaaS 复核。
+- 唯一超管申请：本校不能自批，转 SaaS 平台复核（`PENDING_SAAS_REVIEW`）；本校审批中心不生成审批单/待办，平台通过或驳回均终局，不提供撤回/改判；平台通过后不重查唯一超管身份（更严格复核语义）。
 - 保留期内不可提前删除；拒绝恢复原状态。
 - 业务数据按 A5 留存矩阵保留/匿名化；删除证明含范围哈希、时间戳、备份到期（`generated_at+180 天`）。
 - DEL-05：到期仅处理 `RETENTION_READONLY`；`APPEALED`/`FROZEN` 即使 `retention_end_at` 已过也不处理；重复执行幂等；单申请/单租户失败隔离，事务失败回滚并 best-effort 删刚写证据对象。

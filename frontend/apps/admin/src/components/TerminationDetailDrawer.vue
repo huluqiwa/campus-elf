@@ -3,7 +3,7 @@
  * 账号删除/撤权详情抽屉（M5-DEL-UI）：
  * - 展示最小字段详情与事件时间线（含申请理由、审批单号、冻结理由、凭证时间）；
  * - 写操作按钮按状态与权限显隐：RETENTION_READONLY→冻结、FROZEN→解冻、APPEALED→申诉复核；
- * - PENDING_APPROVAL 只提示去审批中心处理，本页不另设通过/驳回入口；
+ * - PENDING_APPROVAL 只提示去审批中心处理、PENDING_SAAS_REVIEW 只提示等待平台复核，本页不另设通过/驳回入口；
  * - 不展示证据对象键/内部哈希等字段（后端已不下发）。
  */
 import type { TerminationDetailView } from "@campus-elf/api-client";
@@ -17,6 +17,7 @@ import {
   formatTerminationDateTime,
   initiatorTypeLabel,
   subjectUserTypeLabel,
+  terminationEventActorLabel,
   terminationEventLabel,
   terminationStatusMeta,
   terminationUserLabel,
@@ -188,9 +189,11 @@ const hasAnyAction = computed(
             <div class="event-meta">
               操作人：
               {{
-                event.actor_id
-                  ? terminationUserLabel(event.actor_display_name, event.actor_id)
-                  : "系统"
+                terminationEventActorLabel(
+                  event.event_type,
+                  event.actor_id,
+                  event.actor_display_name,
+                )
               }}
             </div>
             <div v-if="event.reason" class="event-reason">原因：{{ event.reason }}</div>
