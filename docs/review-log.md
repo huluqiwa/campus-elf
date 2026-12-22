@@ -10,7 +10,10 @@
 - **复审结论：通过 —— 0 Blocker / 0 Major，原 1 Major 与 5 Minor 均已关闭，无新引入问题。** 租户/权限边界、显示名不泄漏、已读/发送/重发状态机、C 端只读与无权限零请求、文档/TD 一致性复核通过。
   - 本地复跑：后端 `test_message_ui_api.py`(3) + `test_bs_m5_message_ui.py`(1) + `test_route_permission_manifest_unit.py`(10) = **14 passed**；既有 `test_message_center.py`(8) + `test_bs_m5_01_message_delivery.py`(2) = 10 passed；`ruff check app tests`、`mypy --no-incremental app tests`、`bandit -r app -x tests`、`bandit -r alembic -s B608`、`alembic check`（`No new upgrade operations detected.`）通过；前端 `pnpm -r test:unit`（api-client 141 / admin 221 / campus 3）、`pnpm typecheck`、`pnpm build` 通过；Playwright `admin-messages.spec.ts + admin-menu-permissions.spec.ts` **14 passed**、`campus-messages.spec.ts` **4 passed**。
   - 备注（非阻断）：mock 重发后 `next_retry_at` 为 `null`，真实后端为 `now`；当前 UI 与断言不依赖该字段，后续可顺手对齐。
-  - **合并**：待 PR / CI / 合并后回填。
+  - **合并**：PR #228 → squash `d6e4149`（2026-12-22）；PR CI 最终 head `002ce2e`：backend run `51007221651` pass 58m8s（2738 passed / 52 skipped；覆盖率门槛全过：app/rbac 80.00%、app/auth 82.50%、app/tenant 81.25%、app/audit 66.67%；ruff 与 `alembic check` 无新操作）、frontend+e2e run `51007221580`（frontend 1m1s / e2e 3m41s）、security run `51007221570` 37s 全绿；远端与本地功能分支已删。
+  - **首跑 CI 两处无关阻断处置**（已由同一审查上下文增量复核通过，0B/0M）：①security evals pip-audit 新披露 `pillow 13.0.0` CVE-2026-137940（OSV `last_affected=13.0.0`，PyPI 最新仍 13.0.0，无修复版本；backend 锁无 pillow）→ `.github/workflows/security.yml` evals 步骤临时 `--ignore-vuln CVE-2026-137940` 并登记 TD-586（上游发版后升级 `evals/uv.lock` 并删忽略）；②既有 `admin-kb.spec.ts` KB-10B 派生断言从非轮询 `expect(state.derived).toHaveLength(1)` 改为 `await expect.poll(() => state.derived.length).toBe(1)` 消除 CI 异步抢跑（本地单条复跑通过）；PR 描述已回填 CI 结果。
+  - **main push CI**：head `d6e4149` 全绿：backend run `51018751425` pass 44m27s（2026-12-22T09:10:12Z→09:54:39Z）、frontend+e2e run `51018751546`（frontend 1m1s / e2e 3m48s）、security run `51018751456` 36s。
+  - **文档收尾增量审查**（2026-12-22，同一审查上下文只读复核）：核对 PR #228 元数据（head `002ce2e`、mergeCommit `d6e4149`）、PR 与 main push 共 6 个 CI run 的结论/时长/测试计数、功能分支删除、PR 描述回填、TD-586 登记；结论 **通过（0 Blocker / 0 Major / 1 Minor）**。Minor：`docs/test-plan.md` BS-29 中 admin mock E2E 用例拆分计数陈旧，应为 `admin-messages.spec.ts` 11 + `admin-menu-permissions.spec.ts` 3 = 14（总数正确），已修正；纯文档改动不重跑测试。
 
 ### M5 第十一个功能点：M5-APV-05B 审批中心前端（2026-12-21，分支 `feature/20261221-apv-05b-approval-frontend`）
 
