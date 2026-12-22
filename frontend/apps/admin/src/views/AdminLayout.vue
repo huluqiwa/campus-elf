@@ -9,11 +9,13 @@ import { computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { useAuthStore } from "../stores/auth";
+import { TERMINATION_VIEW_PERMISSIONS } from "../termination-logic";
 
 interface MenuItem {
   index: string;
   title: string;
-  permission: string;
+  permission?: string;
+  anyPermissions?: readonly string[];
 }
 
 const MENU: MenuItem[] = [
@@ -24,6 +26,12 @@ const MENU: MenuItem[] = [
   { index: "/kb/upload", title: "上传文档", permission: "school.kb.upload" },
   // M3 KB-02B：审批中心（通过/驳回另有 school.kb.approval，抽屉内按码给控件）
   { index: "/approvals", title: "审批中心", permission: "school.approval.todo" },
+  // M5-DEL-UI：账号删除/撤权（发起/冻结/申诉复核任一权限可见）
+  {
+    index: "/account-terminations",
+    title: "账号删除/撤权",
+    anyPermissions: TERMINATION_VIEW_PERMISSIONS,
+  },
   // M5-MSG-UI：消息中心（发送/已读/重发在页面内按码给控件）
   { index: "/messages", title: "消息中心", permission: "school.message.view" },
   // M5-APV-05B：审批超时配置独立菜单，挂 school.approval.config
@@ -47,7 +55,15 @@ const route = useRoute();
 const router = useRouter();
 
 const permissions = computed(() => new Set(auth.user?.permissions ?? []));
-const visibleMenu = computed(() => MENU.filter((item) => permissions.value.has(item.permission)));
+const visibleMenu = computed(() =>
+  MENU.filter((item) => {
+    if (item.permission !== undefined) return permissions.value.has(item.permission);
+    if (item.anyPermissions !== undefined) {
+      return item.anyPermissions.some((code) => permissions.value.has(code));
+    }
+    return false;
+  }),
+);
 const activeIndex = computed(() => route.path);
 
 const identity = computed(() => {

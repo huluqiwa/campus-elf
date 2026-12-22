@@ -26,8 +26,10 @@ import {
   decideGate,
   leaveSnapshot,
   rejectSuccessText,
+  terminationSnapshot,
   userDisplayName,
 } from "../approval-logic";
+import { initiatorTypeLabel, terminationUserLabel } from "../termination-logic";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -101,6 +103,25 @@ const snapshot = computed(() => {
 const leaveInfo = computed(() =>
   request.value?.type_code === "LEAVE" ? leaveSnapshot(request.value.payload) : null,
 );
+
+const terminationInfo = computed(() =>
+  request.value?.type_code === "ACCOUNT_TERMINATION"
+    ? terminationSnapshot(request.value.payload)
+    : null,
+);
+
+const terminationSubjectLabel = computed(() => {
+  const info = terminationInfo.value;
+  if (!info) return "—";
+  if (info.subjectName?.trim()) return info.subjectName.trim();
+  if (info.subjectUserId) return terminationUserLabel(null, info.subjectUserId);
+  return "—";
+});
+
+const terminationInitiatorLabel = computed(() => {
+  const info = terminationInfo.value;
+  return info ? initiatorTypeLabel(info.initiatorType) : "—";
+});
 
 const leavePeriod = computed(() => {
   const info = leaveInfo.value;
@@ -484,6 +505,42 @@ function stepStatusMeta(status: string) {
               }}</span>
             </el-descriptions-item>
           </el-descriptions>
+        </section>
+
+        <section
+          v-else-if="request.type_code === 'ACCOUNT_TERMINATION'"
+          class="section"
+          data-testid="approval-termination-snapshot"
+        >
+          <h3>账号删除/撤权信息</h3>
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="目标账号">
+              <span data-testid="approval-termination-subject">
+                {{ terminationSubjectLabel }}
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="发起方式">
+              <span data-testid="approval-termination-initiator">
+                {{ terminationInitiatorLabel }}
+              </span>
+            </el-descriptions-item>
+            <el-descriptions-item label="申请理由">
+              <span class="leave-reason" data-testid="approval-termination-reason">
+                {{ terminationInfo?.reason ?? "—" }}
+              </span>
+            </el-descriptions-item>
+          </el-descriptions>
+          <el-alert
+            v-if="request.status === 'PENDING'"
+            class="termination-warning"
+            type="warning"
+            :closable="false"
+            show-icon
+            data-testid="approval-termination-warning"
+          >
+            通过后目标账号将被强制退出并进入 5
+            天只读保留期，到期后删除/匿名化，且不能再撤销，请谨慎处理。
+          </el-alert>
         </section>
 
         <section class="section" data-testid="approval-steps">

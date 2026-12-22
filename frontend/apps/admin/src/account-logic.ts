@@ -27,6 +27,7 @@ export const ACCOUNT_STATUS_LABELS: Record<string, string> = {
   active: "启用",
   locked: "已锁定",
   disabled: "已停用",
+  retention_readonly: "保留期只读",
 };
 
 /**

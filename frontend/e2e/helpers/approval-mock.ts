@@ -191,6 +191,21 @@ export function leaveApprovalPayload(
   };
 }
 
+/** 账号删除/撤权审批快照的最小形态（对齐 `termination/service.py` 提交时写入的 payload 键）。 */
+export function terminationApprovalPayload(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    subject_user_id: "95000000-0000-0000-0000-000000000031",
+    subject_login_id: "2026001",
+    subject_display_name: "李同学",
+    initiator_type: "ADMIN",
+    requested_by: "95000000-0000-0000-0000-000000000001",
+    reason: "违规撤权",
+    ...overrides,
+  };
+}
+
 export function approvalRequest(overrides: ApprovalRequestOverrides = {}): ApprovalRequestFixture {
   return {
     id: "90000000-0000-0000-0000-000000000001",

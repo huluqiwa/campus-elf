@@ -1,5 +1,20 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第十三个功能点：M5-DEL-UI 账号删除/撤权查询与前端（2026-12-22，分支 `feature/20261222-m5-del-ui`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`（39 文件），对照 `docs/design-briefs/M5-DEL-UI.md`（D1-A～D9-A、§8）、`AGENTS.md` 与既有账号删除/撤权后端契约；未修改文件。
+- 范围：后端 `backend/app/termination/service.py`（4 个只读服务/视图）、`backend/app/api/account_terminations.py`（4 个 GET + 任一权限依赖快路径/单码拒绝审计）、`tests/integration/test_account_termination_ui_api.py`、`tests/business/test_bs_m5_termination_ui.py`；前端 `packages/api-client/src/account-termination.ts`/单测/`index.ts`、管理端 `termination-logic.ts`/单测、`account-logic.ts`、`approval-logic.ts`、`AccountTerminationsView.vue`、`TerminationDetailDrawer.vue`、`TerminationSubmitDialog.vue`、`TerminationActionDialog.vue`、`ApprovalDetailDrawer.vue`、路由/菜单、C 端 `termination-api.ts`/`termination-logic.ts`/单测/`AccountTerminationView.vue`/首页/路由、mock E2E `termination-mock.ts`/`admin-account-terminations.spec.ts`/`campus-account-termination.spec.ts`/`admin-approvals.spec.ts`；设计简报与 design/handoff/README/test-plan/tech-debt。
+- **审查结论：通过 — 0 Blocker / 0 Major / 5 Minor。**
+  - 已核实无 Major：4 个 GET 均按 `principal.tenant_id` 走 `TenantScopedRepository.base_query()`；C 端 `/me` 仅按 `principal.user_id` 查询；跨租/不存在统一 404；任一权限依赖快路径放行、否则按单码 `ensure_any_permission` 写 `auth.permission.denied`（规避 `resource_id` 64 字符上限），成功不写审计；C 端最小字段不含操作人/理由/冻结理由/审批单号，B 端不返登录名/邮箱/学号，详情 proof 仅时间字段，候选同租 active 排除本人、转义 `\ % _`、`limit+1 has_more`；既有 5 个 POST/状态机/只读门禁/迁移未改；前端门禁、游标栈/失败保留旧行/重试/空态、幂等键复用与 `revoke`/C 端二次确认、审批中心 `ACCOUNT_TERMINATION` 摘要与专用审批码门禁、文档计数与口径均核对通过。
+- **Minor（5）处置**：
+  - m1 测试覆盖缺口：审查后已在 `test_account_termination_ui_api.py` 补候选 `q` 含 `\` 的转义匹配、`display_name IS NULL` 的 `NULLS LAST` 排序与 C 端 `/me` 非法游标 422 信封断言；E2E 未直接覆盖详情加载失败/重试与 proof 时间非空展示，登记 TD-589（已延后，复查时点 M5 收尾评审或下一轮 E2E 补强）。
+  - m2 `docs/test-plan.md` BS-30「既有写接口回归」措辞改为「既有写接口仅作前置造数，写接口专项回归见已有 `test_account_termination.py`」。
+  - m3 `terminationUserLabel` 空显示名回退统一为 `id.slice(0, 8)`（与 MSG-UI「用户 短ID 前 8 位」一致）并同步单测。
+  - m4 管理端路由守卫去掉 `anyPermissions.length > 0`，空 `anyPermissions` 视为无权（fail-closed）。
+  - m5 提交前清理 `.zcode/tmp/` 测试栈临时文件；本地未安装 `bandit`，PR 描述注明交 PR security CI 兜底。
+- 审查后复跑：后端 `test_account_termination_ui_api.py` 3 passed、`ruff check app tests scripts alembic` 通过；前端 `termination-logic.test.ts` 11 passed、`pnpm typecheck` 通过。
+- **合并**：待 PR（PR CI 全绿后回填 PR 编号、squash commit 与 CI run）。
+
 ### M5 第十二个功能点：M5-MSG-UI 消息中心前端 B+C（2026-12-22，分支 `feature/20261222-m5-msg-ui`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-MSG-UI.md`（D1-A～D8-A，用户已确认）、`AGENTS.md` 与既有后端消息契约；未修改文件。首轮不通过后由同一审查上下文复审。

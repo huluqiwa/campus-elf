@@ -47,6 +47,7 @@ describe("statusLabel / typeLabel", () => {
     expect(statusLabel("active")).toBe("启用");
     expect(statusLabel("locked")).toBe("已锁定");
     expect(statusLabel("disabled")).toBe("已停用");
+    expect(statusLabel("retention_readonly")).toBe("保留期只读");
     expect(typeLabel("teacher")).toBe("教师");
     expect(typeLabel("school_admin")).toBe("校方管理员");
     expect(typeLabel("student")).toBe("学生");

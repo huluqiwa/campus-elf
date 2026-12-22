@@ -18,7 +18,7 @@ export const APPROVAL_CONFIG_CODE = "school.approval.config";
 export const KB_APPROVAL_CODE = "school.kb.approval";
 /** 请假审批类型的通过/驳回权限码（后端 LEAVE 类型）。 */
 export const LEAVE_APPROVAL_CODE = "school.approval.leave";
-/** 账号删除/撤权审批类型权限码（本页仅用于展示/筛选，决定按钮另点 TD-567）。 */
+/** 账号删除/撤权审批类型的通过/驳回权限码（后端 ACCOUNT_TERMINATION 类型）。 */
 export const ACCOUNT_TERMINATION_APPROVAL_CODE = "school.approval.account_termination";
 /** 提交审批与撤销自助路径的权限码（后端 `UploaderDep`）。 */
 export const KB_UPLOAD_CODE = "school.kb.upload";
@@ -34,12 +34,17 @@ export const TIMEOUT_MAX_HOURS = 720;
 export const CONFIG_REASON_MAX_LENGTH = 200;
 
 /** 本页能决定与展示的审批类型（与后端动态分发同口径）。 */
-export const SUPPORTED_TYPE_CODES: readonly string[] = ["KB_DOCUMENT", "LEAVE"];
+export const SUPPORTED_TYPE_CODES: readonly string[] = [
+  "KB_DOCUMENT",
+  "LEAVE",
+  "ACCOUNT_TERMINATION",
+];
 
 /** 类型 → 通过/驳回所需权限码。 */
 const DECIDE_PERMISSION_BY_TYPE: Record<string, string> = {
   KB_DOCUMENT: KB_APPROVAL_CODE,
   LEAVE: LEAVE_APPROVAL_CODE,
+  ACCOUNT_TERMINATION: ACCOUNT_TERMINATION_APPROVAL_CODE,
 };
 
 export interface ApprovalStatusMeta {
@@ -231,6 +236,7 @@ function missingPermissionHint(code: string): string {
     [KB_APPROVAL_CODE]: "知识库审批",
     [KB_UPLOAD_CODE]: "知识库上传",
     [LEAVE_APPROVAL_CODE]: "请假审批",
+    [ACCOUNT_TERMINATION_APPROVAL_CODE]: "账号删除/撤权审批",
   };
   const label = labels[code];
   return label ? `缺少「${label}」权限，这一项用不了` : "缺少相应权限，这一项用不了";
@@ -314,21 +320,52 @@ export function leaveSnapshot(
   };
 }
 
+/** 账号删除/撤权审批快照里的展示字段（提交时由后端写入，D4-A 仅对持审批权限者下发）。 */
+export interface TerminationSnapshot {
+  subjectName: string | null;
+  subjectUserId: string | null;
+  initiatorType: string | null;
+  reason: string | null;
+}
+
+export function terminationSnapshot(
+  payload: Record<string, unknown> | null | undefined,
+): TerminationSnapshot | null {
+  if (!payload) return null;
+  return {
+    subjectName: payloadText(payload, "subject_display_name"),
+    subjectUserId: payloadText(payload, "subject_user_id"),
+    initiatorType: payloadText(payload, "initiator_type"),
+    reason: payloadText(payload, "reason"),
+  };
+}
+
 export function approveConfirmText(request: ApprovalRequestView): string {
   if (request.type_code === "LEAVE") {
     return `确认通过「${request.title}」？通过后该请假申请生效，且不能再撤销本审批。`;
+  }
+  if (request.type_code === "ACCOUNT_TERMINATION") {
+    return `确认通过「${request.title}」？通过后该账号将被强制退出并进入 5 天只读保留期，到期后删除/匿名化，且不能再撤销本审批。`;
   }
   return `确认通过「${request.title}」？通过后该版本即可创建构建任务，且不能再撤销本审批。`;
 }
 
 export function approveSuccessText(request: ApprovalRequestView): string {
-  return request.type_code === "LEAVE" ? "已通过该请假申请" : "已通过该审批单";
+  if (request.type_code === "LEAVE") return "已通过该请假申请";
+  if (request.type_code === "ACCOUNT_TERMINATION") {
+    return "已通过该账号删除/撤权申请，账号已进入保留期只读";
+  }
+  return "已通过该审批单";
 }
 
 export function rejectSuccessText(request: ApprovalRequestView): string {
-  return request.type_code === "LEAVE"
-    ? "已驳回该请假申请，学生可在请假详情查看理由"
-    : "已驳回该审批单，提交人会在已办列表看到理由";
+  if (request.type_code === "LEAVE") {
+    return "已驳回该请假申请，学生可在请假详情查看理由";
+  }
+  if (request.type_code === "ACCOUNT_TERMINATION") {
+    return "已驳回该账号删除/撤权申请，申请人可在进度中查看结果";
+  }
+  return "已驳回该审批单，提交人会在已办列表看到理由";
 }
 
 /** 从 ApiError detail 里取机器可读码（`rbac-logic.rbacErrorCode` 同型）。 */

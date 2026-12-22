@@ -9,6 +9,7 @@ import {
   approvalRequest,
   leaveApprovalPayload,
   mockApprovalsApi,
+  terminationApprovalPayload,
 } from "./helpers/approval-mock";
 
 // M3 KB-02B 审批中心（接口 mock）：待办/已办、游标翻页、详情抽屉（快照/步骤/留痕）、
@@ -634,4 +635,68 @@ test("抄送保存 403：沿用全局服务端 message 提示并重读详情，�
   await expect.poll(() => mock.captures.detailIds.length).toBeGreaterThan(detailCount);
   expect(mock.captures.ccReplaceCalls).toHaveLength(1);
   await expect(drawer.getByTestId("approval-cc-item")).toHaveCount(0);
+});
+
+const TERMINATION_PENDING = "90000000-0000-0000-0000-000000000030";
+const TERMINATION_APPROVAL_ONLY = ["school.approval.todo", "school.approval.account_termination"];
+
+function terminationRequest() {
+  return approvalRequest({
+    id: TERMINATION_PENDING,
+    type_code: "ACCOUNT_TERMINATION",
+    title: "账号删除/撤权审批：李同学",
+    submitter_id: "95000000-0000-0000-0000-000000000009",
+    document_version_id: null,
+    account_termination_request_id: "term-1",
+    payload: terminationApprovalPayload(),
+  });
+}
+
+test("账号删除/撤权审批：持专用审批码可见摘要/警示并通过（确认含强制退出与 5 天保留期）", async ({
+  page,
+}) => {
+  const mock = await mockApprovalsApi(page, { requests: [terminationRequest()] });
+  await mockAuth(page, {
+    authenticated: true,
+    user: { permissions: TERMINATION_APPROVAL_ONLY },
+  });
+
+  await page.goto("/approvals");
+  await page.getByTestId(`approval-row-${TERMINATION_PENDING}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  const snapshot = drawer.getByTestId("approval-termination-snapshot");
+  await expect(snapshot).toBeVisible();
+  await expect(snapshot.getByTestId("approval-termination-subject")).toHaveText("李同学");
+  await expect(snapshot.getByTestId("approval-termination-initiator")).toHaveText("管理员发起");
+  await expect(snapshot.getByTestId("approval-termination-reason")).toHaveText("违规撤权");
+  await expect(snapshot.getByTestId("approval-termination-warning")).toContainText(
+    "5 天只读保留期",
+  );
+  await expect(snapshot).not.toContainText("2026001");
+  await expect(drawer.getByTestId("approval-approve")).toBeVisible();
+
+  await drawer.getByTestId("approval-approve").click();
+  const box = page.locator(".el-message-box");
+  await expect(box).toContainText("强制退出");
+  await expect(box).toContainText("5 天只读保留期");
+  await expect(box).toContainText("不能再撤销");
+  await confirmMessageBox(page);
+
+  await expect(drawer.getByTestId("approval-status")).toContainText("已通过");
+  expect(mock.captures.decideCalls).toEqual([
+    { id: TERMINATION_PENDING, action: "approve", body: {} },
+  ]);
+});
+
+test("账号删除/撤权审批：只持待办码时不给通过/驳回并提示缺专用审批权限", async ({ page }) => {
+  await mockApprovalsApi(page, { requests: [terminationRequest()] });
+  await mockAuth(page, { authenticated: true, user: { permissions: TODO_ONLY } });
+
+  await page.goto("/approvals");
+  await page.getByTestId(`approval-row-${TERMINATION_PENDING}`).click();
+  const drawer = page.getByTestId("approval-drawer");
+  await expect(drawer.getByTestId("approval-termination-snapshot")).toBeVisible();
+  await expect(drawer.getByTestId("approval-decide-hint")).toContainText("账号删除/撤权审批");
+  await expect(drawer.getByTestId("approval-approve")).toHaveCount(0);
+  await expect(drawer.getByTestId("approval-reject")).toHaveCount(0);
 });

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 
 import { useAuthStore } from "../stores/auth";
+import AccountTerminationView from "../views/AccountTerminationView.vue";
 import ChangePasswordView from "../views/ChangePasswordView.vue";
 import ChatView from "../views/ChatView.vue";
 import ConversationsView from "../views/ConversationsView.vue";
@@ -54,6 +55,12 @@ export const router = createRouter({
       meta: { requiresAuth: true },
     },
     { path: "/messages", name: "messages", component: MessagesView, meta: { requiresAuth: true } },
+    {
+      path: "/account-termination",
+      name: "account-termination",
+      component: AccountTerminationView,
+      meta: { requiresAuth: true },
+    },
     {
       path: "/leaves/:id/edit",
       name: "leave-edit",

@@ -64,6 +64,9 @@ declare module 'vue' {
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SendMessageDialog: typeof import('./components/SendMessageDialog.vue')['default']
+    TerminationActionDialog: typeof import('./components/TerminationActionDialog.vue')['default']
+    TerminationDetailDrawer: typeof import('./components/TerminationDetailDrawer.vue')['default']
+    TerminationSubmitDialog: typeof import('./components/TerminationSubmitDialog.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

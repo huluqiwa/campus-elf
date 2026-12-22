@@ -1,7 +1,9 @@
 import { createRouter, createWebHistory } from "vue-router";
 
 import { useAuthStore } from "../stores/auth";
+import { TERMINATION_VIEW_PERMISSIONS } from "../termination-logic";
 import AdminLayout from "../views/AdminLayout.vue";
+import AccountTerminationsView from "../views/AccountTerminationsView.vue";
 import ApprovalTypeSettingsView from "../views/ApprovalTypeSettingsView.vue";
 import ApprovalsView from "../views/ApprovalsView.vue";
 import ChangePasswordView from "../views/ChangePasswordView.vue";
@@ -89,6 +91,13 @@ export const router = createRouter({
           name: "approvals",
           component: ApprovalsView,
           meta: { requiresAuth: true, permission: "school.approval.todo" },
+        },
+        {
+          // M5-DEL-UI：账号删除/撤权管理页，任一终止管理权限可进；写动作在页面按状态/权限给控件
+          path: "account-terminations",
+          name: "account-terminations",
+          component: AccountTerminationsView,
+          meta: { requiresAuth: true, anyPermissions: [...TERMINATION_VIEW_PERMISSIONS] },
         },
         {
           // M5-MSG-UI：消息中心挂 school.message.view；发送/已读/重发在页面内按码给控件
@@ -182,6 +191,13 @@ router.beforeEach(async (to) => {
   }
   const permission = to.meta.permission as string | undefined;
   if (permission !== undefined && !auth.user?.permissions.includes(permission)) {
+    return { name: "forbidden" };
+  }
+  const anyPermissions = to.meta.anyPermissions as string[] | undefined;
+  if (
+    anyPermissions !== undefined &&
+    !anyPermissions.some((code) => auth.user?.permissions.includes(code))
+  ) {
     return { name: "forbidden" };
   }
   return true;
