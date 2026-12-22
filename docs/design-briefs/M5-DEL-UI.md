@@ -7,7 +7,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-22 |
-| 状态 | 用户已确认（4 个高风险点，2026-12-22）；独立审查通过（0 Blocker / 0 Major / 5 Minor 已处置），待 PR/CI |
+| 状态 | 用户已确认（4 个高风险点，2026-12-22）；已合并（PR #230 → squash `cdbbf7b`，PR CI 与 main push CI 全绿，独立审查 0 Blocker / 0 Major / 5 Minor 已处置） |
 | 关联功能点 | M5-DEL-UI：账号删除/撤权 C 端自助与进度查询 + B 端管理页 + 审批中心终止审批决定 + 管理端人员/账号状态文案 |
 | 计划分支 | `feature/20261222-m5-del-ui` |
 | 验收引用 | `docs/spec.md` §3.4.1、`docs/design.md` §4.5、`docs/milestone.md` §8 M5、TD-567 |
@@ -233,3 +233,4 @@
 - **本地验证**：后端新增 `tests/integration/test_account_termination_ui_api.py` 3 + `tests/business/test_bs_m5_termination_ui.py` 3，与既有 `tests/integration/test_account_termination.py` 合计 23 passed；路由权限清单/SQL 守卫/终止单测通过；ruff `app tests scripts alembic`、mypy `--no-incremental app tests`、`alembic check` 通过；bandit 本机未安装，交 PR security CI。前端 `pnpm typecheck`、`pnpm build`、`pnpm test:unit`、lint/format 通过；Playwright mock E2E 新增 `admin-account-terminations.spec.ts` 9 + `campus-account-termination.spec.ts` 6、`admin-approvals.spec.ts` 新增 2，加 `admin-menu-permissions.spec.ts` 3 合计 **42 passed**。
 - **未做/限制**：不开放删除证明下载/证据查看、管理页第二套审批入口、实时推送、批量撤权、按学号/工号/拼音搜索；未新增全栈 E2E（以 mock E2E + 后端集成/业务作为门禁证据）；TD-570 保持开放。
 - **独立审查（2026-12-22）**：通过 — 0 Blocker / 0 Major / 5 Minor。审查后已处置：补候选 `\` 转义、`NULLS LAST` 与 C 端非法游标 422 集成断言；修正 `test-plan.md` BS-30 写接口回归措辞；`terminationUserLabel` 空名回退统一为前 8 位短 ID；管理端路由守卫空 `anyPermissions` 视为无权（fail-closed）；清理 `.zcode/tmp/`（bandit 交 PR security CI）。剩余管理端 E2E 详情失败重试与 proof 时间非空展示覆盖缺口登记 TD-589；完整审查记录见 `docs/review-log.md`。
+- **合并与 CI（2026-12-22）**：PR #230 → squash `cdbbf7b`（mergedAt 12:24:56Z，最终 head `d246187`）。PR CI 全绿：backend run `51047085110` 46m9s（`2744 passed / 52 skipped`；app/rbac 80.00%、app/auth 82.50%、app/tenant 81.25%、app/audit 66.67% 门槛全过；ruff 通过、`alembic check` 无新操作）、frontend+e2e run `51047085000`（1m2s / 3m36s）、secrets-and-deps run `51047084998` 35s。main push CI 全绿：backend run `51056811752` 58m54s（`2744 passed / 52 skipped`，覆盖率门槛全过）、frontend run `51056811728`（53s / 3m52s）、security run `51056811733` 33s。远端与本地功能分支已删，测试栈容器与 `.zcode/tmp/` 临时文件已清理。
