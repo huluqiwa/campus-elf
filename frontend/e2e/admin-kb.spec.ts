@@ -1971,7 +1971,8 @@ test("KB-10B confirm 码+role 双判：派生 201 翻转 confirmed；无 role �
   await expect(ok.drawer.getByTestId("kb-derive-open")).toBeVisible();
   await ok.drawer.getByTestId("kb-derive-open").click();
   const state = ok.mock.state.chunkEditsByVersion[KB10B_VERSION_ID];
-  await expect(state.derived).toHaveLength(1);
+  // 派生请求是异步的，轮询等待 mock 状态落定，避免 CI 上抢跑。
+  await expect.poll(() => state.derived.length).toBe(1);
   // 卡 E6：派生后再开编辑对话框 → 横幅引导（防静默搁浅）
   await ok.drawer.getByTestId("kb-chunks-open").first().click();
   await ok.drawer.getByTestId("kb-chunk-edit-open").first().click();

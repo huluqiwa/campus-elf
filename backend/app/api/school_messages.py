@@ -20,6 +20,8 @@ from pydantic import BaseModel
 from app.api.message_schemas import (
     DeliveryResponse,
     MessageListResponse,
+    MessageRecipientCandidateListResponse,
+    MessageRecipientCandidateResponse,
     MessageResponse,
     SendMessageRequest,
     delivery_response,
@@ -29,6 +31,7 @@ from app.api.message_schemas import (
 from app.auth.principal import Principal, require_permission
 from app.messaging.service import (
     MessageError,
+    list_message_recipient_candidates,
     list_school_messages,
     mark_message_read,
     record_message_denied,
@@ -96,6 +99,33 @@ async def list_school_messages_endpoint(
     return MessageListResponse(
         messages=[message_response(view) for view in views],
         next_cursor=next_cursor,
+    )
+
+
+@router.get("/recipient-candidates", response_model=MessageRecipientCandidateListResponse)
+async def list_message_recipient_candidates_endpoint(
+    principal: Annotated[Principal, _SendDep],
+    q: str | None = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> MessageRecipientCandidateListResponse:
+    """发消息收件人远程搜索（仅同租 active 非本人，只返回 id + 显示名）。"""
+
+    tenant_id = _tenant_or_403(principal)
+    try:
+        items, has_more = await list_message_recipient_candidates(
+            tenant_id=tenant_id,
+            actor_id=principal.user_id,
+            q=q,
+            limit=limit,
+        )
+    except MessageError as exc:
+        raise http_error(exc) from exc
+    return MessageRecipientCandidateListResponse(
+        items=[
+            MessageRecipientCandidateResponse(id=item.id, display_name=item.display_name)
+            for item in items
+        ],
+        has_more=has_more,
     )
 
 

@@ -10,6 +10,7 @@ import LeaveDetailView from "../views/LeaveDetailView.vue";
 import LeaveFormView from "../views/LeaveFormView.vue";
 import LeavesView from "../views/LeavesView.vue";
 import LoginView from "../views/LoginView.vue";
+import MessagesView from "../views/MessagesView.vue";
 import ResetPasswordView from "../views/ResetPasswordView.vue";
 
 export const router = createRouter({
@@ -52,6 +53,7 @@ export const router = createRouter({
       component: LeaveDetailView,
       meta: { requiresAuth: true },
     },
+    { path: "/messages", name: "messages", component: MessagesView, meta: { requiresAuth: true } },
     {
       path: "/leaves/:id/edit",
       name: "leave-edit",

@@ -43,6 +43,16 @@ class DeliveryResponse(BaseModel):
     sent_at: datetime | None
 
 
+class MessageRecipientCandidateResponse(BaseModel):
+    id: UUID
+    display_name: str | None
+
+
+class MessageRecipientCandidateListResponse(BaseModel):
+    items: list[MessageRecipientCandidateResponse]
+    has_more: bool
+
+
 class MessageResponse(BaseModel):
     id: UUID
     thread_id: UUID
@@ -50,7 +60,9 @@ class MessageResponse(BaseModel):
     subject: str | None
     sender_id: UUID | None
     sender_platform_id: UUID | None
+    sender_display_name: str | None
     receiver_id: UUID
+    receiver_display_name: str | None
     content: str
     read_at: datetime | None
     template_code: str | None
@@ -91,7 +103,9 @@ def message_response(view: MessageView, *, replayed: bool = False) -> MessageRes
         subject=view.subject,
         sender_id=view.sender_id,
         sender_platform_id=view.sender_platform_id,
+        sender_display_name=view.sender_display_name,
         receiver_id=view.receiver_id,
+        receiver_display_name=view.receiver_display_name,
         content=view.content,
         read_at=view.read_at,
         template_code=view.template_code,
