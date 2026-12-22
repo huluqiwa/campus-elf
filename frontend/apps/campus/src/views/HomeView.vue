@@ -11,6 +11,13 @@ const canLeave = computed(() => auth.user?.permissions?.includes("campus.leave.c
 const canMessages = computed(
   () => auth.user?.permissions?.includes("campus.message.view") ?? false,
 );
+const canAccountTermination = computed(() => {
+  const perms = auth.user?.permissions ?? [];
+  return (
+    perms.includes("campus.account_termination.request") ||
+    perms.includes("campus.account_termination.appeal")
+  );
+});
 
 async function logout(): Promise<void> {
   await auth.logout();
@@ -55,6 +62,16 @@ async function logout(): Promise<void> {
         @click="router.push({ name: 'messages' })"
       >
         消息中心
+      </van-button>
+      <van-button
+        v-if="canAccountTermination"
+        round
+        block
+        type="primary"
+        data-testid="go-account-termination"
+        @click="router.push({ name: 'account-termination' })"
+      >
+        账号删除与保留期
       </van-button>
       <van-button
         round

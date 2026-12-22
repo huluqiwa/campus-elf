@@ -22,6 +22,7 @@ import {
   leaveSnapshot,
   rejectSuccessText,
   shortUserId,
+  terminationSnapshot,
   userDisplayName,
 } from "./approval-logic";
 
@@ -234,6 +235,27 @@ describe("decideGate", () => {
     expect(denied.allowed).toBe(false);
     expect(denied.hint).toContain("知识库审批");
   });
+
+  it("ACCOUNT_TERMINATION 需要 school.approval.account_termination，且仍要求 PENDING", () => {
+    const termination = request({
+      type_code: "ACCOUNT_TERMINATION",
+      title: "账号删除/撤权审批：李同学",
+      account_termination_request_id: "term-1",
+    });
+    const denied = decideGate(termination, [
+      "school.approval.todo",
+      "school.kb.approval",
+      "school.approval.leave",
+    ]);
+    expect(denied.allowed).toBe(false);
+    expect(denied.hint).toContain("账号删除/撤权审批");
+    expect(decideGate(termination, ["school.approval.account_termination"]).allowed).toBe(true);
+    expect(
+      decideGate(request({ ...termination, status: "APPROVED" }), [
+        "school.approval.account_termination",
+      ]).allowed,
+    ).toBe(false);
+  });
 });
 
 describe("cancelGate", () => {
@@ -313,6 +335,44 @@ describe("leaveSnapshot / 文案", () => {
     expect(approveConfirmText(leave)).toContain("请假申请生效");
     expect(approveSuccessText(leave)).toBe("已通过该请假申请");
     expect(rejectSuccessText(leave)).toContain("请假详情");
+  });
+
+  it("终止审批摘要从快照取字段；空快照为 null，缺字段给 null", () => {
+    expect(terminationSnapshot(null)).toBeNull();
+    expect(
+      terminationSnapshot({
+        subject_user_id: "u-2",
+        subject_display_name: "李同学",
+        initiator_type: "ADMIN",
+        reason: "违规撤权",
+      }),
+    ).toEqual({
+      subjectName: "李同学",
+      subjectUserId: "u-2",
+      initiatorType: "ADMIN",
+      reason: "违规撤权",
+    });
+    expect(terminationSnapshot({ subject_display_name: 123 })).toEqual({
+      subjectName: null,
+      subjectUserId: null,
+      initiatorType: null,
+      reason: null,
+    });
+  });
+
+  it("终止审批的通过确认明确警示强制退出/5 天只读/不可撤销；驳回/成功文案区分类型", () => {
+    const termination = request({
+      type_code: "ACCOUNT_TERMINATION",
+      title: "账号删除/撤权审批：李同学",
+      account_termination_request_id: "term-1",
+    });
+    const confirm = approveConfirmText(termination);
+    expect(confirm).toContain("退出");
+    expect(confirm).toContain("5 天");
+    expect(confirm).toContain("只读");
+    expect(confirm).toContain("不能再撤销");
+    expect(approveSuccessText(termination)).toBe("已通过该账号删除/撤权申请，账号已进入保留期只读");
+    expect(rejectSuccessText(termination)).toContain("进度");
   });
 });
 

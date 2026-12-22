@@ -20,7 +20,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, cast
 from uuid import UUID, uuid4
 
-from sqlalchemy import text
+from sqlalchemy import and_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,16 +46,19 @@ from app.db.models.termination import (
     ACTIVE_TERMINATION_STATUSES,
     INITIATOR_ADMIN,
     INITIATOR_SELF,
+    INITIATORS,
     RETENTION_PERIOD,
     TERMINATION_APPEALED,
     TERMINATION_FROZEN,
     TERMINATION_PENDING_APPROVAL,
     TERMINATION_REJECTED,
     TERMINATION_RETENTION_READONLY,
+    TERMINATION_STATUSES,
     AccountTerminationEvent,
     AccountTerminationRequest,
+    DeletionProof,
 )
-from app.db.repository import ScopeBypass, TenantScopedRepository
+from app.db.repository import CursorError, ScopeBypass, TenantScopedRepository
 from app.db.session import db_session
 from app.messaging.service import MessageError, create_tenant_message_in_session
 from app.rbac.admin import SUPER_ADMIN_ROLE_CODE
@@ -86,6 +89,8 @@ SUBJECT_FROZEN = "账号删除/撤权保留期已冻结"
 SUBJECT_UNFROZEN = "账号删除/撤权保留期已复核恢复"
 
 MAX_EXTEND_DAYS = 30
+MAX_TERMINATION_CANDIDATE_QUERY_LENGTH = 50
+MAX_TERMINATION_CANDIDATE_LIMIT = 50
 
 # MSG-05 口径：这四类消息域错误降级为「不通知但主流程继续」并留痕；其余错误整笔回滚。
 NOTIFY_SKIP_CODES = frozenset(
@@ -132,6 +137,92 @@ class AccountTerminationView:
     retention_end_at: datetime | None
     created_at: datetime
     replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MyTerminationEventView:
+    """C 端本人进度事件（只含事件类型与时间，不含操作人/内部备注）。"""
+
+    event_type: str
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class MyTerminationView:
+    """C 端本人可见的终止申请进度（最小字段）。"""
+
+    id: UUID
+    status: str
+    initiator_type: str
+    retention_start_at: datetime | None
+    retention_end_at: datetime | None
+    freeze_started_at: datetime | None
+    appeal_submitted_at: datetime | None
+    created_at: datetime
+    reject_reason: str | None
+    events: tuple[MyTerminationEventView, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class TerminationListItemView:
+    """B 端终止申请列表项（不含登录名/邮箱/学号/工号/证件等敏感字段）。"""
+
+    id: UUID
+    status: str
+    initiator_type: str
+    subject_user_id: UUID
+    subject_display_name: str | None
+    subject_user_type: str | None
+    requested_by: UUID
+    requested_by_display_name: str | None
+    retention_end_at: datetime | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TerminationEventView:
+    """B 端详情时间线事件（操作人显示名可空，原因仅授权管理端可见）。"""
+
+    event_type: str
+    created_at: datetime
+    actor_id: UUID | None
+    actor_display_name: str | None
+    reason: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TerminationDetailView:
+    """B 端终止申请详情（不返回删除证明对象键/范围哈希/删除范围 JSON）。"""
+
+    id: UUID
+    status: str
+    initiator_type: str
+    subject_user_id: UUID
+    subject_display_name: str | None
+    subject_user_type: str | None
+    requested_by: UUID
+    requested_by_display_name: str | None
+    reason: str | None
+    approval_request_id: UUID | None
+    retention_start_at: datetime | None
+    retention_end_at: datetime | None
+    freeze_started_at: datetime | None
+    freeze_reason: str | None
+    appeal_submitted_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+    events: tuple[TerminationEventView, ...]
+    proof_generated_at: datetime | None
+    proof_backup_expiry_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TerminationSubjectCandidateView:
+    """管理员发起撤权/删除时的账号候选（只含 id/显示名/类型）。"""
+
+    id: UUID
+    display_name: str | None
+    user_type: str
 
 
 def _require_idempotency_key(key: str | None) -> str:
@@ -264,6 +355,10 @@ def _event_repo(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepositor
 
 def _user_repo(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[User]:
     return TenantScopedRepository(session, User, tenant_id, scope=_BYPASS)
+
+
+def _proof_repo(session: AsyncSession, tenant_id: UUID) -> TenantScopedRepository[DeletionProof]:
+    return TenantScopedRepository(session, DeletionProof, tenant_id, scope=_BYPASS)
 
 
 async def _find_by_key(
@@ -1894,9 +1989,324 @@ async def record_termination_denied(
         )
 
 
+async def _load_user_profiles(
+    session: AsyncSession, tenant_id: UUID, user_ids: set[UUID]
+) -> dict[UUID, tuple[str | None, str]]:
+    """同租批量取用户显示名与类型；缺失/已匿名化用户返回空映射项。"""
+
+    if not user_ids:
+        return {}
+    rows = (
+        await session.execute(
+            _user_repo(session, tenant_id)
+            .base_query()
+            .with_only_columns(User.id, User.display_name, User.user_type)
+            .where(User.id.in_(user_ids))
+        )
+    ).all()
+    return {row[0]: (row[1], row[2]) for row in rows}
+
+
+async def _load_events_by_request(
+    session: AsyncSession, tenant_id: UUID, request_ids: set[UUID]
+) -> dict[UUID, list[AccountTerminationEvent]]:
+    if not request_ids:
+        return {}
+    rows = (
+        (
+            await session.execute(
+                _event_repo(session, tenant_id)
+                .base_query()
+                .where(AccountTerminationEvent.request_id.in_(request_ids))
+                .order_by(
+                    AccountTerminationEvent.created_at.asc(),
+                    AccountTerminationEvent.id.asc(),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[UUID, list[AccountTerminationEvent]] = {}
+    for event in rows:
+        grouped.setdefault(event.request_id, []).append(event)
+    return grouped
+
+
+async def list_my_terminations(
+    *,
+    tenant_id: UUID,
+    subject_user_id: UUID,
+    limit: int = 20,
+    cursor: str | None = None,
+) -> tuple[list[MyTerminationView], str | None]:
+    """C 端本人进度：按被处理人查询（含本人自提与管理员发起），最小字段。"""
+
+    if limit < 1 or limit > MAX_TERMINATION_CANDIDATE_LIMIT:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_LIMIT_INVALID",
+            f"每页条数需在 1–{MAX_TERMINATION_CANDIDATE_LIMIT} 之间",
+            422,
+            field="limit",
+        )
+    async with db_session(tenant_id=tenant_id) as session:
+        try:
+            requests, next_cursor = await _termination_repo(session, tenant_id).list_cursor(
+                limit=limit,
+                cursor=cursor,
+                extra=AccountTerminationRequest.subject_user_id == subject_user_id,
+            )
+        except CursorError as exc:
+            raise TerminationError(
+                "ACCOUNT_TERMINATION_CURSOR_INVALID", "分页游标非法", 422, field="cursor"
+            ) from exc
+        events_by_request = await _load_events_by_request(
+            session, tenant_id, {request.id for request in requests}
+        )
+        items: list[MyTerminationView] = []
+        for request in requests:
+            events = events_by_request.get(request.id, [])
+            reject_reason = next(
+                (
+                    event.reason
+                    for event in reversed(events)
+                    if event.event_type == "rejected" and event.reason
+                ),
+                None,
+            )
+            items.append(
+                MyTerminationView(
+                    id=request.id,
+                    status=request.status,
+                    initiator_type=request.initiator_type,
+                    retention_start_at=request.retention_start_at,
+                    retention_end_at=request.retention_end_at,
+                    freeze_started_at=request.freeze_started_at,
+                    appeal_submitted_at=request.appeal_submitted_at,
+                    created_at=request.created_at,
+                    reject_reason=reject_reason,
+                    events=tuple(
+                        MyTerminationEventView(
+                            event_type=event.event_type, created_at=event.created_at
+                        )
+                        for event in events
+                    ),
+                )
+            )
+        return items, next_cursor
+
+
+async def list_terminations(
+    *,
+    tenant_id: UUID,
+    status: str | None = None,
+    initiator_type: str | None = None,
+    limit: int = 20,
+    cursor: str | None = None,
+) -> tuple[list[TerminationListItemView], str | None]:
+    """B 端终止申请列表：状态/发起方式筛选 + keyset 游标，最小字段。"""
+
+    if limit < 1 or limit > MAX_TERMINATION_CANDIDATE_LIMIT:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_LIMIT_INVALID",
+            f"每页条数需在 1–{MAX_TERMINATION_CANDIDATE_LIMIT} 之间",
+            422,
+            field="limit",
+        )
+    conditions = []
+    if status is not None and status.strip():
+        normalized_status = status.strip()
+        if normalized_status not in TERMINATION_STATUSES:
+            raise TerminationError(
+                "ACCOUNT_TERMINATION_FILTER_INVALID",
+                "状态筛选值非法",
+                422,
+                field="status",
+            )
+        conditions.append(AccountTerminationRequest.status == normalized_status)
+    if initiator_type is not None and initiator_type.strip():
+        normalized_initiator = initiator_type.strip()
+        if normalized_initiator not in INITIATORS:
+            raise TerminationError(
+                "ACCOUNT_TERMINATION_FILTER_INVALID",
+                "发起方式筛选值非法",
+                422,
+                field="initiator_type",
+            )
+        conditions.append(AccountTerminationRequest.initiator_type == normalized_initiator)
+    async with db_session(tenant_id=tenant_id) as session:
+        try:
+            requests, next_cursor = await _termination_repo(session, tenant_id).list_cursor(
+                limit=limit,
+                cursor=cursor,
+                extra=and_(*conditions) if conditions else None,
+            )
+        except CursorError as exc:
+            raise TerminationError(
+                "ACCOUNT_TERMINATION_CURSOR_INVALID", "分页游标非法", 422, field="cursor"
+            ) from exc
+        user_ids = {request.subject_user_id for request in requests} | {
+            request.requested_by for request in requests
+        }
+        profiles = await _load_user_profiles(session, tenant_id, user_ids)
+        items: list[TerminationListItemView] = []
+        for request in requests:
+            subject_profile = profiles.get(request.subject_user_id)
+            requester_profile = profiles.get(request.requested_by)
+            items.append(
+                TerminationListItemView(
+                    id=request.id,
+                    status=request.status,
+                    initiator_type=request.initiator_type,
+                    subject_user_id=request.subject_user_id,
+                    subject_display_name=(
+                        subject_profile[0] if subject_profile is not None else None
+                    ),
+                    subject_user_type=(
+                        subject_profile[1] if subject_profile is not None else None
+                    ),
+                    requested_by=request.requested_by,
+                    requested_by_display_name=(
+                        requester_profile[0] if requester_profile is not None else None
+                    ),
+                    retention_end_at=request.retention_end_at,
+                    created_at=request.created_at,
+                )
+            )
+        return items, next_cursor
+
+
+async def get_termination_detail(
+    *,
+    tenant_id: UUID,
+    termination_id: UUID,
+) -> TerminationDetailView:
+    """B 端终止申请详情：同租 404、事件时间线、删除证明仅时间字段。"""
+
+    async with db_session(tenant_id=tenant_id) as session:
+        request = await _termination_repo(session, tenant_id).get(termination_id)
+        if request is None:
+            raise TerminationError("ACCOUNT_TERMINATION_NOT_FOUND", "申请不存在", 404)
+        events_by_request = await _load_events_by_request(session, tenant_id, {request.id})
+        events = events_by_request.get(request.id, [])
+        actor_ids = {event.actor_id for event in events if event.actor_id is not None}
+        profiles = await _load_user_profiles(
+            session,
+            tenant_id,
+            {request.subject_user_id, request.requested_by} | actor_ids,
+        )
+        subject_profile = profiles.get(request.subject_user_id)
+        requester_profile = profiles.get(request.requested_by)
+        proof = (
+            await session.execute(
+                _proof_repo(session, tenant_id)
+                .base_query()
+                .where(DeletionProof.request_id == request.id)
+            )
+        ).scalars().first()
+        approval_request_id = await _approval_request_id_for(session, tenant_id, request.id)
+        submitted_reason = next(
+            (event.reason for event in events if event.event_type == "submitted"), None
+        )
+        return TerminationDetailView(
+            id=request.id,
+            status=request.status,
+            initiator_type=request.initiator_type,
+            subject_user_id=request.subject_user_id,
+            subject_display_name=subject_profile[0] if subject_profile is not None else None,
+            subject_user_type=subject_profile[1] if subject_profile is not None else None,
+            requested_by=request.requested_by,
+            requested_by_display_name=(
+                requester_profile[0] if requester_profile is not None else None
+            ),
+            reason=submitted_reason,
+            approval_request_id=approval_request_id,
+            retention_start_at=request.retention_start_at,
+            retention_end_at=request.retention_end_at,
+            freeze_started_at=request.freeze_started_at,
+            freeze_reason=request.freeze_reason,
+            appeal_submitted_at=request.appeal_submitted_at,
+            created_at=request.created_at,
+            updated_at=request.updated_at,
+            events=tuple(
+                TerminationEventView(
+                    event_type=event.event_type,
+                    created_at=event.created_at,
+                    actor_id=event.actor_id,
+                    actor_display_name=(
+                        profiles[event.actor_id][0]
+                        if event.actor_id is not None and event.actor_id in profiles
+                        else None
+                    ),
+                    reason=event.reason,
+                )
+                for event in events
+            ),
+            proof_generated_at=proof.generated_at if proof is not None else None,
+            proof_backup_expiry_at=proof.backup_expiry_at if proof is not None else None,
+        )
+
+
+async def list_termination_subject_candidates(
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    q: str | None = None,
+    limit: int = 20,
+) -> tuple[list[TerminationSubjectCandidateView], bool]:
+    """管理员发起撤权/删除候选：同租 active 非本人，只返回 id/显示名/类型。"""
+
+    if limit < 1 or limit > MAX_TERMINATION_CANDIDATE_LIMIT:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_CANDIDATE_LIMIT_INVALID",
+            f"候选数量需在 1–{MAX_TERMINATION_CANDIDATE_LIMIT} 之间",
+            422,
+            field="limit",
+        )
+    search = (q or "").strip()
+    if len(search) > MAX_TERMINATION_CANDIDATE_QUERY_LENGTH:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_CANDIDATE_QUERY_INVALID",
+            f"搜索词不能超过 {MAX_TERMINATION_CANDIDATE_QUERY_LENGTH} 个字符",
+            422,
+            field="q",
+        )
+    async with db_session(tenant_id=tenant_id) as session:
+        stmt = (
+            _user_repo(session, tenant_id)
+            .base_query()
+            .with_only_columns(User.id, User.display_name, User.user_type)
+            .where(User.status == "active", User.id != actor_id)
+        )
+        if search:
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            stmt = stmt.where(User.display_name.ilike(f"%{escaped}%", escape="\\"))
+        rows = (
+            await session.execute(
+                stmt.order_by(User.display_name.asc().nulls_last(), User.id.asc()).limit(limit + 1)
+            )
+        ).all()
+        has_more = len(rows) > limit
+        items = [
+            TerminationSubjectCandidateView(
+                id=row[0], display_name=row[1], user_type=row[2]
+            )
+            for row in rows[:limit]
+        ]
+        return items, has_more
+
+
 __all__ = [
     "AccountTerminationView",
+    "MyTerminationEventView",
+    "MyTerminationView",
+    "TerminationDetailView",
     "TerminationError",
+    "TerminationEventView",
+    "TerminationListItemView",
+    "TerminationSubjectCandidateView",
     "adjust_retention_end",
     "decide_termination_approval",
     "freeze_termination",
