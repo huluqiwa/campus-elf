@@ -1,7 +1,8 @@
 """M5-APV-05 迁移往返与只读结构核对（独立临时库）。
 
-升级到 head → 核对新表/列/约束/RLS/GRANT/索引/权限 → downgrade -1 逐件退回
-→ 再升级可重放 → `alembic check` 无漂移。
+升级到 head → 核对新表/列/约束/RLS/GRANT/索引/权限 → downgrade 到显式父 revision
+`c4e6a8b0d2f1`（DEL-05，避免后续新增迁移后 `-1` 指向偏移）→ 再升级可重放 →
+`alembic check` 无漂移。
 """
 
 import asyncio
@@ -26,6 +27,9 @@ from tests.support.migrations import (
 )
 
 pytestmark = pytest.mark.integration
+
+# M5-APV-05 的父 revision（M5-DEL-05）；显式目标避免后续追加迁移后 `-1` 相对 head 偏移。
+APV05_PARENT_REVISION = "c4e6a8b0d2f1"
 
 
 def _dsn(temp_url: str) -> str:
@@ -189,7 +193,7 @@ def test_apv05_migration_round_trip_and_schema_gate() -> None:
         } <= index_names
         assert asyncio.run(_permission_exists(dsn, "school.approval.config"))
 
-        downgrade(config, "-1")
+        downgrade(config, APV05_PARENT_REVISION)
         assert not asyncio.run(table_exists(dsn, "approval_cc_recipients"))
         assert not asyncio.run(column_exists(dsn, "approval_types", "remind_after_hours"))
         assert not asyncio.run(column_exists(dsn, "approval_types", "escalate_after_hours"))
