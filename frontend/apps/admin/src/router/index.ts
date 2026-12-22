@@ -14,6 +14,7 @@ import ImportsView from "../views/ImportsView.vue";
 import KbDocumentsView from "../views/KbDocumentsView.vue";
 import KbUploadView from "../views/KbUploadView.vue";
 import LoginView from "../views/LoginView.vue";
+import MessagesView from "../views/MessagesView.vue";
 import MfaEnrollView from "../views/MfaEnrollView.vue";
 import PeopleView from "../views/PeopleView.vue";
 import PermissionAccountsView from "../views/PermissionAccountsView.vue";
@@ -88,6 +89,13 @@ export const router = createRouter({
           name: "approvals",
           component: ApprovalsView,
           meta: { requiresAuth: true, permission: "school.approval.todo" },
+        },
+        {
+          // M5-MSG-UI：消息中心挂 school.message.view；发送/已读/重发在页面内按码给控件
+          path: "messages",
+          name: "messages",
+          component: MessagesView,
+          meta: { requiresAuth: true, permission: "school.message.view" },
         },
         {
           // M5-APV-05B：审批超时配置独立路由/菜单，挂 school.approval.config

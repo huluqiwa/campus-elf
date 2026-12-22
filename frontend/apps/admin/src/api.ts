@@ -5,6 +5,7 @@ import {
   createTestApi,
   createImportsApi,
   createKbApi,
+  createMessagesApi,
   createOrgApi,
   createRbacApi,
 } from "@campus-elf/api-client";
@@ -16,4 +17,5 @@ export const importsApi = createImportsApi(session);
 export const rbacApi = createRbacApi(session);
 export const kbApi = createKbApi(session);
 export const approvalsApi = createApprovalsApi(session);
+export const messagesApi = createMessagesApi(session);
 export const testApi = createTestApi(session);

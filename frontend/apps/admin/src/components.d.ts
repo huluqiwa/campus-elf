@@ -55,6 +55,7 @@ declare module 'vue' {
     ElUpload: typeof import('element-plus/es')['ElUpload']
     KbDocumentDrawer: typeof import('./components/KbDocumentDrawer.vue')['default']
     KbScanTag: typeof import('./components/KbScanTag.vue')['default']
+    MessageDetailDrawer: typeof import('./components/MessageDetailDrawer.vue')['default']
     MfaEnrollPanel: typeof import('./components/MfaEnrollPanel.vue')['default']
     MfaQrCode: typeof import('./components/MfaQrCode.vue')['default']
     RoleCreateDialog: typeof import('./components/RoleCreateDialog.vue')['default']
@@ -62,6 +63,7 @@ declare module 'vue' {
     RoleScopePanel: typeof import('./components/RoleScopePanel.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    SendMessageDialog: typeof import('./components/SendMessageDialog.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

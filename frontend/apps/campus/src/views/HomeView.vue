@@ -8,6 +8,9 @@ const router = useRouter();
 const auth = useAuthStore();
 const canChat = computed(() => auth.user?.permissions?.includes("campus.kb.qa") ?? false);
 const canLeave = computed(() => auth.user?.permissions?.includes("campus.leave.create") ?? false);
+const canMessages = computed(
+  () => auth.user?.permissions?.includes("campus.message.view") ?? false,
+);
 
 async function logout(): Promise<void> {
   await auth.logout();
@@ -42,6 +45,16 @@ async function logout(): Promise<void> {
         @click="router.push({ name: 'leaves' })"
       >
         我的请假
+      </van-button>
+      <van-button
+        v-if="canMessages"
+        round
+        block
+        type="primary"
+        data-testid="go-messages"
+        @click="router.push({ name: 'messages' })"
+      >
+        消息中心
       </van-button>
       <van-button
         round

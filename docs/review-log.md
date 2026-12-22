@@ -1,5 +1,17 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M5 第十二个功能点：M5-MSG-UI 消息中心前端 B+C（2026-12-22，分支 `feature/20261222-m5-msg-ui`）
+
+- 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`，对照 `docs/design-briefs/M5-MSG-UI.md`（D1-A～D8-A，用户已确认）、`AGENTS.md` 与既有后端消息契约；未修改文件。首轮不通过后由同一审查上下文复审。
+- 范围：后端 `backend/app/messaging/service.py`（`MessageView` 姓名批量加载、`list_message_recipient_candidates`）、`backend/app/api/message_schemas.py`、`backend/app/api/school_messages.py`（只读候选端点）；后端测试 `tests/integration/test_message_ui_api.py`、`tests/business/test_bs_m5_message_ui.py`；前端 `packages/api-client/src/messages.ts`/`messages.test.ts`/`index.ts`、管理端 `messages` 页面/详情抽屉/发消息弹窗/`message-logic.ts`/单测/路由/菜单、C 端 `messages` 页面/逻辑/单测/路由/首页入口/`package.json`、mock E2E `message-mock.ts`/`admin-messages.spec.ts`/`campus-messages.spec.ts`；设计简报与 design/handoff/README/test-plan/tech-debt。
+- **首轮审查结论：0 Blocker / 1 Major / 5 Minor，不通过。**
+  - **M1（Major）重发响应未解包**：后端 `ResendResponse` 返回 `{delivery: {...}}`，api-client 按裸投递对象消费，mock 也按错形状返回，真联调重发成功后页面投递状态/尝试次数为空且重发按钮不再出现。修复：`messages.ts` 解包 `response.delivery`；api-client 单测按真实响应形状 stub；`message-mock.ts` 返回 `{delivery: message.delivery}` 并重置 `attempts=0/sent_at=null`；业务测试锁定重发响应键集合/DB 状态/审计；admin E2E 断言重发后「0 次」。
+  - **Minor（均已修复）**：①候选 `q` 原始长度被 FastAPI 422 截胡、与去空白后≤50 口径不一致 → 移除 `Query(max_length=50)`，由 service 统一校验并返回 422 信封，测试补 50 字+前后空白 200/51 字信封；②搜索失败残留 `has_more` 提示且超长输入无前端约束 → 失败清 `has_more`、搜索词按去空白码点≤50 截断、补两个候选错误码兜底；③学生自定义角色持发送权限时候选含同学 → 学生操作者额外排除学生账号，新增集成测试；④候选测试覆盖缺口与全表审计计数 → 补 `retention_readonly`/`deleted`/`NULLS LAST`/`\` 转义，审计计数按 `tenant_id` 收窄；⑤首屏加载失败空态仍显示「暂无消息」→ 改为「加载失败，请点击重试」并补 E2E。
+- **复审结论：通过 —— 0 Blocker / 0 Major，原 1 Major 与 5 Minor 均已关闭，无新引入问题。** 租户/权限边界、显示名不泄漏、已读/发送/重发状态机、C 端只读与无权限零请求、文档/TD 一致性复核通过。
+  - 本地复跑：后端 `test_message_ui_api.py`(3) + `test_bs_m5_message_ui.py`(1) + `test_route_permission_manifest_unit.py`(10) = **14 passed**；既有 `test_message_center.py`(8) + `test_bs_m5_01_message_delivery.py`(2) = 10 passed；`ruff check app tests`、`mypy --no-incremental app tests`、`bandit -r app -x tests`、`bandit -r alembic -s B608`、`alembic check`（`No new upgrade operations detected.`）通过；前端 `pnpm -r test:unit`（api-client 141 / admin 221 / campus 3）、`pnpm typecheck`、`pnpm build` 通过；Playwright `admin-messages.spec.ts + admin-menu-permissions.spec.ts` **14 passed**、`campus-messages.spec.ts` **4 passed**。
+  - 备注（非阻断）：mock 重发后 `next_retry_at` 为 `null`，真实后端为 `now`；当前 UI 与断言不依赖该字段，后续可顺手对齐。
+  - **合并**：待 PR / CI / 合并后回填。
+
 ### M5 第十一个功能点：M5-APV-05B 审批中心前端（2026-12-21，分支 `feature/20261221-apv-05b-approval-frontend`）
 
 - 审查方式：独立 Organizer 上下文只读复审 `git diff --staged`，对照 `docs/design-briefs/M5-APV-05B.md`、`AGENTS.md` 与已合并后端契约；未修改文件。

@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 MAX_CONTENT_LENGTH = 2000
 MAX_SUBJECT_LENGTH = 200
 MAX_PAGE_SIZE = 100
+MAX_RECIPIENT_CANDIDATES = 50
+MAX_CANDIDATE_QUERY_LENGTH = 50
 
 # 首次 + 3 次重试：第 4 次失败进入 DEAD（spec「重试 3 次」字面口径）
 MAX_EMAIL_ATTEMPTS = 4
@@ -84,6 +86,12 @@ class DeliveryView:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageRecipientCandidateView:
+    id: UUID
+    display_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class MessageView:
     id: UUID
     thread_id: UUID
@@ -91,7 +99,9 @@ class MessageView:
     subject: str | None
     sender_id: UUID | None
     sender_platform_id: UUID | None
+    sender_display_name: str | None
     receiver_id: UUID
+    receiver_display_name: str | None
     content: str
     read_at: datetime | None
     template_code: str | None
@@ -273,6 +283,20 @@ async def _load_views(
         .all()
     )
     threads = {thread.id: thread for thread in thread_rows}
+    user_ids = {message.sender_id for message in messages if message.sender_id is not None} | {
+        message.receiver_id for message in messages
+    }
+    display_names: dict[UUID, str | None] = {}
+    if user_ids:
+        user_rows = (
+            await session.execute(
+                _user_repo(session, tenant_id)
+                .base_query()
+                .with_only_columns(User.id, User.display_name)
+                .where(User.id.in_(user_ids))
+            )
+        ).all()
+        display_names = {row[0]: row[1] for row in user_rows}
     deliveries: dict[UUID, MessageDelivery] = {}
     if include_delivery:
         message_ids = {message.id for message in messages}
@@ -302,7 +326,13 @@ async def _load_views(
                 subject=thread.subject,
                 sender_id=message.sender_id,
                 sender_platform_id=message.sender_platform_id,
+                sender_display_name=(
+                    display_names.get(message.sender_id)
+                    if message.sender_id is not None
+                    else None
+                ),
                 receiver_id=message.receiver_id,
+                receiver_display_name=display_names.get(message.receiver_id),
                 content=message.content,
                 read_at=message.read_at,
                 template_code=message.template_code,
@@ -875,6 +905,62 @@ async def list_school_messages(
             session, tenant_id, messages, include_delivery=(box == "sent")
         )
         return views, next_cursor
+
+
+async def list_message_recipient_candidates(
+    *,
+    tenant_id: UUID,
+    actor_id: UUID,
+    q: str | None = None,
+    limit: int = 20,
+) -> tuple[list[MessageRecipientCandidateView], bool]:
+    """B 端发消息的收件人候选搜索（同租 active、排除本人，只返回 id + 显示名）。
+
+    发送者为学生时额外排除学生账号，与发送服务「学生之间不能互发消息」规则对齐，
+    避免弹窗列出必然发送失败的候选。
+    """
+
+    if limit < 1 or limit > MAX_RECIPIENT_CANDIDATES:
+        raise MessageError(
+            "MESSAGE_CANDIDATE_LIMIT_INVALID",
+            f"候选数量需在 1–{MAX_RECIPIENT_CANDIDATES} 之间",
+            422,
+            field="limit",
+        )
+    search = (q or "").strip()
+    if len(search) > MAX_CANDIDATE_QUERY_LENGTH:
+        raise MessageError(
+            "MESSAGE_CANDIDATE_QUERY_INVALID",
+            f"搜索词不能超过 {MAX_CANDIDATE_QUERY_LENGTH} 个字符",
+            422,
+            field="q",
+        )
+    async with db_session(tenant_id=tenant_id) as session:
+        actor = await _user_repo(session, tenant_id).get(actor_id)
+        stmt = (
+            _user_repo(session, tenant_id)
+            .base_query()
+            .with_only_columns(User.id, User.display_name)
+            .where(User.status == "active", User.id != actor_id)
+        )
+        if actor is not None and actor.user_type == "student":
+            stmt = stmt.where(User.user_type != "student")
+        if search:
+            escaped = (
+                search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            stmt = stmt.where(User.display_name.ilike(f"%{escaped}%", escape="\\"))
+        rows = (
+            await session.execute(
+                stmt.order_by(User.display_name.asc().nulls_last(), User.id.asc()).limit(limit + 1)
+            )
+        ).all()
+        has_more = len(rows) > limit
+        items = [
+            MessageRecipientCandidateView(id=row[0], display_name=row[1])
+            for row in rows[:limit]
+        ]
+        return items, has_more
 
 
 async def list_campus_messages(
