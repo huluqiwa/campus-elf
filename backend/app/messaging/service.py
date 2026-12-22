@@ -684,6 +684,98 @@ async def create_system_message_in_session(
     return message, delivery
 
 
+async def create_platform_message_in_session(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    platform_user_id: UUID,
+    receiver_id: UUID,
+    content: str,
+    subject: str | None = None,
+    idempotency_key: str,
+    template_code: str | None = None,
+    request_id: str | None = None,
+    allow_retention_readonly_receiver: bool = False,
+) -> tuple[Message, MessageDelivery | None]:
+    """在调用方事务内写入一条 PLATFORM 通道站内信（M5-DEL-SAAS）。
+
+    与 `send_platform_message` 的区别：不自行开事务/不校验租户 active，
+    供终止平台复核等跨域业务与主状态变更同事务提交；发送者归属平台复核人，
+    收件人默认仅 active，终止结果通知显式允许 retention_readonly。
+    """
+
+    key = _require_idempotency_key(idempotency_key)
+    body = normalize_message_content(content)
+    subject_clean = normalize_subject(subject)
+    fingerprint = message_fingerprint(
+        thread_id=None,
+        receiver_id=receiver_id,
+        subject=subject_clean,
+        content=body,
+    )
+    existing = await _find_by_platform_key(session, tenant_id, platform_user_id, key)
+    if existing is not None:
+        if existing.request_hash != fingerprint:
+            raise MessageError(
+                "IDEMPOTENCY_KEY_REUSED",
+                "该 Idempotency-Key 已用于另一条消息",
+                409,
+            )
+        return existing, None
+    receiver = await _user_repo(session, tenant_id).get(receiver_id)
+    if receiver is None:
+        raise MessageError("MESSAGE_RECIPIENT_NOT_FOUND", "收件人不存在", 404)
+    receiver_allowed = receiver.status == "active" or (
+        allow_retention_readonly_receiver and receiver.status == "retention_readonly"
+    )
+    if not receiver_allowed:
+        raise MessageError("MESSAGE_RECIPIENT_UNAVAILABLE", "收件人账号不可用", 409)
+    thread = await _resolve_platform_thread(
+        session,
+        tenant_id,
+        platform_user_id,
+        receiver_id,
+        thread_id=None,
+        subject=subject_clean,
+    )
+    now = datetime.now(UTC)
+    message = Message(
+        tenant_id=tenant_id,
+        thread_id=thread.id,
+        sender_id=None,
+        sender_platform_id=platform_user_id,
+        receiver_id=receiver_id,
+        content=body,
+        template_code=template_code,
+        idempotency_key=key,
+        request_hash=fingerprint,
+    )
+    await _message_repo(session, tenant_id).add(message)
+    delivery = await _queue_email_if_available(session, tenant_id, message, receiver, now)
+    audit_metadata: dict[str, object] = {
+        "message_id": str(message.id),
+        "thread_id": str(thread.id),
+        "channel": CHANNEL_PLATFORM,
+        "delivery_id": str(delivery.id) if delivery is not None else None,
+        "email_queued": delivery is not None,
+    }
+    if template_code is not None:
+        audit_metadata["template_code"] = template_code
+    await append_audit(
+        session,
+        action="platform.message.sent",
+        resource_type="message",
+        resource_id=str(message.id),
+        actor_realm="platform",
+        actor_id=platform_user_id,
+        tenant_id=tenant_id,
+        result="success",
+        metadata=audit_metadata,
+        request_id=request_id,
+    )
+    return message, delivery
+
+
 async def send_tenant_message(
     *,
     tenant_id: UUID,

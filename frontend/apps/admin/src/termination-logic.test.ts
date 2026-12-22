@@ -14,6 +14,7 @@ import {
   normalizeCandidateQuery,
   subjectUserTypeLabel,
   terminationErrorText,
+  terminationEventActorLabel,
   terminationEventLabel,
   terminationStatusLabel,
   terminationStatusMeta,
@@ -22,9 +23,13 @@ import {
 } from "./termination-logic";
 
 describe("termination-logic 状态与展示标签", () => {
-  it("9 档状态都有中文标签与色调；未知状态保留原码不伪装正常", () => {
+  it("10 档状态都有中文标签与色调；未知状态保留原码不伪装正常", () => {
     expect(terminationStatusLabel("REQUESTED")).toBe("已提交待处理");
     expect(terminationStatusLabel("PENDING_APPROVAL")).toBe("待审批");
+    expect(terminationStatusMeta("PENDING_SAAS_REVIEW")).toEqual({
+      label: "等待平台复核",
+      tone: "warning",
+    });
     expect(terminationStatusLabel("RETENTION_READONLY")).toBe("保留期只读");
     expect(terminationStatusLabel("APPEALED")).toBe("申诉复核中");
     expect(terminationStatusLabel("FROZEN")).toBe("冻结中（人工复核）");
@@ -49,7 +54,13 @@ describe("termination-logic 状态与展示标签", () => {
     expect(initiatorTypeLabel(null)).toBe("—");
     expect(terminationEventLabel("submitted")).toBe("提交申请");
     expect(terminationEventLabel("appeal_revoked")).toBe("撤销删除并恢复账号");
+    expect(terminationEventLabel("saas_approved")).toBe("平台复核通过");
+    expect(terminationEventLabel("saas_rejected")).toBe("平台复核驳回");
     expect(terminationEventLabel("mystery")).toBe("未知事件（mystery）");
+    expect(terminationEventActorLabel("saas_approved", null, null)).toBe("平台复核");
+    expect(terminationEventActorLabel("saas_rejected", "", null)).toBe("平台复核");
+    expect(terminationEventActorLabel("anonymized", null, null)).toBe("系统");
+    expect(terminationEventActorLabel("approved", "admin-2", "校方管理员")).toBe("校方管理员");
     expect(subjectUserTypeLabel("student")).toBe("学生");
     expect(subjectUserTypeLabel("other")).toBe("未知类型（other）");
     expect(subjectUserTypeLabel(null)).toBe("—");
@@ -104,8 +115,9 @@ describe("termination-logic 权限与状态门禁", () => {
     expect(canReviewAppeal("FROZEN", all)).toBe(false);
   });
 
-  it("待审批只给审批中心提示", () => {
+  it("待审批只给审批中心提示；待平台复核只给平台复核提示且本校无审批入口", () => {
     expect(awaitingApprovalHint("PENDING_APPROVAL")).toContain("审批中心");
+    expect(awaitingApprovalHint("PENDING_SAAS_REVIEW")).toBe("等待平台复核，本校不提供通过/驳回");
     expect(awaitingApprovalHint("RETENTION_READONLY")).toBeNull();
   });
 });
@@ -167,10 +179,10 @@ describe("termination-logic 错误文案", () => {
     ).toBe("该账号已有进行中的删除/撤权申请");
     expect(
       terminationErrorText(
-        new ApiError("失败", 409, { code: "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED" }),
+        new ApiError("失败", 409, { code: "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE" }),
         "兜底",
       ),
-    ).toContain("平台审核");
+    ).toContain("不可用");
     expect(
       terminationErrorText(
         new ApiError("失败", 422, { code: "ACCOUNT_TERMINATION_EXTEND_INVALID" }),

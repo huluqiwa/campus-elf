@@ -11,6 +11,7 @@ import { buildQuery, type AuthSessionRequest } from "./org";
 export type TerminationStatus =
   | "REQUESTED"
   | "PENDING_APPROVAL"
+  | "PENDING_SAAS_REVIEW"
   | "RETENTION_READONLY"
   | "APPEALED"
   | "FROZEN"

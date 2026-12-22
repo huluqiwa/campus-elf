@@ -28,10 +28,11 @@ export interface TerminationStatusMeta {
   tone: TerminationTagType;
 }
 
-/** 9 档状态；未知状态显示原码并标注未知，不默认成安全态。 */
+/** 10 档状态；未知状态显示原码并标注未知，不默认成安全态。 */
 export const TERMINATION_STATUS_META: Record<string, TerminationStatusMeta> = {
   REQUESTED: { label: "已提交待处理", tone: "info" },
   PENDING_APPROVAL: { label: "待审批", tone: "warning" },
+  PENDING_SAAS_REVIEW: { label: "等待平台复核", tone: "warning" },
   RETENTION_READONLY: { label: "保留期只读", tone: "warning" },
   APPEALED: { label: "申诉复核中", tone: "warning" },
   FROZEN: { label: "冻结中（人工复核）", tone: "danger" },
@@ -70,7 +71,20 @@ export const TERMINATION_EVENT_LABELS: Record<string, string> = {
   frozen: "冻结保留期",
   unfrozen: "解冻复核",
   anonymized: "到期匿名化",
+  saas_approved: "平台复核通过",
+  saas_rejected: "平台复核驳回",
 };
+
+/** 事件操作人：平台复核事件无租户 actor（actor_id 为空）时显示「平台复核」，其余空 actor 显示「系统」。 */
+export function terminationEventActorLabel(
+  eventType: string,
+  actorId: string | null | undefined,
+  actorDisplayName: string | null | undefined,
+): string {
+  const id = (actorId ?? "").trim();
+  if (id) return terminationUserLabel(actorDisplayName, id);
+  return eventType === "saas_approved" || eventType === "saas_rejected" ? "平台复核" : "系统";
+}
 
 export function terminationEventLabel(eventType: string): string {
   return TERMINATION_EVENT_LABELS[eventType] ?? `未知事件（${eventType}）`;
@@ -123,9 +137,11 @@ export function canReviewAppeal(status: string, permissions: readonly string[]):
   return status === "APPEALED" && permissions.includes(TERMINATION_APPEAL_CODE);
 }
 
-/** 待审批只提示去审批中心处理；管理页不另设通过/驳回入口。 */
+/** 待本校审批/待平台复核只提示去对应通道处理；管理页不另设通过/驳回入口。 */
 export function awaitingApprovalHint(status: string): string | null {
-  return status === "PENDING_APPROVAL" ? "等待审批中心处理，本页不提供通过/驳回" : null;
+  if (status === "PENDING_APPROVAL") return "等待审批中心处理，本页不提供通过/驳回";
+  if (status === "PENDING_SAAS_REVIEW") return "等待平台复核，本校不提供通过/驳回";
+  return null;
 }
 
 /** 理由校验（按 Unicode 码点）：必填 1–500 字；可选时仅 ≤500 字。返回错误文案或 null。 */
@@ -177,7 +193,6 @@ export const TERMINATION_ERROR_FALLBACKS: Record<string, string> = {
   IDEMPOTENCY_KEY_INVALID: "幂等键格式不正确，请关闭弹窗后重试",
   IDEMPOTENCY_KEY_REUSED: "本次提交内容已变化，请关闭弹窗后重新打开再提交",
   ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS: "该账号已有进行中的删除/撤权申请",
-  ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED: "目标账号需要平台审核，无法在本页直接发起",
   ACCOUNT_TERMINATION_SELF_FORBIDDEN: "不能对自己发起删除/撤权申请",
   ACCOUNT_TERMINATION_SUBJECT_NOT_FOUND: "目标账号不存在或已不在本校",
   ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE: "目标账号当前不可用（仅启用中的账号可发起）",

@@ -13,6 +13,7 @@ export const TERMINATION_REASON_MAX = 500;
 const ACTIVE_STATUSES = new Set([
   "REQUESTED",
   "PENDING_APPROVAL",
+  "PENDING_SAAS_REVIEW",
   "RETENTION_READONLY",
   "APPEALED",
   "FROZEN",
@@ -28,6 +29,7 @@ export interface CampusTerminationStatusMeta {
 export const CAMPUS_TERMINATION_STATUS_META: Record<string, CampusTerminationStatusMeta> = {
   REQUESTED: { label: "已提交待处理", tone: "primary" },
   PENDING_APPROVAL: { label: "等待学校审批", tone: "warning" },
+  PENDING_SAAS_REVIEW: { label: "等待平台复核", tone: "warning" },
   RETENTION_READONLY: { label: "保留期只读", tone: "warning" },
   APPEALED: { label: "申诉处理中", tone: "warning" },
   FROZEN: { label: "已冻结（人工复核）", tone: "danger" },
@@ -56,6 +58,8 @@ export const CAMPUS_TERMINATION_EVENT_LABELS: Record<string, string> = {
   frozen: "保留期被冻结",
   unfrozen: "保留期解冻",
   anonymized: "到期匿名化",
+  saas_approved: "平台复核通过",
+  saas_rejected: "平台复核驳回",
 };
 
 export function campusTerminationEventLabel(eventType: string): string {
@@ -138,6 +142,9 @@ export function campusTerminationOutcomeText(
     return reason ? `申请被驳回：${reason}` : "申请已驳回";
   }
   if (item.status === "PENDING_APPROVAL") return "等待学校审批，审批通过后将进入 5 天只读保留期";
+  if (item.status === "PENDING_SAAS_REVIEW") {
+    return "等待平台复核，平台通过后将进入 5 天只读保留期";
+  }
   if (item.status === "RETENTION_READONLY") return "保留期只读中，到期前可提交申诉";
   if (item.status === "APPEALED") return "申诉已提交，等待学校复核";
   if (item.status === "FROZEN") return "保留期已冻结，等待人工复核";

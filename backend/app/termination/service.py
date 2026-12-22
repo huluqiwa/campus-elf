@@ -5,8 +5,8 @@
 - 自助提交（`submit_self_termination`）与管理撤权提交（`submit_admin_termination`）：
   必填 `Idempotency-Key`，同键同载荷重放原申请（`replayed=true`），同键异载荷 409
   `IDEMPOTENCY_KEY_REUSED`，换键但该用户已有进行中申请 409
-  `ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS`；唯一活跃超管一律 409
-  `ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED`（D8，TD-564 跟踪平台复核流程）。
+  `ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS`；唯一活跃超管不报错，转
+  `PENDING_SAAS_REVIEW` 等待平台复核（不创建本校审批单；TD-564 / design-briefs/M5-DEL-SAAS）。
 - 审批决定（`decide_termination_approval`）：先 `FOR UPDATE` 锁申请行再进审批引擎锁
   审批单（统一锁序）；通过 → 申请 `RETENTION_READONLY`（5 天）+ 用户
   `retention_readonly` + `token_version+1` + 撤销活跃刷新令牌家族 + 通知 + 审计，全部
@@ -51,6 +51,7 @@ from app.db.models.termination import (
     TERMINATION_APPEALED,
     TERMINATION_FROZEN,
     TERMINATION_PENDING_APPROVAL,
+    TERMINATION_PENDING_SAAS_REVIEW,
     TERMINATION_REJECTED,
     TERMINATION_RETENTION_READONLY,
     TERMINATION_STATUSES,
@@ -524,6 +525,57 @@ async def _notify_in_session(
     return message.id, None
 
 
+async def _enter_retention_readonly_for_subject(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    subject_user_id: UUID,
+) -> list[UUID]:
+    """把 active 目标账号转入 5 天只读保留期并撤销活跃刷新家族（本校审批通过/平台通过共用）。
+
+    与账号停用同口径：只撤「未撤销且未过期」活着家族（谓词与 UPDATE 逐字一致）；
+    所有语句显式带 tenant_id，调用方已在租户连接内并先对目标用户行加 `FOR UPDATE` 锁。
+    """
+    families: list[UUID] = list(
+        (
+            await session.execute(
+                text(
+                    "select distinct family_id from public.refresh_tokens "
+                    "where user_id = :uid and tenant_id = :tid "
+                    "and revoked_at is null and expires_at > now()"
+                ),
+                {"uid": subject_user_id, "tid": tenant_id},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await session.execute(
+        text(
+            "update public.refresh_tokens set revoked_at = now(), "
+            "revoked_reason = 'account_deleted' "
+            "where user_id = :uid and tenant_id = :tid "
+            "and revoked_at is null and expires_at > now()"
+        ),
+        {"uid": subject_user_id, "tid": tenant_id},
+    )
+    changed = await session.execute(
+        text(
+            "update public.users set status = 'retention_readonly', "
+            "token_version = token_version + 1, updated_at = now() "
+            "where id = :uid and tenant_id = :tid and status = 'active'"
+        ),
+        {"uid": subject_user_id, "tid": tenant_id},
+    )
+    if cast(Any, changed).rowcount != 1:
+        raise TerminationError(
+            "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE",
+            "被处理账号当前状态不可进入保留期",
+            409,
+        )
+    return families
+
+
 async def _create_request_in_session(
     session: AsyncSession,
     *,
@@ -543,18 +595,13 @@ async def _create_request_in_session(
         raise TerminationError(
             "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE", "目标账号当前状态不可发起删除/撤权申请", 409
         )
-    if await _is_unique_active_super_admin(session, tenant_id, subject_user_id):
-        raise TerminationError(
-            "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED",
-            "唯一超管账号的删除/撤权需由 SaaS 平台复核，本入口暂不受理",
-            409,
-        )
     if await _find_active_for_subject(session, tenant_id, subject_user_id) is not None:
         raise TerminationError(
             "ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS",
             "该账号已有进行中的删除/撤权申请",
             409,
         )
+    saas_required = await _is_unique_active_super_admin(session, tenant_id, subject_user_id)
 
     term_id = uuid4()
     now = datetime.now(UTC)
@@ -564,7 +611,9 @@ async def _create_request_in_session(
         subject_user_id=subject_user_id,
         initiator_type=initiator_type,
         requested_by=actor_id,
-        status=TERMINATION_PENDING_APPROVAL,
+        status=(
+            TERMINATION_PENDING_SAAS_REVIEW if saas_required else TERMINATION_PENDING_APPROVAL
+        ),
         idempotency_key=idempotency_key,
         request_hash=fingerprint,
         created_at=now,
@@ -588,37 +637,45 @@ async def _create_request_in_session(
         "subject_login_id": subject.login_id,
         "subject_display_name": subject.display_name,
     }
-    try:
-        approval_view = await submit_request(
-            session,
-            tenant_id=tenant_id,
-            title="账号删除/撤权申请",
-            submitter_id=actor_id,
-            payload=payload,
-            account_termination_request_id=term_id,
-            approver_id=None,
-            type_code=APPROVAL_TYPE_ACCOUNT_TERMINATION,
-        )
-    except ApprovalError as exc:
-        raise TerminationError(exc.code, exc.message, exc.http_status) from exc
+    approval_view: ApprovalRequestView | None = None
+    if not saas_required:
+        try:
+            approval_view = await submit_request(
+                session,
+                tenant_id=tenant_id,
+                title="账号删除/撤权申请",
+                submitter_id=actor_id,
+                payload=payload,
+                account_termination_request_id=term_id,
+                approver_id=None,
+                type_code=APPROVAL_TYPE_ACCOUNT_TERMINATION,
+            )
+        except ApprovalError as exc:
+            raise TerminationError(exc.code, exc.message, exc.http_status) from exc
 
     notified = False
     message_id: UUID | None = None
     skipped_reason: str | None = None
     if initiator_type == INITIATOR_ADMIN:
+        requested_content = (
+            "您的账号收到一条账号删除/撤权申请，已提交平台复核，复核结果将另行通知。"
+            if saas_required
+            else "您的账号收到一条账号删除/撤权申请，已提交审批，审批结果将另行通知。"
+        )
         message_id, skipped_reason = await _notify_in_session(
             session,
             tenant_id=tenant_id,
             sender_id=actor_id,
             receiver_id=subject_user_id,
             subject=SUBJECT_REQUESTED,
-            content="您的账号收到一条账号删除/撤权申请，已提交审批，审批结果将另行通知。",
+            content=requested_content,
             idempotency_key=f"account-termination-requested-{term_id}",
             template_code=TEMPLATE_REQUESTED,
             request_id=request_id,
         )
         notified = message_id is not None
 
+    approval_request_id = approval_view.id if approval_view is not None else None
     audit_action = (
         "campus.account_termination.requested"
         if initiator_type == INITIATOR_SELF
@@ -627,8 +684,10 @@ async def _create_request_in_session(
     audit_metadata: dict[str, Any] = {
         "subject_user_id": str(subject_user_id),
         "initiator_type": initiator_type,
-        "approval_request_id": str(approval_view.id),
+        "approval_request_id": str(approval_request_id) if approval_request_id else None,
     }
+    if saas_required:
+        audit_metadata["routed_to"] = "saas_review"
     if initiator_type == INITIATOR_ADMIN:
         audit_metadata["notified"] = notified
         audit_metadata["message_id"] = str(message_id) if message_id is not None else None
@@ -653,7 +712,7 @@ async def _create_request_in_session(
         initiator_type=request.initiator_type,
         subject_user_id=request.subject_user_id,
         requested_by=request.requested_by,
-        approval_request_id=approval_view.id,
+        approval_request_id=approval_request_id,
         retention_start_at=None,
         retention_end_at=None,
         created_at=request.created_at,
@@ -994,44 +1053,11 @@ async def decide_termination_approval(
                     template_code=TEMPLATE_APPROVED,
                     request_id=request_id,
                 )
-                # 与账号停用同口径：只撤「未撤销且未过期」活着家族（谓词与 UPDATE 逐字一致）。
-                families = list(
-                    (
-                        await session.execute(
-                            text(
-                                "select distinct family_id from public.refresh_tokens "
-                                "where user_id = :uid and tenant_id = :tid "
-                                "and revoked_at is null and expires_at > now()"
-                            ),
-                            {"uid": termination.subject_user_id, "tid": tenant_id},
-                        )
-                    )
-                    .scalars()
-                    .all()
+                families = await _enter_retention_readonly_for_subject(
+                    session,
+                    tenant_id=tenant_id,
+                    subject_user_id=termination.subject_user_id,
                 )
-                await session.execute(
-                    text(
-                        "update public.refresh_tokens set revoked_at = now(), "
-                        "revoked_reason = 'account_deleted' "
-                        "where user_id = :uid and tenant_id = :tid "
-                        "and revoked_at is null and expires_at > now()"
-                    ),
-                    {"uid": termination.subject_user_id, "tid": tenant_id},
-                )
-                changed = await session.execute(
-                    text(
-                        "update public.users set status = 'retention_readonly', "
-                        "token_version = token_version + 1, updated_at = now() "
-                        "where id = :uid and tenant_id = :tid and status = 'active'"
-                    ),
-                    {"uid": termination.subject_user_id, "tid": tenant_id},
-                )
-                if cast(Any, changed).rowcount != 1:
-                    raise TerminationError(
-                        "ACCOUNT_TERMINATION_SUBJECT_UNAVAILABLE",
-                        "被处理账号当前状态不可进入保留期",
-                        409,
-                    )
                 termination.status = TERMINATION_RETENTION_READONLY
                 termination.approved_by = actor_id
                 termination.retention_start_at = now
@@ -2070,7 +2096,7 @@ async def list_my_terminations(
                 (
                     event.reason
                     for event in reversed(events)
-                    if event.event_type == "rejected" and event.reason
+                    if event.event_type in ("rejected", "saas_rejected") and event.reason
                 ),
                 None,
             )

@@ -816,40 +816,54 @@ async def test_approve_unavailable_subject_rolls_back(env: TermEnv) -> None:
 
 
 @pytest.mark.asyncio
-async def test_unique_super_admin_blocked_until_second_exists(env: TermEnv) -> None:
+async def test_unique_super_admin_routes_to_saas_review(env: TermEnv) -> None:
     async with _client() as client:
         admin = await _login(client, ADMIN)
         super1 = await _login(client, SUPER1)
         # 先把第二个超管停用，构造「唯一活跃超管」
         await _execute("update users set status = 'disabled' where id = :uid", uid=env.super_admin2_id)
-        blocked = await _admin_submit(
+        created = await _admin_submit(
             client, admin, env.super_admin1_id, "撤唯一超管", "super-key-0001"
         )
-        assert blocked.status_code == 409
-        assert blocked.json()["detail"]["code"] == "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED"
-        self_blocked = await client.post(
+        assert created.status_code == 201, created.text
+        body = created.json()
+        assert body["status"] == "PENDING_SAAS_REVIEW"
+        assert body["approval_request_id"] is None
+        assert await _rows("select id from approval_requests") == []
+        requested = await _audit("school.account_termination.requested")
+        assert len(requested) == 1
+        meta = _meta(requested[0])
+        assert meta["routed_to"] == "saas_review"
+        assert meta["approval_request_id"] is None and meta["notified"] is True
+        row = (
+            await _rows(
+                "select status, approved_by, retention_start_at, retention_end_at "
+                "from account_termination_requests where id = :id",
+                id=UUID(body["id"]),
+            )
+        )[0]
+        assert row["status"] == "PENDING_SAAS_REVIEW"
+        assert row["approved_by"] is None
+        assert row["retention_start_at"] is None and row["retention_end_at"] is None
+
+        # 进行中（含等待平台复核）不允许重复提交
+        duplicate = await client.post(
             "/api/v1/campus/account-termination",
             headers={**super1, **_idem("super-key-0002")},
             json={},
         )
-        assert self_blocked.status_code == 409
-        assert self_blocked.json()["detail"]["code"] == "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED"
-        assert any(
-            _meta(d)["code"] == "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED"
-            for d in await _audit("school.account_termination.denied")
-        )
-        assert any(
-            _meta(d)["code"] == "ACCOUNT_TERMINATION_SAAS_REVIEW_REQUIRED"
-            for d in await _audit("campus.account_termination.denied")
-        )
-        assert await _rows("select id from account_termination_requests") == []
+        assert duplicate.status_code == 409
+        assert duplicate.json()["detail"]["code"] == "ACCOUNT_TERMINATION_ALREADY_IN_PROGRESS"
 
-        # 恢复第二个超管后可对其中一名发起申请
+        # 恢复第二个超管后，对其中一名发起申请仍走本校审批
         await _execute("update users set status = 'active' where id = :uid", uid=env.super_admin2_id)
         allowed = await _admin_submit(
             client, admin, env.super_admin2_id, "两名超管时可为对方发起", "super-key-0003"
         )
         assert allowed.status_code == 201, allowed.text
+        allowed_body = allowed.json()
+        assert allowed_body["status"] == "PENDING_APPROVAL"
+        assert allowed_body["approval_request_id"] is not None
 
 
 @pytest.mark.asyncio
