@@ -55,11 +55,13 @@ class TEIEmbedder:
         base_url: str,
         timeout_seconds: float,
         batch_size: int,
+        api_key: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout_seconds = timeout_seconds
         self._batch_size = batch_size
+        self._api_key = api_key
         self._client = client
 
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
@@ -74,6 +76,11 @@ class TEIEmbedder:
                     response = await client.post(
                         f"{self._base_url}/embed",
                         json={"inputs": batch, "truncate": True},
+                        headers=(
+                            {"Authorization": f"Bearer {self._api_key}"}
+                            if self._api_key
+                            else None
+                        ),
                     )
                 except httpx.HTTPError as exc:
                     raise EmbeddingError(
@@ -100,6 +107,23 @@ class TEIEmbedder:
                 await client.aclose()
         _validate_dims(vectors)
         return vectors
+
+
+class DisabledEmbedder:
+    """模型配置被撤销/停用时的 fail-closed 嵌入端口（不发网络请求）。"""
+
+    def __init__(
+        self,
+        *,
+        code: str = "EMBED_MODEL_UNAVAILABLE",
+        message: str = "嵌入模型已撤销或不可用",
+    ) -> None:
+        self._code = code
+        self._message = message
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        del texts
+        raise EmbeddingError(self._code, self._message)
 
 
 def _validate_dims(vectors: list[list[float]]) -> None:

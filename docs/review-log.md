@@ -1,5 +1,19 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
+### M6 首个功能点 01A：SAAS-01A 平台配置中心与模型密钥管理（2026-12-23，分支 `feature/20261223-m6-saas-01`，提交前自审；PR/CI/独立审查待完成）
+
+- 审查方式：本轮由 MainAgent 对工作区 diff 做提交前自审，对照 `docs/design-briefs/M6-SAAS-01.md`（§7 已确认方案）、`docs/design.md` §4.1/§12、`docs/test-plan.md` BS-36 与 AGENTS 安全/租户隔离/测试门禁要求。**未启动独立审查子代理**：当前系统约束要求用户未明确请求多 agent 时不得自行委派；按 AGENTS §6 独立审查仍是合并前门禁，本条目如实记录为「自审」，PR 合并前须由独立审查补结论。
+- 范围：迁移 `f1a3c5e7b9d1`、`app/db/models/config_center.py`、`app/security/encryption.py`、`app/config_center/*`、`app/api/platform_configs.py`、`app/harness/{config_aware.py,chat_assembly.py}`、`app/kb/{embedding.py,rerank.py,build_task.py,test_task.py,retrieval_test.py}`、`app/config.py`、`app/main.py`、测试与文档。
+- 自审发现与修复（提交前已修并复测）：
+  1. **平台角色被授予 DELETE**：与「版本历史/历史密文不可抹除」冲突 → 迁移收紧为平台角色仅 SELECT/INSERT/UPDATE；迁移往返测试断言 `p_del=False`。
+  2. **`base_url` 校验缺主机名/端口合法性**：`http://:8080`、非法端口可能通过 → 增加 `hostname` 与 `port` 校验并补单测。
+  3. **运行时按 `config_id` 查行未复验 `model_type`**：防御纵深不足 → 查询增加 `ModelConfig.model_type == model_type`。
+  4. **409 版本冲突未带最新快照**：与简报 D7「带最新快照」有偏差 → `_conflict_http` 返回 `detail.current`（仅掩码响应，无明文/密文/base_url），集成测试断言 `version/api_key_masked` 且响应不含明文。
+  5. **文档证据链未闭合**：补齐设计简报 §8、design.md §4.1/§12、test-plan BS-36 部分证据、tech-debt TD-595~TD-598、handoff §1/迁移 head、README 当前状态、milestone §9.5、本条目。
+- 自审确认通过面：`model_configs` CHECK/partial unique index/FORCE RLS 与角色权限边界；信封加密两层 AES-256-GCM/AAD/随机化/无明文；掩码与响应/审计脱敏；upsert/rotate/revoke/rollback 状态机与乐观锁；revoked/解密失败/DB 异常 fail-closed 不回退 `.env`；ConfigAware 缓存指纹、并发首建竞态与淘汰关闭 owned 端口；KB 构建/测试/检索按租户解析；显式注入 `llm_port`/`chat_loop` 保持静态路径。
+- 自审结论：**0 Blocker / 0 Major**（自审，不替代独立审查）。本地复测：核心 8 文件 **56 passed**、受影响扩展 13 文件 **154 passed**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（435 文件）、`mypy --no-incremental --explicit-package-bases scripts`（6 文件）、`bandit -q -r app -x tests`、`alembic -x db_url="$env:TEST_DATABASE_URL" check`（No new upgrade operations）通过。
+- 待完成门禁：commit -> PR -> 远端 PR CI 全绿 -> 独立审查（Blocker/Major 清零后复审）-> squash 合并 -> main push CI 全绿；01B（切块/检索/限流/配额与租户覆盖）另开短 PR，01B 合并前不宣称 SAAS-01 全量完成。
+
 ### M5 第十四个功能点：M5-DEL-SAAS 唯一超管转 SaaS 平台复核（2026-12-22，分支 `feature/20261222-m5-del-saas`）
 
 - 审查方式：独立 Organizer 上下文只读审查 `git diff --staged`（28 文件），对照 `docs/design-briefs/M5-DEL-SAAS.md`（D1-A~D9-A，用户已确认 5 个高风险点）、`docs/design.md`、`docs/state-machines.md`、`AGENTS.md` 与既有账号终止/平台接口契约；未修改文件。审查代理 id `o_000QGOR7Igk`（同上下文复审）。

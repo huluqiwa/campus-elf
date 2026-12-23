@@ -173,6 +173,8 @@ async def clean_test_data(engine: AsyncEngine) -> None:
             await conn.execute(text("TRUNCATE platform_user_roles CASCADE"))
             # M1-E2：策略开关表引用 platform_users，必须排在它之前
             await conn.execute(text("TRUNCATE system_settings CASCADE"))
+            # M6-SAAS-01A：模型配置表引用 platform_users / tenants，必须排在它们之前
+            await conn.execute(text("TRUNCATE model_configs CASCADE"))
             await conn.execute(text("TRUNCATE platform_users CASCADE"))
             await conn.execute(text("TRUNCATE tenants CASCADE"))
         finally:

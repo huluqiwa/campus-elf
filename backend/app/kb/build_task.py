@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.audit.writer import append_audit
 from app.config import get_settings
+from app.config_center.runtime import resolve_effective_settings_for_tenant
 from app.db.models.kb import (
     KbBuildJob,
     KbChunk,
@@ -796,12 +797,17 @@ async def _run_pipeline(
 def _build_embedder(settings: Any) -> EmbeddingPort:
     """按配置构造 TEI 嵌入器（测试可 monkeypatch 本函数注入 fake）。"""
 
-    from app.kb.embedding import TEIEmbedder
+    from app.kb.embedding import DisabledEmbedder, TEIEmbedder
 
+    if not str(settings.tei_embed_url).strip():
+        return DisabledEmbedder()
+    api_key_setting = getattr(settings, "tei_embed_api_key", None)
+    api_key = api_key_setting.get_secret_value() if api_key_setting is not None else None
     return TEIEmbedder(
         base_url=settings.tei_embed_url,
         timeout_seconds=settings.tei_embed_timeout_seconds,
         batch_size=settings.kb_embed_batch_size,
+        api_key=api_key,
     )
 
 
@@ -815,6 +821,8 @@ async def build_kb_version(ctx: dict[str, Any], tenant_id: str, version_id: str)
     resolved = get_settings()
     tid = UUID(tenant_id)
     vid = UUID(version_id)
+    # 模型配置在任务开始时解析一次（避免同一构建混用两套嵌入服务）。
+    resolved = await resolve_effective_settings_for_tenant(tid, settings=resolved)
 
     claimed = await _claim(tid, vid)
     if claimed is None:

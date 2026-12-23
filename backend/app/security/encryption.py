@@ -25,8 +25,11 @@ from pydantic import SecretStr
 RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 RECOVERY_CODE_LENGTH = 10
 RECOVERY_HKDF_INFO = b"mfa-recovery-codes-v1"
+MODEL_CONFIG_HKDF_INFO = b"model-config-kek-v1"
 _CIPHER_PREFIX = "v1"
+_ENVELOPE_PREFIX = "env1"
 _NONCE_BYTES = 12
+_DEK_BYTES = 32
 
 
 class SecretEncryptionError(ValueError):
@@ -107,6 +110,103 @@ def recovery_code_subkey(kek: bytes) -> bytes:
         salt=None,
         info=RECOVERY_HKDF_INFO,
     ).derive(kek)
+
+
+def model_config_aad(
+    *, scope: str, tenant_id: UUID | str | None, model_type: str
+) -> bytes:
+    """模型配置密文的 AAD：绑定作用域 + 租户/全局 + 模型类型，禁止跨范围移植。"""
+
+    tenant_part = str(tenant_id) if tenant_id is not None else "global"
+    return f"model-config:{scope}:{tenant_part}:{model_type}".encode()
+
+
+def model_config_kek_subkey(kek: bytes) -> bytes:
+    """由 KEK 派生模型配置专用 KEK 子密钥（HKDF-SHA256 域分离）。"""
+
+    if len(kek) != 32:
+        raise SecretEncryptionError("KEK 必须是 32 字节")
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=MODEL_CONFIG_HKDF_INFO,
+    ).derive(kek)
+
+
+def mask_model_secret(plaintext: str) -> str:
+    """返回不可逆展示掩码：长度 ≥ 8 时保留后 4 位，否则全部遮蔽。"""
+
+    normalized = plaintext.strip()
+    if len(normalized) < 8:
+        return "****"
+    return f"****{normalized[-4:]}"
+
+
+def encrypt_model_secret(plaintext: str, *, kek: bytes, aad: bytes) -> str:
+    """信封加密模型 API Key。
+
+    结构：随机 32 字节 DEK 用 AES-256-GCM 加密明文；KEK 的 HKDF 子密钥再以
+    AES-256-GCM 包裹 DEK（两层都带 AAD 域分离）。输出：
+    `env1.<wrap_nonce>.<wrapped_dek>.<value_nonce>.<ciphertext>`（base64url）。
+    """
+
+    if len(kek) != 32:
+        raise SecretEncryptionError("KEK 必须是 32 字节")
+    if not plaintext or not plaintext.strip():
+        raise SecretEncryptionError("模型密钥不能为空")
+    dek = os.urandom(_DEK_BYTES)
+    wrap_nonce = os.urandom(_NONCE_BYTES)
+    value_nonce = os.urandom(_NONCE_BYTES)
+    wrapping_key = model_config_kek_subkey(kek)
+    wrapped_dek = AESGCM(wrapping_key).encrypt(
+        wrap_nonce, dek, b"dek:" + aad
+    )
+    ciphertext = AESGCM(dek).encrypt(value_nonce, plaintext.encode(), b"value:" + aad)
+    return ".".join(
+        (
+            _ENVELOPE_PREFIX,
+            _b64url_encode(wrap_nonce),
+            _b64url_encode(wrapped_dek),
+            _b64url_encode(value_nonce),
+            _b64url_encode(ciphertext),
+        )
+    )
+
+
+def decrypt_model_secret(token: str, *, kek: bytes, aad: bytes) -> str:
+    """解密 `encrypt_model_secret` 的输出；失败统一抛 `SecretDecryptError`。"""
+
+    if len(kek) != 32:
+        raise SecretEncryptionError("KEK 必须是 32 字节")
+    parts = token.split(".")
+    if len(parts) != 5 or parts[0] != _ENVELOPE_PREFIX:
+        raise SecretDecryptError("密文格式不受支持")
+    try:
+        wrap_nonce = _b64url_decode(parts[1])
+        wrapped_dek = _b64url_decode(parts[2])
+        value_nonce = _b64url_decode(parts[3])
+        ciphertext = _b64url_decode(parts[4])
+    except (binascii.Error, ValueError) as exc:
+        raise SecretDecryptError("密文编码非法") from exc
+    if (
+        len(wrap_nonce) != _NONCE_BYTES
+        or len(value_nonce) != _NONCE_BYTES
+        or len(wrapped_dek) < 16 + _DEK_BYTES
+        or not ciphertext
+    ):
+        raise SecretDecryptError("密文格式非法")
+    wrapping_key = model_config_kek_subkey(kek)
+    try:
+        dek = AESGCM(wrapping_key).decrypt(wrap_nonce, wrapped_dek, b"dek:" + aad)
+    except InvalidTag as exc:
+        raise SecretDecryptError("密文校验失败") from exc
+    if len(dek) != _DEK_BYTES:
+        raise SecretDecryptError("密文格式非法")
+    try:
+        return AESGCM(dek).decrypt(value_nonce, ciphertext, b"value:" + aad).decode()
+    except (InvalidTag, UnicodeDecodeError) as exc:
+        raise SecretDecryptError("密文校验失败") from exc
 
 
 def normalize_recovery_code(code: str) -> str:

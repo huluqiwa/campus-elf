@@ -16,6 +16,7 @@ from app.db.models.approval import (
     ApprovalType,
 )
 from app.db.models.audit import AuditLog
+from app.db.models.config_center import ModelConfig
 from app.db.models.identity import (
     MfaRecoveryCode,
     PlatformMfaRecoveryCode,
@@ -107,6 +108,7 @@ __all__ = [
     "MessageDelivery",
     "MessageThread",
     "MfaRecoveryCode",
+    "ModelConfig",
     "OrgClass",
     "OutboxEvent",
     "Permission",

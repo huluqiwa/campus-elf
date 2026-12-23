@@ -34,6 +34,7 @@ from uuid import UUID
 from qdrant_client import AsyncQdrantClient
 
 from app.config import get_settings
+from app.config_center.runtime import resolve_effective_settings_for_tenant
 from app.db.models.kb import KbChunk, KbDocument, KbDocumentVersion
 from app.db.repository import ScopeBypass, TenantScopedRepository
 from app.db.session import db_session
@@ -226,20 +227,34 @@ def apply_rerank(
 
 
 def _build_embedder_for_test(settings: Any) -> EmbeddingPort:
+    if not str(settings.tei_embed_url).strip():
+        from app.kb.embedding import DisabledEmbedder
+
+        return DisabledEmbedder()
     from app.kb.embedding import TEIEmbedder
 
+    api_key_setting = getattr(settings, "tei_embed_api_key", None)
+    api_key = api_key_setting.get_secret_value() if api_key_setting is not None else None
     return TEIEmbedder(
         base_url=settings.tei_embed_url,
         timeout_seconds=settings.tei_embed_timeout_seconds,
         batch_size=settings.kb_embed_batch_size,
+        api_key=api_key,
     )
 
 
 def _build_reranker_for_test(settings: Any) -> RerankPort:
+    if not str(settings.tei_rerank_url).strip():
+        from app.kb.rerank import DisabledReranker
+
+        return DisabledReranker()
+    api_key_setting = getattr(settings, "tei_rerank_api_key", None)
+    api_key = api_key_setting.get_secret_value() if api_key_setting is not None else None
     return TEIReranker(
         base_url=settings.tei_rerank_url,
         timeout_seconds=settings.tei_rerank_timeout_seconds,
         batch_size=settings.tei_rerank_batch_size,
+        api_key=api_key,
     )
 
 
@@ -288,6 +303,7 @@ async def run_retrieval_test(
 
     started = time.monotonic()
     resolved = get_settings()
+    resolved = await resolve_effective_settings_for_tenant(tenant_id, settings=resolved)
     # 池不得小于 top_k：否则最终引用少于请求数（审查 Minor 1——config 下限 1，
     # 运营误配 pool<top_k 时这里兜底，默认 20 = top_k 上限，默认组合不受影响）
     pool = max(resolved.kb_retrieval_test_rerank_pool, top_k) if with_rerank else top_k

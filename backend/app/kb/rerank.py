@@ -53,11 +53,13 @@ class TEIReranker:
         base_url: str,
         timeout_seconds: float,
         batch_size: int,
+        api_key: str | None = None,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout_seconds = timeout_seconds
         self._batch_size = batch_size
+        self._api_key = api_key
         self._client = client
 
     async def rerank(self, *, query: str, texts: Sequence[str]) -> list[float]:
@@ -87,6 +89,11 @@ class TEIReranker:
             response = await client.post(
                 f"{self._base_url}/rerank",
                 json={"query": query, "texts": batch, "raw_scores": False},
+                headers=(
+                    {"Authorization": f"Bearer {self._api_key}"}
+                    if self._api_key
+                    else None
+                ),
             )
         except httpx.TimeoutException as exc:
             raise RerankTimeoutError("RERANK_TIMEOUT", "TEI rerank 请求超时") from exc
@@ -103,6 +110,23 @@ class TEIReranker:
         except ValueError as exc:
             raise RerankError("RERANK_HTTP_ERROR", "TEI rerank 返回非 JSON 响应") from exc
         return _map_scores(payload, len(batch))
+
+
+class DisabledReranker:
+    """模型配置被撤销/停用时的 fail-closed 重排端口（不发网络请求）。"""
+
+    def __init__(
+        self,
+        *,
+        code: str = "RERANK_MODEL_UNAVAILABLE",
+        message: str = "重排模型已撤销或不可用",
+    ) -> None:
+        self._code = code
+        self._message = message
+
+    async def rerank(self, *, query: str, texts: Sequence[str]) -> list[float]:
+        del query, texts
+        raise RerankError(self._code, self._message)
 
 
 def _map_scores(payload: object, count: int) -> list[float]:
