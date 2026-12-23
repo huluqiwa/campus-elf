@@ -1,18 +1,35 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
-### M6 首个功能点 01A：SAAS-01A 平台配置中心与模型密钥管理（2026-12-23，分支 `feature/20261223-m6-saas-01`，提交前自审；PR/CI/独立审查待完成）
+### M6 首个功能点 01A：SAAS-01A 平台配置中心与模型密钥管理（2026-12-23，分支 `feature/20261223-m6-saas-01`，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过 → 已修复并复测，待复审）
 
-- 审查方式：本轮由 MainAgent 对工作区 diff 做提交前自审，对照 `docs/design-briefs/M6-SAAS-01.md`（§7 已确认方案）、`docs/design.md` §4.1/§12、`docs/test-plan.md` BS-36 与 AGENTS 安全/租户隔离/测试门禁要求。**未启动独立审查子代理**：当前系统约束要求用户未明确请求多 agent 时不得自行委派；按 AGENTS §6 独立审查仍是合并前门禁，本条目如实记录为「自审」，PR 合并前须由独立审查补结论。
-- 范围：迁移 `f1a3c5e7b9d1`、`app/db/models/config_center.py`、`app/security/encryption.py`、`app/config_center/*`、`app/api/platform_configs.py`、`app/harness/{config_aware.py,chat_assembly.py}`、`app/kb/{embedding.py,rerank.py,build_task.py,test_task.py,retrieval_test.py}`、`app/config.py`、`app/main.py`、测试与文档。
-- 自审发现与修复（提交前已修并复测）：
+- 审查阶段：提交前自审 → PR #235 草稿（PR CI backend/security 已全绿）→ 独立审查首轮不通过 → 修复与本地复测完成 → **待独立复审**；复审无 Blocker/Major 且 PR CI 全绿后方可合并。
+- 提交前自审（历史记录，范围：迁移 `f1a3c5e7b9d1`、`app/db/models/config_center.py`、`app/security/encryption.py`、`app/config_center/*`、`app/api/platform_configs.py`、`app/harness/{config_aware.py,chat_assembly.py}`、`app/kb/{embedding.py,rerank.py,build_task.py,test_task.py,retrieval_test.py}`、`app/config.py`、`app/main.py`、测试与文档）：
   1. **平台角色被授予 DELETE**：与「版本历史/历史密文不可抹除」冲突 → 迁移收紧为平台角色仅 SELECT/INSERT/UPDATE；迁移往返测试断言 `p_del=False`。
   2. **`base_url` 校验缺主机名/端口合法性**：`http://:8080`、非法端口可能通过 → 增加 `hostname` 与 `port` 校验并补单测。
   3. **运行时按 `config_id` 查行未复验 `model_type`**：防御纵深不足 → 查询增加 `ModelConfig.model_type == model_type`。
-  4. **409 版本冲突未带最新快照**：与简报 D7「带最新快照」有偏差 → `_conflict_http` 返回 `detail.current`（仅掩码响应，无明文/密文/base_url），集成测试断言 `version/api_key_masked` 且响应不含明文。
-  5. **文档证据链未闭合**：补齐设计简报 §8、design.md §4.1/§12、test-plan BS-36 部分证据、tech-debt TD-595~TD-598、handoff §1/迁移 head、README 当前状态、milestone §9.5、本条目。
-- 自审确认通过面：`model_configs` CHECK/partial unique index/FORCE RLS 与角色权限边界；信封加密两层 AES-256-GCM/AAD/随机化/无明文；掩码与响应/审计脱敏；upsert/rotate/revoke/rollback 状态机与乐观锁；revoked/解密失败/DB 异常 fail-closed 不回退 `.env`；ConfigAware 缓存指纹、并发首建竞态与淘汰关闭 owned 端口；KB 构建/测试/检索按租户解析；显式注入 `llm_port`/`chat_loop` 保持静态路径。
-- 自审结论：**0 Blocker / 0 Major**（自审，不替代独立审查）。本地复测：核心 8 文件 **56 passed**、受影响扩展 13 文件 **154 passed**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（435 文件）、`mypy --no-incremental --explicit-package-bases scripts`（6 文件）、`bandit -q -r app -x tests`、`alembic -x db_url="$env:TEST_DATABASE_URL" check`（No new upgrade operations）通过。
-- 待完成门禁：commit -> PR -> 远端 PR CI 全绿 -> 独立审查（Blocker/Major 清零后复审）-> squash 合并 -> main push CI 全绿；01B（切块/检索/限流/配额与租户覆盖）另开短 PR，01B 合并前不宣称 SAAS-01 全量完成。
+  4. **409 版本冲突未带最新快照**：与简报 D7「带最新快照」有偏差 → `_conflict_http` 返回 `detail.current`（仅掩码响应，不含明文/密文；含非密钥字段 `base_url`/`model_name`），集成测试断言 `version/api_key_masked` 且响应不含明文。
+  5. **文档证据链未闭合**：补齐设计简报 §8、design.md §4.1/§12、state-machines §13、test-plan BS-36 部分证据、tech-debt TD-595~TD-599、handoff §1/迁移 head、README 当前状态、milestone §9.5、本条目。
+- **首轮独立审查（独立 Organizer 上下文只读审查 PR #235 diff）结论：不通过 — 0 Blocker / 2 Major / 7 Minor。**
+  - **M1 ConfigAware LRU 淘汰会关闭流式回合中的 LLM 端口；旧指纹条目旧密钥驻留**：容量淘汰直接关闭 `in_use` 端口；配置指纹切换后旧条目仍留在缓存。
+  - **M2 文档声称响应不含 `base_url`，实现与测试却返回/断言 `base_url`**：文档与实现契约漂移。
+  - **m1** `ConfigAwareChatOrchestrator.run()` 缺 `persist` 参数与透传。
+  - **m2** KB 三个任务入口按租户解析配置缺少接线测试。
+  - **m3** 缺日志无明文/密文 `caplog` 断言。
+  - **m4** 缓存指纹不含掩码/密文变化，库内密文或掩码修正不触发缓存失效。
+  - **m5** 新状态机未回写 `docs/state-machines.md`。
+  - **m6** `model_configs` 缺 `(scope, tenant_id, model_type, version)` 唯一约束。
+  - **m7** `base_url` 允许 http/任意主机/回环，需登记技术债并在生产前约束。
+- **修复与本地复测（2026-12-23）**：
+  - **M1 + m1**：`_CachedLoop` 增加 `in_use/retired/closed` 与幂等 `_close_entry`；`run(persist: bool = True)` 透传 `orchestrator.run`，流式回合 `in_use += 1`、`finally` 递减，`in_use==0 and retired` 时关闭端口并驱动容量回收；`_get_entry` 新指纹条目插入后 `_retire_other_entries` 回收同租户旧指纹（空闲立即关闭，在途延迟到回合结束）；容量淘汰跳过 `in_use>0` 条目；`aclose()` 同样延迟关闭在途条目。新增 2 个单测使用真实 `AgentEvent`，覆盖在用端口不关闭、结束后关闭、旧指纹延迟回收与 `persist=False/True` 透传。
+  - **M2**：用户确认口径为「要显示」（保留响应中的非密钥字段 `base_url`/`model_name`），已统一 README/design §12/handoff §1/design-brief §8.2+§8.4/test-plan BS-36 与本节记录，明确响应返回非密钥字段与掩码/`has_api_key`，审计 metadata 不含 `base_url`，任何响应/日志/审计不含明文 key 或密文。
+  - **m2**：`test_model_config_adapters.py` 新增 KB 构建、KB 测试、检索测试三个入口的按租户解析接线测试，monkeypatch `resolve_effective_settings_for_tenant` 捕获 Settings 并断言 `_run_pipeline`/embedder/reranker 使用 DB 地址与密钥。
+  - **m3**：平台 API 生命周期与密文损坏测试增加 `caplog.set_level(logging.DEBUG)`，断言假密钥、`env1.` 密文与密文片段不出现在日志文本。
+  - **m4**：`ModelConfigMeta` 增加 `api_key_mask` 并纳入 `fingerprint_part()`；`load_global_model_meta` 选出掩码；单测断言仅掩码变化时指纹不同。
+  - **m5**：`docs/state-machines.md` 新增 §13「模型配置版本状态机（M6-SAAS-01A）」，含状态图、流转、409 码、唯一约束与不变量。
+  - **m6**：模型与迁移移除非唯一索引 `ix_model_configs_scope_type_version`，改为 `UniqueConstraint("scope","tenant_id","model_type","version", name="uq_model_configs_scope_type_version", postgresql_nulls_not_distinct=True)`；迁移 downgrade 改用 `op.execute("DROP POLICY IF EXISTS ...")` 并清理 partial index；迁移测试断言唯一/`NULLS NOT DISTINCT`/四列。
+  - **m7**：`docs/tech-debt.md` 新增 **TD-599**（`base_url` 允许 http/任意主机/回环，已延后至生产上线前安全硬化，要求 https/内网白名单/禁止回环与云元数据地址）。
+- **修复后本地复测**：核心 8 文件 **61 passed**、受影响扩展 13 文件 **154 passed**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（435 文件）、`mypy --no-incremental --explicit-package-bases scripts`（6 文件）、`bandit -q -r app -x tests`、`alembic -x db_url="$env:TEST_DATABASE_URL" check`（No new upgrade operations）通过。
+- **当前结论/待办**：首轮 2 Major / 7 Minor 已全部修复并复测，**待独立复审**；复审通过后更新本日志、推送触发 PR CI 全绿、squash 合并并确认 main push CI，再进入 01B（切块/检索/限流/配额与租户覆盖，另开短 PR）；01B 合并前不宣称 SAAS-01 全量完成。
 
 ### M5 第十四个功能点：M5-DEL-SAAS 唯一超管转 SaaS 平台复核（2026-12-22，分支 `feature/20261222-m5-del-saas`）
 

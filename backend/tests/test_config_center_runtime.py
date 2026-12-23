@@ -116,6 +116,7 @@ def test_meta_fingerprint_changes_on_version_or_status() -> None:
         provider="openai_compat",
         base_url="https://api.test/v1",
         model_name="model-a",
+        api_key_mask="****1234",
     )
     changed_version = dict(active)
     changed_version["llm"] = ModelConfigMeta(
@@ -126,11 +127,23 @@ def test_meta_fingerprint_changes_on_version_or_status() -> None:
         provider="openai_compat",
         base_url="https://api.test/v1",
         model_name="model-a",
+        api_key_mask="****1234",
+    )
+    changed_mask = dict(active)
+    changed_mask["llm"] = ModelConfigMeta(
+        model_type="llm",
+        status="active",
+        config_id=UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+        version=1,
+        provider="openai_compat",
+        base_url="https://api.test/v1",
+        model_name="model-a",
+        api_key_mask="****5678",
     )
     revoked = dict(active)
     revoked["llm"] = ModelConfigMeta(model_type="llm", status="revoked")
 
-    assert len({meta_fingerprint(base), meta_fingerprint(active), meta_fingerprint(changed_version), meta_fingerprint(revoked)}) == 4
+    assert len({meta_fingerprint(base), meta_fingerprint(active), meta_fingerprint(changed_version), meta_fingerprint(changed_mask), meta_fingerprint(revoked)}) == 5
 
 
 def test_apply_model_overlay_env_items_leave_settings_unchanged() -> None:

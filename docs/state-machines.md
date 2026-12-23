@@ -295,3 +295,41 @@ QUEUED → PARSING → VALIDATING → IMPORTING → COMPLETED
 - `actor_id`、`tenant_id`、`action`、`resource_type/id`、`from_status/to_status`、`reason`、`request_id`、`created_at`。
 - 敏感值脱敏；审计仅追加、哈希链。
 - 非法流转尝试也记录安全事件。
+
+---
+
+## 13. 模型配置版本状态机（M6-SAAS-01A，2026-12-23）
+
+```text
+（无记录 / unconfigured）
+  └─ PUT 首次（LLM 必填 api_key） ─→ active v1
+active vN
+  ├─ PUT 修改非密钥字段（沿用当前密文） ─→ superseded vN + active vN+1
+  ├─ rotate（新 api_key） ─→ superseded vN + active vN+1
+  ├─ rollback（target=任意 superseded vM） ─→ superseded vN + active vN+1（复用 vM 密文）
+  └─ revoke ─→ revoked vN（原位更新，版本号不变，保留密文）
+revoked vN
+  ├─ PUT（重新建立配置；LLM 必须重新提供 api_key） ─→ revoked vN + active vN+1
+  └─ rollback（target=任意 superseded vM） ─→ revoked vN + active vN+1（复用 vM 密文）
+superseded vM
+  └─ 仅可作为 rollback 的目标版本；不能直接变回 active，也不能被 rotate/revoke 选中
+```
+
+| 当前 | 事件 | 目标 | 守卫/副作用 |
+|---|---|---|---|
+| 无记录 | PUT 首次配置 | active v1 | `expected_version=0`；LLM 必填 `api_key`，embedding/rerank 可无 key；同事务写审计 `platform.model_config.updated` |
+| active vN | PUT 修改非密钥字段 | superseded vN + active vN+1 | 不得携带 `api_key`（更换密钥必须走 `rotate`）；沿用当前密文/掩码；LLM 必填理由；写审计 `updated` |
+| active vN | rotate 轮换密钥 | superseded vN + active vN+1 | 目标必须是当前最新 active 版本；生成新密文/新掩码，旧版本退出运行时使用；写审计 `rotated` |
+| active vN | rollback 回滚 | superseded vN + active vN+1 | `target_version` 必须存在且状态为 `superseded`（不能是当前 active 或 `revoked`）；复用目标版本密文/地址/模型名；写审计 `rolled_back` |
+| active vN | revoke 撤销 | revoked vN | 仅 active 可撤销；原位更新 `status='revoked'`、`reason`、`created_by`，保留密文与版本号；运行时该模型类型 fail-closed，不回退 `.env`；写审计 `revoked` |
+| revoked vN | PUT 重建 | revoked vN + active vN+1 | 版本号继续递增；LLM 必须重新提供 `api_key`；旧 revoked 行保持不可用；写审计 `updated` |
+| revoked vN | rollback 回滚 | revoked vN + active vN+1 | 仍只能回滚到 `superseded` 目标（不能把 revoked 版本自身恢复为 active）；写审计 `rolled_back` |
+| superseded vM | rotate / revoke | 拒绝 | 最新行不是 active（或目标非最新）→ 409 `MODEL_CONFIG_STATE_CONFLICT` |
+| 任意 | 并发写 / 旧版本客户端写 | 拒绝 | 事务级 advisory lock 串行化；`expected_version != 当前最新版本号` → 409 `CONFIG_VERSION_CONFLICT` 并返回最新掩码快照 `detail.current`；数据库 `uq_model_configs_scope_type_version(scope, tenant_id, model_type, version)`（`NULLS NOT DISTINCT`）兜底版本唯一 |
+
+**不变量**
+- 同一 `(scope, tenant_id, model_type)` 至多一条 `active`（数据库 partial unique index）；版本行追加后不物理删除（平台/租户均无 DELETE 权限，租户角色仅 SELECT）。
+- 版本号单调递增：PUT 修改/rotate/rollback 均 `version = current_latest.version + 1`；`revoke` 不改版本号。
+- 修改配置必须填 `reason`；所有写入与审计 `platform.model_config.{updated,rotated,revoked,rolled_back}` 同事务。
+- 运行时只读最新行：`active` 生效；`revoked` fail-closed；`superseded` 不会成为当前行；01A 仅启用 global 作用域，租户级覆盖在 01B 接入。
+- 响应返回非密钥字段（`provider`/`base_url`/`model_name`/`version`/`status`/`reason`）与掩码/`has_api_key`；审计 metadata 不含 `base_url`；任何响应/日志/审计不含明文 `api_key` 或密文。

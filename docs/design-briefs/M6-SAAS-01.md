@@ -6,7 +6,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-23 |
-| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，本地门禁通过，待提交/PR/CI/独立审查**；01B 未开始 |
+| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿且 PR CI 全绿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过，修复与本地复测完成（核心 61 + 扩展 154 passed），待复审/合并**；01B 未开始 |
 | 关联功能点 | SAAS-01：模型/检索/限流配置；密钥加密/掩码/轮换 |
 | 计划分支 | `feature/20261223-m6-saas-01` |
 | 验收引用 | `docs/spec.md` §3.13、`docs/design.md` §12、`docs/milestone.md` §9、`docs/test-plan.md` BS-36 |
@@ -164,7 +164,7 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 
 - **A（选）**：新增独立 `/api/v1/platform/model-configs` 与 01B 的 `/api/v1/platform/configs`，不复用现有 `/platform/settings` 的布尔接口：
   - 模型配置（全局）：
-    - `GET /api/v1/platform/model-configs?model_type=`：返回声明类型、当前生效版本（掩码、有无密钥、版本、状态、更新时间、理由摘要），不返回密文/明文；
+    - `GET /api/v1/platform/model-configs?model_type=`：返回声明类型、当前生效版本（`provider`/`base_url`/`model_name`/版本/状态/更新时间/理由摘要/掩码/`has_api_key`），不返回密文/明文；
     - `PUT /api/v1/platform/model-configs/{model_type}`：创建/修改非密钥字段（首次 LLM 必须带 `api_key`）；请求体 `{provider, base_url, model_name, api_key?, reason, expected_version}`；`expected_version` 为 0 表示首次创建；
     - `POST /api/v1/platform/model-configs/{model_type}/rotate`：`{api_key, reason, expected_version}`；
     - `POST /api/v1/platform/model-configs/{model_type}/revoke`：`{reason, expected_version}`；
@@ -264,7 +264,7 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 
 - 已按 §7 推荐方案实施 **01A（配置中心底座 + 模型密钥管理 + 全局模型配置运行时生效）**；01B（切块/检索/限流/配额与租户级覆盖）尚未开始，**SAAS-01 未全量完成**。
 - 分支 `feature/20261223-m6-saas-01`；迁移 revision `f1a3c5e7b9d1`（`down_revision=e7b2c4d6f8a0`）。
-- 本地门禁已通过；按 AGENTS §6/§7 尚需提交 -> PR -> 远端 CI 全绿 -> 独立审查无 Blocker/Major 后才能合并（本轮提交前未启动独立审查子代理，原因与处置见 `docs/review-log.md`）。
+- 本地门禁已通过并已提交/推送 PR #235（草稿，PR CI backend/security 已全绿）；首轮独立审查不通过（0 Blocker / 2 Major / 7 Minor），修复与复测记录见 `docs/review-log.md`，待复审通过后按 AGENTS §6/§7 合并。
 
 ### 8.2 文件清单
 
@@ -274,13 +274,13 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 - 平台 API：新增 `backend/app/api/platform_configs.py` 并在 `backend/app/main.py` 注册：
   - `GET /api/v1/platform/model-configs?model_type=`（`platform.config.view`）
   - `PUT /api/v1/platform/model-configs/{model_type}`、`POST .../rotate`、`POST .../revoke`、`POST .../rollback`（`platform.config.edit`）
-  - 写操作必须带理由，与 `append_audit` 同事务；审计动作 `platform.model_config.{updated,rotated,revoked,rolled_back}`，只记录版本/状态/掩码/reason，不含明文、密文或 `base_url`；版本冲突 409 附带最新掩码快照。
+  - 写操作必须带理由，与 `append_audit` 同事务；审计动作 `platform.model_config.{updated,rotated,revoked,rolled_back}`，只记录版本/状态/掩码/reason，不含明文、密文或 `base_url`；响应返回非密钥字段（`provider`/`base_url`/`model_name`/`version`/`status`/`reason`）与掩码/`has_api_key`，任何响应/日志/审计不含明文 key 或密文；版本冲突 409 附带最新掩码快照（含非密钥字段）。
 - 运行时/适配器：`backend/app/config.py` 增加 `tei_embed_api_key`/`tei_rerank_api_key`；`backend/app/kb/{embedding.py,rerank.py}` 支持可选 Bearer key 与 `DisabledEmbedder`/`DisabledReranker`；`backend/app/harness/chat_assembly.py` 空 embedding URL 使用 Disabled；新增 `backend/app/harness/config_aware.py`（`ConfigAwareChatOrchestrator`，按 `(tenant_id, meta_fingerprint)` LRU 缓存、配置/吊销/回滚下一回合生效、DB 读取异常 fail-closed、显式注入 `llm_port`/`chat_loop` 保持静态路径）；`backend/app/kb/{build_task.py,test_task.py,retrieval_test.py}` 接入按租户解析有效配置。
 - 测试：新增 `backend/tests/test_config_center_encryption.py`、`test_config_center_runtime.py`、`test_model_config_adapters.py`、`backend/tests/harness/test_config_aware.py`、`backend/tests/integration/test_platform_model_configs_api.py`、`backend/tests/integration/test_migration_saas01a_roundtrip.py`；调整 `backend/tests/support/db.py`（清理 `model_configs`）与 `backend/tests/integration/test_rls_policy_coverage.py`（列为平台表）。
 
 ### 8.3 本地验证证据（2026-12-23）
 
-- 核心：`pytest -q` 跑 8 个文件（新增 6 + `test_rls_policy_coverage.py` + `test_platform_settings_api.py`）→ **56 passed**。
+- 核心：`pytest -q` 跑 8 个文件（新增 6 + `test_rls_policy_coverage.py` + `test_platform_settings_api.py`）→ **61 passed**（含修复后补充：ConfigAware 流式在用端口延迟关闭/旧指纹回收/`persist` 透传、KB 三入口按租户捕获 Settings、日志无明文密文 `caplog`、指纹含 `api_key_mask`、版本唯一约束迁移断言）。
 - 受影响扩展：13 个单元/集成/业务场景文件 → **154 passed**（含 `test_config.py`、`test_security_encryption.py`、`test_app_llm_assembly.py`、`test_chat_assembly.py`、`test_kb_embedding_unit.py`、`test_kb_rerank_unit.py`、`test_kb_retrieval_test_unit.py`、`test_kb_retrieval_test.py`、`test_kb_build_worker.py`、`test_campus_chat_rbac.py`、`test_bs_m3_03_kb_build.py`、`test_bs_m3_07_retrieval_test.py`、`test_bs_m4_01_chat_fast_path.py`）。
 - 静态：`ruff check app tests scripts alembic` 通过；`mypy --no-incremental app tests` 435 文件通过；`mypy --no-incremental --explicit-package-bases scripts` 6 文件通过；`bandit -q -r app -x tests` 通过（仅既有 nosec 警告）；`alembic -x db_url="$TEST_DATABASE_URL" check` 输出 `No new upgrade operations detected`（仅既有循环 FK SAWarning）。
 - 迁移往返：`test_migration_saas01a_roundtrip.py` 验证临时库 upgrade -> 表/列/约束/索引/RLS/权限（平台 DELETE 为 false）-> downgrade 到 `e7b2c4d6f8a0` -> 再 upgrade -> `alembic check`。
@@ -294,6 +294,8 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 5. `revoked` 后该模型类型 fail-closed：LLM 无可用端口返回原有未配置错误，embedding/rerank 使用 Disabled 端口返回 `EMBED_MODEL_UNAVAILABLE`/`RERANK_MODEL_UNAVAILABLE`；不会回退到 `.env` 的对应密钥。`ConfigAwareChatOrchestrator` 读取配置 DB 异常时也 fail-closed 停用全部模型，不回落 `.env`。
 6. 回滚目标仅允许 `superseded` 版本，生成新的 `active` 版本（version+1）；`revoked` 版本不可回滚，避免把已撤销密钥重新启用。
 7. 409 版本冲突已按 D7 返回最新掩码快照（`detail.current`），客户端可直接对齐版本。
+8. 响应契约口径（2026-12-23 独立审查 M2 后用户确认“要显示”）：API 响应与 409 `detail.current` 保留非密钥字段 `provider`/`base_url`/`model_name`/`version`/`status`/`reason` 及掩码/`has_api_key`；审计 metadata 仍不含 `base_url`；任何响应/日志/审计均不得出现明文 `api_key` 或 `api_key_enc` 密文。文档与测试统一按此口径，不再声称响应不含 `base_url`。
+9. 模型配置版本唯一性由数据库唯一约束 `uq_model_configs_scope_type_version`（`scope, tenant_id, model_type, version`，`NULLS NOT DISTINCT`）兜底，应用层 advisory lock + `expected_version` 乐观锁仅作并发控制；`ConfigAwareChatOrchestrator` 缓存指纹纳入 `api_key_mask`，且旧指纹条目在流式回合结束后回收（不再只等 LRU 淘汰）。
 
 ### 8.5 新增/关联技术债
 
@@ -301,3 +303,4 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 - TD-596：KEK 在线轮换与存量模型密钥重加密/rewrap 工具未实现（已延后，生产密钥轮换/KMS 接入前）。
 - TD-597：模型配置主模型/DB 覆盖与 `LLM_FALLBACK_MODELS` 候补链共存、provider 切换适配及 per-tenant key 熔断口径（沿用 TD-329，已延后）。
 - TD-598：`revoke` 原位更新导致该行原始创建理由/创建人被撤销理由/操作人覆盖，逐版本不可变元数据待补（已延后，若审计要求独立保留创建元数据时加列或事件表）。
+- TD-599：`base_url` 当前允许 `http://` 及任意主机/回环地址，生产前需约束为 https 或显式内网白名单并禁止回环/元数据地址（已延后，生产上线前/安全硬化批次）。

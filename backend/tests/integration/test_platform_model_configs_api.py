@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import os
 from collections.abc import AsyncIterator, Iterator
 from uuid import UUID
@@ -300,8 +301,9 @@ async def test_write_requires_edit_permission_and_reason_and_api_key(
 
 @pytest.mark.asyncio
 async def test_full_lifecycle_masks_secrets_persists_ciphertext_and_audits(
-    client: AsyncClient,
+    client: AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.DEBUG)
     editor = await login_platform(client, EDITOR)
     editor_id = await _platform_user_id(EDITOR)
 
@@ -461,12 +463,16 @@ async def test_full_lifecycle_masks_secrets_persists_ciphertext_and_audits(
         "platform.model_config.revoked",
         "platform.model_config.rolled_back",
     ]
+    # 日志不得包含任何明文密钥或信封密文（含 409 冲突与校验失败路径）
+    for secret in (API_KEY_V1, API_KEY_V2, API_KEY_V3, "FAKE_LLM_KEY_NEW_0000", "env1."):
+        assert secret not in caplog.text
 
 
 @pytest.mark.asyncio
 async def test_runtime_resolution_follows_db_rotate_revoke_rollback_and_corruption(
-    client: AsyncClient, env: None
+    client: AsyncClient, env: None, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.DEBUG)
     tenant_id = await _seed_tenant("SAAS01RUNTIME")
     editor = await login_platform(client, EDITOR)
     base_settings = get_settings()
@@ -536,6 +542,9 @@ async def test_runtime_resolution_follows_db_rotate_revoke_rollback_and_corrupti
     assert effective.llm_api_key is None
     assert effective.llm_base_url is None
     assert effective.llm_model is None
+    # 解密失败告警不得泄露明文密钥、密文或损坏密文内容
+    for secret in (API_KEY_V1, API_KEY_V2, "env1.", "x" * 30):
+        assert secret not in caplog.text
 
 
 @pytest.mark.asyncio

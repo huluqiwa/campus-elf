@@ -78,6 +78,7 @@ def test_saas01a_model_configs_migration_round_trip_and_schema_gate() -> None:
             "pk_model_configs",
             "fk_model_configs_tenant_id_tenants",
             "fk_model_configs_created_by_platform_users",
+            "uq_model_configs_scope_type_version",
             "ck_model_configs_scope_valid",
             "ck_model_configs_scope_tenant_consistent",
             "ck_model_configs_model_type_valid",
@@ -102,9 +103,12 @@ def test_saas01a_model_configs_migration_round_trip_and_schema_gate() -> None:
         assert "UNIQUE" in tenant_active
         assert "tenant_id" in tenant_active and "model_type" in tenant_active
         assert "'tenant'" in tenant_active and "'active'" in tenant_active
-        lookup = asyncio.run(_index_def(dsn, "ix_model_configs_scope_type_version"))
-        assert "scope" in lookup and "tenant_id" in lookup
-        assert "model_type" in lookup and "version" in lookup
+        version_unique = asyncio.run(
+            _index_def(dsn, "uq_model_configs_scope_type_version")
+        )
+        assert "UNIQUE" in version_unique and "NULLS NOT DISTINCT" in version_unique
+        assert "scope" in version_unique and "tenant_id" in version_unique
+        assert "model_type" in version_unique and "version" in version_unique
 
         rls = asyncio.run(
             fetch(

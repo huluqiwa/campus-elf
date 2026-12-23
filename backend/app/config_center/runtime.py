@@ -50,6 +50,7 @@ class ModelConfigMeta:
     provider: str | None = None
     base_url: str | None = None
     model_name: str | None = None
+    api_key_mask: str | None = None
 
     def fingerprint_part(self) -> str:
         return "|".join(
@@ -61,6 +62,7 @@ class ModelConfigMeta:
                 self.provider or "",
                 self.base_url or "",
                 self.model_name or "",
+                self.api_key_mask or "",
             )
         )
 
@@ -93,7 +95,7 @@ async def load_global_model_meta(session: AsyncSession) -> dict[str, ModelConfig
             text(
                 """
                 select distinct on (model_type)
-                    model_type, id, version, status, provider, base_url, model_name
+                    model_type, id, version, status, provider, base_url, model_name, api_key_mask
                 from model_configs
                 where scope = 'global' and status in ('active', 'revoked')
                 order by model_type, version desc
@@ -114,6 +116,7 @@ async def load_global_model_meta(session: AsyncSession) -> dict[str, ModelConfig
             provider=str(row["provider"]),
             base_url=str(row["base_url"]),
             model_name=str(row["model_name"]),
+            api_key_mask=str(row["api_key_mask"]) if row["api_key_mask"] is not None else None,
         )
     return metas
 

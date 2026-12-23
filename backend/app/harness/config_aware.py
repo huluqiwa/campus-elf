@@ -40,6 +40,9 @@ class _CachedLoop:
     orchestrator: ChatOrchestrator
     llm_port: LlmPort | None
     owns_llm_port: bool
+    in_use: int = 0
+    retired: bool = False
+    closed: bool = False
 
 
 async def _close_port(port: LlmPort | None) -> None:
@@ -145,11 +148,37 @@ class ConfigAwareChatOrchestrator:
             return existing
         self._entries[key] = entry
         self._entries.move_to_end(key)
-        while len(self._entries) > self._max_entries:
-            _, evicted = self._entries.popitem(last=False)
-            if evicted.owns_llm_port:
-                await _close_port(evicted.llm_port)
+        # 同一租户的新指纹生效后，旧指纹条目不再复用；正在流式输出的旧回合
+        # 保持到本轮结束再关闭，空闲旧条目立即回收（避免旧密钥端口长期驻留）。
+        await self._retire_other_entries(tenant_key=tenant_key, keep_key=key)
+        await self._evict_over_limit()
         return entry
+
+    async def _close_entry(self, entry: _CachedLoop) -> None:
+        if not entry.owns_llm_port or entry.closed:
+            return
+        entry.closed = True
+        await _close_port(entry.llm_port)
+
+    async def _retire_other_entries(self, *, tenant_key: str, keep_key: tuple[str, str]) -> None:
+        for key, candidate in list(self._entries.items()):
+            if key[0] != tenant_key or key == keep_key:
+                continue
+            self._entries.pop(key, None)
+            candidate.retired = True
+            if candidate.in_use == 0:
+                await self._close_entry(candidate)
+
+    async def _evict_over_limit(self) -> None:
+        while len(self._entries) > self._max_entries:
+            oldest_key, oldest = next(iter(self._entries.items()))
+            if oldest.in_use > 0:
+                # 最久未用条目仍在流式回合中：暂不驱逐，等其结束后的 finally
+                # 再回收，避免关闭正在输出所用的 LLM 连接。
+                return
+            self._entries.pop(oldest_key)
+            oldest.retired = True
+            await self._close_entry(oldest)
 
     async def run(
         self,
@@ -161,6 +190,7 @@ class ConfigAwareChatOrchestrator:
         conversation_id: UUID | None = None,
         permissions: frozenset[str],
         school_names: frozenset[str] = frozenset(),
+        persist: bool = True,
     ) -> AsyncIterator[AgentEvent]:
         tenant_key, fingerprint, effective, metas = await self._resolve_entry(
             tenant_id=tenant_id
@@ -171,16 +201,24 @@ class ConfigAwareChatOrchestrator:
             effective=effective,
             metas=metas,
         )
-        async for event in entry.orchestrator.run(
-            tenant_id=tenant_id,
-            user_id=user_id,
-            turn_id=turn_id,
-            message=message,
-            conversation_id=conversation_id,
-            permissions=permissions,
-            school_names=school_names,
-        ):
-            yield event
+        entry.in_use += 1
+        try:
+            async for event in entry.orchestrator.run(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                turn_id=turn_id,
+                message=message,
+                conversation_id=conversation_id,
+                permissions=permissions,
+                school_names=school_names,
+                persist=persist,
+            ):
+                yield event
+        finally:
+            entry.in_use -= 1
+            if entry.in_use == 0 and entry.retired:
+                await self._close_entry(entry)
+            await self._evict_over_limit()
 
     async def aclose(self) -> None:
         """关闭缓存中自有 LLM 端口（应用 shutdown 调用；不关闭注入的 base 端口）。"""
@@ -188,5 +226,6 @@ class ConfigAwareChatOrchestrator:
         entries = list(self._entries.values())
         self._entries.clear()
         for entry in entries:
-            if entry.owns_llm_port:
-                await _close_port(entry.llm_port)
+            entry.retired = True
+            if entry.in_use == 0:
+                await self._close_entry(entry)

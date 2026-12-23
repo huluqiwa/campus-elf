@@ -60,6 +60,14 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name="pk_model_configs"),
+        sa.UniqueConstraint(
+            "scope",
+            "tenant_id",
+            "model_type",
+            "version",
+            name="uq_model_configs_scope_type_version",
+            postgresql_nulls_not_distinct=True,
+        ),
         sa.CheckConstraint(
             "scope IN ('global', 'tenant')",
             name="scope_valid",
@@ -125,12 +133,6 @@ def upgrade() -> None:
         unique=True,
         postgresql_where=sa.text("scope = 'tenant' AND status = 'active'"),
     )
-    op.create_index(
-        "ix_model_configs_scope_type_version",
-        "model_configs",
-        ["scope", "tenant_id", "model_type", "version"],
-    )
-
     op.execute("ALTER TABLE model_configs ENABLE ROW LEVEL SECURITY")
     op.execute("ALTER TABLE model_configs FORCE ROW LEVEL SECURITY")
     op.execute(
@@ -163,7 +165,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS tenant_read ON model_configs")
     op.execute("DROP POLICY IF EXISTS platform_scope ON model_configs")
-    op.drop_index("ix_model_configs_scope_type_version", table_name="model_configs")
     op.drop_index("uq_model_configs_tenant_active", table_name="model_configs")
     op.drop_index("uq_model_configs_global_active", table_name="model_configs")
     op.drop_table("model_configs")

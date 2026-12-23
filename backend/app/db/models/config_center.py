@@ -24,6 +24,7 @@ from sqlalchemy import (
     PrimaryKeyConstraint,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -89,12 +90,13 @@ class ModelConfig(Base):
             unique=True,
             postgresql_where=text("scope = 'tenant' AND status = 'active'"),
         ),
-        Index(
-            "ix_model_configs_scope_type_version",
+        UniqueConstraint(
             "scope",
             "tenant_id",
             "model_type",
             "version",
+            name="uq_model_configs_scope_type_version",
+            postgresql_nulls_not_distinct=True,
         ),
     )
 
