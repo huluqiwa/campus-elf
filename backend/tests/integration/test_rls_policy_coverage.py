@@ -77,6 +77,9 @@ PLATFORM_TABLES_WITH_OPTIONAL_TENANT = {
     "audit_logs",
     "tenant_registration_requests",
     "school_review_records",
+    # M6-SAAS-01A：全局模型配置 tenant_id 为空、租户覆盖非空；自身有平台/租户
+    # 双策略（租户仅 SELECT 全局 + 本校），由专用 RLS 集成测试覆盖。
+    "model_configs",
 }
 
 

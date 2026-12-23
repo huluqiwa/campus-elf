@@ -13,7 +13,7 @@ from app.harness.ref_semantics import RefSemanticChecker
 from app.harness.router import LlmRouter
 from app.harness.trace import TraceSink
 from app.kb.chat_retrieval import ChatRetriever
-from app.kb.embedding import TEIEmbedder
+from app.kb.embedding import DisabledEmbedder, EmbeddingPort, TEIEmbedder
 
 
 def build_chat_loop(
@@ -29,11 +29,20 @@ def build_chat_loop(
     - 编排：路由 → 分派快路径（AI-01b）/ReAct（AI-01c），预算 Settings 化。
     """
 
-    embedder = TEIEmbedder(
-        base_url=settings.tei_embed_url,
-        timeout_seconds=settings.tei_embed_timeout_seconds,
-        batch_size=settings.kb_embed_batch_size,
-    )
+    embedder: EmbeddingPort
+    if settings.tei_embed_url.strip():
+        embedder = TEIEmbedder(
+            base_url=settings.tei_embed_url,
+            timeout_seconds=settings.tei_embed_timeout_seconds,
+            batch_size=settings.kb_embed_batch_size,
+            api_key=(
+                settings.tei_embed_api_key.get_secret_value()
+                if settings.tei_embed_api_key is not None
+                else None
+            ),
+        )
+    else:
+        embedder = DisabledEmbedder()
     retriever = ChatRetriever(
         embedder=embedder,
         qdrant_url=settings.qdrant_url,

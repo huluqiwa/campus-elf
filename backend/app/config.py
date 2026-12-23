@@ -172,6 +172,8 @@ class Settings(BaseSettings):
     # TEI embedding（BGE-M3，1024 维）；rerank 实例是检索侧（KB-07），本点不用。
     tei_embed_url: str = "http://127.0.0.1:8081"
     tei_embed_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
+    # 可选外部凭证（平台模型配置生效时通过运行时叠层注入，不落进程环境变量）。
+    tei_embed_api_key: SecretStr | None = None
     # 切块参数（TD-294：临时默认 500/15%/1000，评估后回写；全部 Settings 可配）。
     kb_chunk_size: int = Field(default=500, ge=100, le=2000)
     kb_chunk_overlap_ratio: float = Field(default=0.15, ge=0.0, lt=1.0)
@@ -187,6 +189,7 @@ class Settings(BaseSettings):
     # TEI rerank（bge-reranker-v2-m3；KB-07A 检索测试 opt-in 消费。M0 实测 CPU
     # 8 候选 p50≈11.7s（TD-056），chat 快路径在 M4 前不重排）。
     tei_rerank_url: str = "http://127.0.0.1:8082"
+    tei_rerank_api_key: SecretStr | None = None
     # 超时按「单批 8 条 × 真实文档块文本长度」的 CPU 实测定（KB-07B 全栈实测 8 条
     # ≈74s、4 条 ≈35s——M0 基准的 11.7s 是短文本口径），60s 会让 pool>6 的诊断
     # 恒超时降级；分批后超时按批计。

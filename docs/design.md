@@ -187,7 +187,7 @@ LLM-05-CampusCompanionElf/
 | `platform_roles` / `platform_user_roles` | id, code/name, is_system, defaults_applied; user_id, role_id | 平台角色；`defaults_applied` 同 `roles`（TD-150），无版本锁（平台侧本期不开放管理界面） |
 | `configs` | id, scope(global/tenant/user), tenant_id, user_id, key, value_json, is_secret, version, status | 配置中心 |
 | `config_change_requests` | id, config_id, before_json, after_json, requester, approver, reason, status | 变更审批/双人确认 |
-| `model_configs` | id, provider, model_type, base_url, api_key_enc, model_name, tenant_id, status | 密钥信封加密 |
+| `model_configs` | id, scope(global/tenant), tenant_id, model_type, provider, base_url, api_key_enc, api_key_mask, model_name, version, status(active/superseded/revoked), created_by, created_at, reason | 模型配置与密钥信封加密；M6-SAAS-01A 迁移 `f1a3c5e7b9d1` 建表（RLS：平台仅 SELECT/INSERT/UPDATE，租户只读全局/本校行） |
 | `tenant_quotas` | tenant_id, daily_requests, daily_tokens, concurrent_streams, storage_bytes | 配额 |
 | `usage_logs` | id, tenant_id, user_id, model, input_tokens, output_tokens, latency_ms, cost_estimate, request_id | 用量 |
 | `feature_flags` | key, scope, tenant_id, enabled | 生产放行/功能开关 |
@@ -1175,6 +1175,13 @@ TD-488评测层：显式契约 `m4-a12-eval-v3` 通过受限覆盖绑定旧源�
 - 变更：审批或双人确认；生产至少两个平台特权账号；单账号 break-glass（原因+审计+事后复核）。
 - 版本化：每次变更生成版本；缓存失效；回滚到上一版本。
 - DB 连接：只从环境变量/密钥管理读取，不进 UI。
+
+**落地注记（2026-12-23，M6-SAAS-01A；01B 未开始，SAAS-01 未全量完成）**：
+- 数据层：`model_configs` 见 §4.1，迁移 `f1a3c5e7b9d1`（父 `e7b2c4d6f8a0`）；CHECK 约束（scope/status/model_type/provider/密文与掩码成对/version>=1）、每个 `(scope, tenant_id, model_type)` 仅一条 `active` 的 partial unique index；RLS `platform_scope`（需 `app.platform_context='on'`）+ `tenant_read`（租户只读 global 与本校行）；租户角色仅 SELECT，平台角色 SELECT/INSERT/UPDATE（不授 DELETE，版本历史与密文不可抹除）。
+- 密钥：`api_key_enc` 为信封格式 `env1.<wrap_nonce>.<wrapped_dek>.<value_nonce>.<ciphertext>`，随机 DEK + KEK 子密钥，两层 AES-256-GCM；AAD 绑定 scope/tenant_id/global/model_type（不绑版本以便回滚复用旧密文）。接口响应返回非密钥字段（`provider`/`base_url`/`model_name`/`version`/`status`/`reason`）与掩码（如 `****1234`）/`has_api_key`；审计 metadata 不含 `base_url`；任何响应/日志/审计不落明文或密文（2026-12-23 用户确认响应保留 `base_url`/`model_name`，即口径“要显示”）。
+- 平台 API：`/api/v1/platform/model-configs`（GET 需 `platform.config.view`；PUT/rotate/revoke/rollback 需 `platform.config.edit`，全部强制 reason，写操作与 `append_audit` 同事务，动作 `platform.model_config.{updated,rotated,revoked,rolled_back}`）；乐观锁 `expected_version` 冲突返回 409 `code=CONFIG_VERSION_CONFLICT` 并附带最新掩码快照。`vlm` 暂不开放可写入口（422 `MODEL_TYPE_RESERVED`，TD-595）。
+- 运行时：`resolve_global_model_config` 优先级 `active` DB 配置 > 无记录回退 `.env`；`revoked` 该类型 fail-closed（不回退 `.env`），解密/配置 DB 读取失败同样 fail-closed。`ConfigAwareChatOrchestrator` 按 `(tenant_id, meta_fingerprint)` 缓存，修改/轮换/撤销/回滚下一回合生效；KB 构建/测试/检索测试任务按租户解析有效配置。显式注入 `llm_port`/`chat_loop` 的测试/旧装配保持静态路径。
+- 未纳入 01A：切块/检索/限流/配额配置、租户级 `tenant` 覆盖、审批/双人确认/break-glass、平台前端 UI、KEK 在线轮换（TD-596）、候补链配置化（TD-597）、撤销原位更新保留创建元数据（TD-598）。
 
 ---
 

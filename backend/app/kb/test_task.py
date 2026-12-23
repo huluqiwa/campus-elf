@@ -25,6 +25,7 @@ from uuid import UUID
 from qdrant_client import AsyncQdrantClient
 
 from app.config import get_settings
+from app.config_center.runtime import resolve_effective_settings_for_tenant
 from app.db.models.kb import KbDocument, KbDocumentVersion, KbTestRun, KbTestSet
 from app.db.repository import ScopeBypass, TenantScopedRepository
 from app.db.session import db_session
@@ -203,12 +204,19 @@ async def append_audit_test(
 
 
 def _build_embedder_for_test(settings: Any) -> EmbeddingPort:
+    if not str(settings.tei_embed_url).strip():
+        from app.kb.embedding import DisabledEmbedder
+
+        return DisabledEmbedder()
     from app.kb.embedding import TEIEmbedder
 
+    api_key_setting = getattr(settings, "tei_embed_api_key", None)
+    api_key = api_key_setting.get_secret_value() if api_key_setting is not None else None
     return TEIEmbedder(
         base_url=settings.tei_embed_url,
         timeout_seconds=settings.tei_embed_timeout_seconds,
         batch_size=settings.kb_embed_batch_size,
+        api_key=api_key,
     )
 
 
@@ -221,6 +229,7 @@ async def run_kb_test(ctx: dict[str, Any], tenant_id: str, version_id: str) -> d
     resolved = get_settings()
     tid = UUID(tenant_id)
     vid = UUID(version_id)
+    resolved = await resolve_effective_settings_for_tenant(tid, settings=resolved)
 
     claimed = await _claim_test(tid, vid)
     if claimed is None:

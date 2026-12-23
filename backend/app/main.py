@@ -29,6 +29,7 @@ from app.api.platform_account_terminations import (
     router as platform_account_terminations_router,
 )
 from app.api.platform_audit import router as platform_audit_router
+from app.api.platform_configs import router as platform_configs_router
 from app.api.platform_messages import router as platform_messages_router
 from app.api.platform_rbac import router as platform_rbac_router
 from app.api.platform_tenants import router as platform_tenants_router
@@ -46,6 +47,7 @@ from app.core.logging import configure_logging
 from app.core.metrics import MetricsMiddleware
 from app.db.selfcheck import verify_runtime_database
 from app.harness.chat_assembly import build_chat_loop
+from app.harness.config_aware import ConfigAwareChatOrchestrator
 from app.harness.contracts import AgentEvent
 from app.harness.llm import LlmPort, build_llm_port
 from app.harness.trace import TraceSink
@@ -98,6 +100,10 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         aclose = getattr(llm_port, "aclose", None)
         if aclose is not None:
             await aclose()
+        chat_loop = getattr(app.state, "chat_loop", None)
+        close_loop = getattr(chat_loop, "aclose", None)
+        if close_loop is not None:
+            await close_loop()
 
 
 def create_app(
@@ -134,13 +140,22 @@ def create_app(
     # InMemory 仅测试显式注入（create_app(trace_sink=...)）
     application.state.trace_sink = trace_sink if trace_sink is not None else DbTraceSink()
     application.state.llm_port = llm_port if llm_port is not None else build_llm_port(settings)
-    application.state.chat_loop = (
-        chat_loop
-        if chat_loop is not None
-        else build_chat_loop(
-            settings, trace_sink=application.state.trace_sink, llm_port=application.state.llm_port
+    if chat_loop is not None:
+        application.state.chat_loop = chat_loop
+    elif llm_port is not None:
+        # 显式注入 LLM 端口（测试/调用方）优先，保持既有静态装配路径。
+        application.state.chat_loop = build_chat_loop(
+            settings,
+            trace_sink=application.state.trace_sink,
+            llm_port=application.state.llm_port,
         )
-    )
+    else:
+        # 默认装配：每回合按平台模型配置指纹解析并缓存编排器（M6-SAAS-01A）。
+        application.state.chat_loop = ConfigAwareChatOrchestrator(
+            base_settings=settings,
+            trace_sink=application.state.trace_sink,
+            base_llm_port=application.state.llm_port,
+        )
 
     @application.exception_handler(RequestValidationError)
     async def _sanitized_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -194,6 +209,7 @@ def create_app(
     application.include_router(campus_messages_router, prefix=settings.api_prefix)
     application.include_router(platform_account_terminations_router, prefix=settings.api_prefix)
     application.include_router(platform_audit_router, prefix=settings.api_prefix)
+    application.include_router(platform_configs_router, prefix=settings.api_prefix)
     application.include_router(platform_messages_router, prefix=settings.api_prefix)
     application.include_router(platform_tenants_router, prefix=settings.api_prefix)
     application.include_router(school_personnel_router, prefix=settings.api_prefix)
