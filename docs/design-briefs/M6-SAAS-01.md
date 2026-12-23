@@ -6,7 +6,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-23 |
-| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过 → 修复；复审 0 Blocker / 1 Major / 2 Minor 不通过 → 已修复并本地复测（核心 65 + 扩展 158 passed），待再次复审/合并**；01B 未开始 |
+| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor、复审 0 Blocker / 1 Major / 2 Minor 均不通过 → 修复后再次复审通过 0 Blocker / 0 Major（1 条非阻塞注释 Minor），本地复测核心 65 + 扩展 158 passed，待 PR CI 全绿/合并**；01B 未开始 |
 | 关联功能点 | SAAS-01：模型/检索/限流配置；密钥加密/掩码/轮换 |
 | 计划分支 | `feature/20261223-m6-saas-01` |
 | 验收引用 | `docs/spec.md` §3.13、`docs/design.md` §12、`docs/milestone.md` §9、`docs/test-plan.md` BS-36 |
