@@ -6,7 +6,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-23 |
-| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor、复审 0 Blocker / 1 Major / 2 Minor 均不通过 → 修复后再次复审通过 0 Blocker / 0 Major（1 条非阻塞注释 Minor），本地复测核心 65 + 扩展 158 passed，待 PR CI 全绿/合并**；01B 未开始 |
+| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已完成并合并（PR #235 → squash `e4f5b21`；独立审查首轮 0 Blocker / 2 Major / 7 Minor、复审 0 Blocker / 1 Major / 2 Minor 均不通过 → 修复后再次复审通过 0 Blocker / 0 Major（1 条非阻塞注释 Minor），本地复测核心 65 + 扩展 158 passed，PR CI 与 main push CI 全绿）**；01B 未开始 |
 | 关联功能点 | SAAS-01：模型/检索/限流配置；密钥加密/掩码/轮换 |
 | 计划分支 | `feature/20261223-m6-saas-01` |
 | 验收引用 | `docs/spec.md` §3.13、`docs/design.md` §12、`docs/milestone.md` §9、`docs/test-plan.md` BS-36 |
@@ -264,7 +264,7 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 
 - 已按 §7 推荐方案实施 **01A（配置中心底座 + 模型密钥管理 + 全局模型配置运行时生效）**；01B（切块/检索/限流/配额与租户级覆盖）尚未开始，**SAAS-01 未全量完成**。
 - 分支 `feature/20261223-m6-saas-01`；迁移 revision `f1a3c5e7b9d1`（`down_revision=e7b2c4d6f8a0`）。
-- 本地门禁已通过并已提交/推送 PR #235（草稿，PR CI backend/security 已全绿）；首轮独立审查不通过（0 Blocker / 2 Major / 7 Minor），修复与复测记录见 `docs/review-log.md`，待复审通过后按 AGENTS §6/§7 合并。
+- 本地门禁已通过并已合并 PR #235（squash `e4f5b21`）；首轮独立审查不通过（0 Blocker / 2 Major / 7 Minor），复审不通过（0 Blocker / 1 Major / 2 Minor），再次修复后复审通过（0 Blocker / 0 Major，1 条非阻塞注释 Minor），修复与复测记录见 `docs/review-log.md`；PR CI 与 main push CI 全绿，分支已删。
 
 ### 8.2 文件清单
 
