@@ -475,7 +475,7 @@ M0–M5 全部通过；生产服务器/域名/观测主机信息。
 
 ### 9.5 进行中状态（2026-12-23）
 
-- **SAAS-01A（配置中心底座 + 模型密钥管理 + 全局模型配置生效）**：实现完成，PR #235 草稿且 PR CI（backend/security）全绿；首轮独立审查不通过（0 Blocker / 2 Major / 7 Minor），修复与本地复测完成（迁移 `f1a3c5e7b9d1`，核心 61 passed + 扩展 154 passed，ruff/mypy/bandit/`alembic check` 通过），待复审/合并；分支 `feature/20261223-m6-saas-01`；**不宣称 SAAS-01 完成**。
+- **SAAS-01A（配置中心底座 + 模型密钥管理 + 全局模型配置生效）**：实现完成，PR #235 草稿；首轮独立审查不通过（0 Blocker / 2 Major / 7 Minor）→ 修复；复审不通过（0 Blocker / 1 Major / 2 Minor）→ 已修复并本地复测（迁移 `f1a3c5e7b9d1`，核心 65 passed + 扩展 158 passed，ruff/mypy/bandit/`alembic check` 通过），待再次复审/合并；分支 `feature/20261223-m6-saas-01`；**不宣称 SAAS-01 完成**。
 - **SAAS-01B（切块/检索/限流/配额 + 租户级覆盖）**：未开始。
 - **SAAS-02（审批/双人/break-glass）**：未开始；平台运营 UI 与平台读/拒绝审计增强仍按 TD-590/TD-591/TD-155/TD-160 延后。新登记 TD-595~TD-598（VLM 暂不开放、KEK 在线轮换、候补链与 DB 配置共存、revoke 原位覆盖创建元数据）。
 

@@ -1,8 +1,8 @@
 # 校园陪伴精灵 — 代码审查日志（review-log.md）
 
-### M6 首个功能点 01A：SAAS-01A 平台配置中心与模型密钥管理（2026-12-23，分支 `feature/20261223-m6-saas-01`，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过 → 已修复并复测，待复审）
+### M6 首个功能点 01A：SAAS-01A 平台配置中心与模型密钥管理（2026-12-23，分支 `feature/20261223-m6-saas-01`，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过 → 修复；复审 0 Blocker / 1 Major / 2 Minor 不通过 → 已修复并复测，待再次复审）
 
-- 审查阶段：提交前自审 → PR #235 草稿（PR CI backend/security 已全绿）→ 独立审查首轮不通过 → 修复与本地复测完成 → **待独立复审**；复审无 Blocker/Major 且 PR CI 全绿后方可合并。
+- 审查阶段：提交前自审 → PR #235 草稿 → 独立审查首轮不通过 → 修复 → 独立复审不通过（1 Major / 2 Minor）→ 再次修复与本地复测完成 → **待再次复审**；复审无 Blocker/Major 且 PR CI 全绿后方可合并。
 - 提交前自审（历史记录，范围：迁移 `f1a3c5e7b9d1`、`app/db/models/config_center.py`、`app/security/encryption.py`、`app/config_center/*`、`app/api/platform_configs.py`、`app/harness/{config_aware.py,chat_assembly.py}`、`app/kb/{embedding.py,rerank.py,build_task.py,test_task.py,retrieval_test.py}`、`app/config.py`、`app/main.py`、测试与文档）：
   1. **平台角色被授予 DELETE**：与「版本历史/历史密文不可抹除」冲突 → 迁移收紧为平台角色仅 SELECT/INSERT/UPDATE；迁移往返测试断言 `p_del=False`。
   2. **`base_url` 校验缺主机名/端口合法性**：`http://:8080`、非法端口可能通过 → 增加 `hostname` 与 `port` 校验并补单测。
@@ -28,8 +28,17 @@
   - **m5**：`docs/state-machines.md` 新增 §13「模型配置版本状态机（M6-SAAS-01A）」，含状态图、流转、409 码、唯一约束与不变量。
   - **m6**：模型与迁移移除非唯一索引 `ix_model_configs_scope_type_version`，改为 `UniqueConstraint("scope","tenant_id","model_type","version", name="uq_model_configs_scope_type_version", postgresql_nulls_not_distinct=True)`；迁移 downgrade 改用 `op.execute("DROP POLICY IF EXISTS ...")` 并清理 partial index；迁移测试断言唯一/`NULLS NOT DISTINCT`/四列。
   - **m7**：`docs/tech-debt.md` 新增 **TD-599**（`base_url` 允许 http/任意主机/回环，已延后至生产上线前安全硬化，要求 https/内网白名单/禁止回环与云元数据地址）。
-- **修复后本地复测**：核心 8 文件 **61 passed**、受影响扩展 13 文件 **154 passed**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（435 文件）、`mypy --no-incremental --explicit-package-bases scripts`（6 文件）、`bandit -q -r app -x tests`、`alembic -x db_url="$env:TEST_DATABASE_URL" check`（No new upgrade operations）通过。
-- **当前结论/待办**：首轮 2 Major / 7 Minor 已全部修复并复测，**待独立复审**；复审通过后更新本日志、推送触发 PR CI 全绿、squash 合并并确认 main push CI，再进入 01B（切块/检索/限流/配额与租户覆盖，另开短 PR）；01B 合并前不宣称 SAAS-01 全量完成。
+- **独立复审（2026-12-23，同一独立 Organizer 上下文只读审查 commit `5fd5b4d`）结论：不通过 — 0 Blocker / 1 Major / 2 Minor。** 首轮 M2、m1–m7 均确认落实；M1 主体正确但新增并发窗口：
+  - **Major**：`_get_entry` 在 `in_use` 认领前就 `await` 退休/淘汰，并发旧指纹回合可退休并关闭“已发布但尚未认领”的新条目；`_resolve_entry` 缓存命中返回 base `.env` settings，条目在 `db_session.__aexit__` 期间被移除后会按 `.env` 重建。
+  - **m1**：`_evict_over_limit` 队首在用时直接 return，会阻塞其后空闲条目淘汰。
+  - **m2**：`_close_entry` 在 `await` 前置 `closed=True`，关闭被取消会永久漏关端口。
+- **第二轮修复与本地复测（2026-12-23）**：
+  - **Major**：`_resolve_entry` 返回单调递增 `seq` 并在缓存命中时返回条目保存的 `effective`（DB overlay，不再回落 `.env`）；`_get_entry(seq, claim)` 在发布/返回前同步认领 `in_use`（`run` 传 `claim=True`，原直接调用默认不改）；`_find_newer_entry` 保证旧解析序号快照晚到时丢弃本次构建并复用较新条目，不覆盖/不退休新指纹；关闭多余端口/回收/淘汰的 await 带 `BaseException` 释放认领兜底。
+  - **m1**：`_evict_over_limit` 从旧到新扫描并跳过 `in_use>0`，保留最新条目，继续淘汰其后的空闲条目。
+  - **m2**：`_close_entry` 在 `_close_port` 成功返回后才置 `closed=True`，取消后可重试且不短路。
+  - **新增回归测试**：`test_config_aware.py` 新增 4 例：旧指纹晚到期间新条目不被退休/关闭且缓存保留新指纹、缓存命中原条目在 DB 会话退出时被淘汰仍用 DB effective settings 重建、关闭被取消后可重试、淘汰跳过在途队首继续淘汰空闲条目。
+- **两轮修复后本地复测**：核心 8 文件 **65 passed**、受影响扩展 13 文件 **158 passed**；`ruff check app tests scripts alembic`、`mypy --no-incremental app tests`（435 文件）、`mypy --no-incremental --explicit-package-bases scripts`（6 文件）、`bandit -q -r app -x tests`、`alembic -x db_url="$env:TEST_DATABASE_URL" check`（No new upgrade operations）通过。
+- **当前结论/待办**：两轮审查问题均已修复并复测，**待再次复审**；复审通过后更新本日志、推送触发 PR CI 全绿、squash 合并并确认 main push CI，再进入 01B（切块/检索/限流/配额与租户覆盖，另开短 PR）；01B 合并前不宣称 SAAS-01 全量完成。
 
 ### M5 第十四个功能点：M5-DEL-SAAS 唯一超管转 SaaS 平台复核（2026-12-22，分支 `feature/20261222-m5-del-saas`）
 

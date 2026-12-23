@@ -592,7 +592,7 @@ async def test_config_aware_orchestrator_caches_by_fingerprint_and_rotates(
         max_entries=2,
     )
 
-    tenant_key, fingerprint, effective, metas = await orchestrator._resolve_entry(
+    tenant_key, fingerprint, effective, metas, _seq = await orchestrator._resolve_entry(
         tenant_id=tenant_id
     )
     fallback_entry = await orchestrator._get_entry(
@@ -605,7 +605,7 @@ async def test_config_aware_orchestrator_caches_by_fingerprint_and_rotates(
         "/api/v1/platform/model-configs/llm", json=_put_payload(), headers=editor
     )
     assert created.status_code == 200, created.text
-    tenant_key, fp1, effective1, metas1 = await orchestrator._resolve_entry(tenant_id=tenant_id)
+    tenant_key, fp1, effective1, metas1, _ = await orchestrator._resolve_entry(tenant_id=tenant_id)
     entry_v1 = await orchestrator._get_entry(
         tenant_key=tenant_key, fingerprint=fp1, effective=effective1, metas=metas1
     )
@@ -614,7 +614,7 @@ async def test_config_aware_orchestrator_caches_by_fingerprint_and_rotates(
     assert entry_v1.llm_port._api_key.get_secret_value() == API_KEY_V1
 
     # 同一指纹命中缓存，端口对象复用（熔断器状态保持）
-    tenant_key_again, fp1_again, _, _ = await orchestrator._resolve_entry(
+    tenant_key_again, fp1_again, _, _, _ = await orchestrator._resolve_entry(
         tenant_id=tenant_id
     )
     assert (tenant_key_again, fp1_again) == (tenant_key, fp1)
@@ -629,7 +629,7 @@ async def test_config_aware_orchestrator_caches_by_fingerprint_and_rotates(
         headers=editor,
     )
     assert rotated.status_code == 200, rotated.text
-    tenant_key, fp2, effective2, metas2 = await orchestrator._resolve_entry(tenant_id=tenant_id)
+    tenant_key, fp2, effective2, metas2, _ = await orchestrator._resolve_entry(tenant_id=tenant_id)
     assert fp2 != fp1
     entry_v2 = await orchestrator._get_entry(
         tenant_key=tenant_key, fingerprint=fp2, effective=effective2, metas=metas2
@@ -644,7 +644,7 @@ async def test_config_aware_orchestrator_caches_by_fingerprint_and_rotates(
         headers=editor,
     )
     assert revoked.status_code == 200, revoked.text
-    tenant_key, fp3, effective3, metas3 = await orchestrator._resolve_entry(tenant_id=tenant_id)
+    tenant_key, fp3, effective3, metas3, _ = await orchestrator._resolve_entry(tenant_id=tenant_id)
     entry_revoked = await orchestrator._get_entry(
         tenant_key=tenant_key, fingerprint=fp3, effective=effective3, metas=metas3
     )

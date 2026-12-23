@@ -40,6 +40,8 @@ class _CachedLoop:
     orchestrator: ChatOrchestrator
     llm_port: LlmPort | None
     owns_llm_port: bool
+    effective: Settings
+    seq: int
     in_use: int = 0
     retired: bool = False
     closed: bool = False
@@ -73,23 +75,27 @@ class ConfigAwareChatOrchestrator:
         self._base_llm_port = base_llm_port
         self._max_entries = max(1, max_entries)
         self._entries: OrderedDict[tuple[str, str], _CachedLoop] = OrderedDict()
+        self._resolve_seq = 0
 
     async def _resolve_entry(
         self, *, tenant_id: UUID
-    ) -> tuple[str, str, Settings, dict[str, ModelConfigMeta] | None]:
-        """返回 (tenant_key, fingerprint, effective_settings, metas)。"""
+    ) -> tuple[str, str, Settings, dict[str, ModelConfigMeta] | None, int]:
+        """返回 (tenant_key, fingerprint, effective_settings, metas, seq)。"""
 
+        self._resolve_seq += 1
+        seq = self._resolve_seq
         try:
             async with db_session(tenant_id=tenant_id) as session:
                 metas = await load_global_model_meta(session)
                 fingerprint = meta_fingerprint(metas)
                 key = (str(tenant_id), fingerprint)
-                if key in self._entries:
-                    return key[0], key[1], self._settings, metas
+                cached = self._entries.get(key)
+                if cached is not None:
+                    return key[0], key[1], cached.effective, metas, seq
                 effective = await resolve_settings_from_session(
                     session, self._settings, metas
                 )
-            return key[0], key[1], effective, metas
+            return key[0], key[1], effective, metas, seq
         except Exception as exc:  # 配置读失败按 fail-closed 停用模型，绝不回落 .env
             logger.warning(
                 "平台模型配置读取失败，按 fail-closed 停用全部模型：%s", type(exc).__name__
@@ -99,7 +105,21 @@ class ConfigAwareChatOrchestrator:
                 "config-unavailable",
                 disabled_settings(self._settings),
                 disabled_model_metas(),
+                seq,
             )
+
+    def _find_newer_entry(
+        self, *, tenant_key: str, seq: int
+    ) -> tuple[tuple[str, str], _CachedLoop] | None:
+        """同租户已有更晚解析的缓存条目时，旧快照不得覆盖它。"""
+
+        newer: tuple[tuple[str, str], _CachedLoop] | None = None
+        for key, candidate in self._entries.items():
+            if key[0] != tenant_key or candidate.seq <= seq:
+                continue
+            if newer is None or candidate.seq > newer[1].seq:
+                newer = (key, candidate)
+        return newer
 
     async def _get_entry(
         self,
@@ -108,11 +128,18 @@ class ConfigAwareChatOrchestrator:
         fingerprint: str,
         effective: Settings,
         metas: dict[str, ModelConfigMeta] | None,
+        seq: int | None = None,
+        claim: bool = False,
     ) -> _CachedLoop:
+        if seq is None:
+            self._resolve_seq += 1
+            seq = self._resolve_seq
         key = (tenant_key, fingerprint)
         cached = self._entries.get(key)
         if cached is not None:
             self._entries.move_to_end(key)
+            if claim:
+                cached.in_use += 1
             return cached
 
         llm_port: LlmPort | None
@@ -137,28 +164,67 @@ class ConfigAwareChatOrchestrator:
                 await _close_port(llm_port)
             raise
         entry = _CachedLoop(
-            orchestrator=orchestrator, llm_port=llm_port, owns_llm_port=owns_llm_port
+            orchestrator=orchestrator,
+            llm_port=llm_port,
+            owns_llm_port=owns_llm_port,
+            effective=effective,
+            seq=seq,
         )
         existing = self._entries.get(key)
         if existing is not None:
-            # 并发首建竞态：另一个回合已装入同指纹条目；关闭本次多余端口并复用
+            # 并发首建竞态：另一个回合已装入同指纹条目；先认领再关闭多余端口，
+            # 避免关闭 await 期间条目被淘汰/关闭。
             self._entries.move_to_end(key)
-            if owns_llm_port:
-                await _close_port(llm_port)
+            if claim:
+                existing.in_use += 1
+            try:
+                if owns_llm_port:
+                    await _close_port(llm_port)
+            except BaseException:
+                if claim:
+                    existing.in_use -= 1
+                    if existing.in_use == 0 and existing.retired:
+                        await self._close_entry(existing)
+                raise
             return existing
+        newer = self._find_newer_entry(tenant_key=tenant_key, seq=seq)
+        if newer is not None:
+            # 旧快照晚到：新指纹条目已在缓存中（可能在关闭旧条目的 await 中），
+            # 不得用过期配置覆盖或退休它；丢弃本次构建产物并复用新条目。
+            newer_key, newer_entry = newer
+            self._entries.move_to_end(newer_key)
+            if claim:
+                newer_entry.in_use += 1
+            try:
+                if owns_llm_port:
+                    await _close_port(llm_port)
+            except BaseException:
+                if claim:
+                    newer_entry.in_use -= 1
+                    if newer_entry.in_use == 0 and newer_entry.retired:
+                        await self._close_entry(newer_entry)
+                raise
+            return newer_entry
+        if claim:
+            entry.in_use = 1
         self._entries[key] = entry
         self._entries.move_to_end(key)
         # 同一租户的新指纹生效后，旧指纹条目不再复用；正在流式输出的旧回合
         # 保持到本轮结束再关闭，空闲旧条目立即回收（避免旧密钥端口长期驻留）。
-        await self._retire_other_entries(tenant_key=tenant_key, keep_key=key)
-        await self._evict_over_limit()
+        try:
+            await self._retire_other_entries(tenant_key=tenant_key, keep_key=key)
+            await self._evict_over_limit()
+        except BaseException:
+            if claim:
+                entry.in_use -= 1
+            raise
         return entry
 
     async def _close_entry(self, entry: _CachedLoop) -> None:
         if not entry.owns_llm_port or entry.closed:
             return
-        entry.closed = True
         await _close_port(entry.llm_port)
+        entry.closed = True
 
     async def _retire_other_entries(self, *, tenant_key: str, keep_key: tuple[str, str]) -> None:
         for key, candidate in list(self._entries.items()):
@@ -171,14 +237,22 @@ class ConfigAwareChatOrchestrator:
 
     async def _evict_over_limit(self) -> None:
         while len(self._entries) > self._max_entries:
-            oldest_key, oldest = next(iter(self._entries.items()))
-            if oldest.in_use > 0:
-                # 最久未用条目仍在流式回合中：暂不驱逐，等其结束后的 finally
-                # 再回收，避免关闭正在输出所用的 LLM 连接。
+            # 跳过在用条目继续找空闲项；保留最新条目，避免把刚加入的
+            # 条目自己淘汰。
+            victim = next(
+                (
+                    (key, candidate)
+                    for key, candidate in list(self._entries.items())[:-1]
+                    if candidate.in_use == 0
+                ),
+                None,
+            )
+            if victim is None:
                 return
-            self._entries.pop(oldest_key)
-            oldest.retired = True
-            await self._close_entry(oldest)
+            victim_key, victim_entry = victim
+            self._entries.pop(victim_key)
+            victim_entry.retired = True
+            await self._close_entry(victim_entry)
 
     async def run(
         self,
@@ -192,7 +266,7 @@ class ConfigAwareChatOrchestrator:
         school_names: frozenset[str] = frozenset(),
         persist: bool = True,
     ) -> AsyncIterator[AgentEvent]:
-        tenant_key, fingerprint, effective, metas = await self._resolve_entry(
+        tenant_key, fingerprint, effective, metas, seq = await self._resolve_entry(
             tenant_id=tenant_id
         )
         entry = await self._get_entry(
@@ -200,8 +274,9 @@ class ConfigAwareChatOrchestrator:
             fingerprint=fingerprint,
             effective=effective,
             metas=metas,
+            seq=seq,
+            claim=True,
         )
-        entry.in_use += 1
         try:
             async for event in entry.orchestrator.run(
                 tenant_id=tenant_id,

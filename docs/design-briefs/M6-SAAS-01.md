@@ -6,7 +6,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-23 |
-| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿且 PR CI 全绿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过，修复与本地复测完成（核心 61 + 扩展 154 passed），待复审/合并**；01B 未开始 |
+| 状态 | **用户已确认**（2026-12-23，按 §7 推荐方案执行）；**01A 已实现，PR #235 草稿；独立审查首轮 0 Blocker / 2 Major / 7 Minor 不通过 → 修复；复审 0 Blocker / 1 Major / 2 Minor 不通过 → 已修复并本地复测（核心 65 + 扩展 158 passed），待再次复审/合并**；01B 未开始 |
 | 关联功能点 | SAAS-01：模型/检索/限流配置；密钥加密/掩码/轮换 |
 | 计划分支 | `feature/20261223-m6-saas-01` |
 | 验收引用 | `docs/spec.md` §3.13、`docs/design.md` §12、`docs/milestone.md` §9、`docs/test-plan.md` BS-36 |
@@ -280,8 +280,8 @@ SAAS-01 分两批交付，**都是 SAAS-01 的组成部分，不改变里程碑�
 
 ### 8.3 本地验证证据（2026-12-23）
 
-- 核心：`pytest -q` 跑 8 个文件（新增 6 + `test_rls_policy_coverage.py` + `test_platform_settings_api.py`）→ **61 passed**（含修复后补充：ConfigAware 流式在用端口延迟关闭/旧指纹回收/`persist` 透传、KB 三入口按租户捕获 Settings、日志无明文密文 `caplog`、指纹含 `api_key_mask`、版本唯一约束迁移断言）。
-- 受影响扩展：13 个单元/集成/业务场景文件 → **154 passed**（含 `test_config.py`、`test_security_encryption.py`、`test_app_llm_assembly.py`、`test_chat_assembly.py`、`test_kb_embedding_unit.py`、`test_kb_rerank_unit.py`、`test_kb_retrieval_test_unit.py`、`test_kb_retrieval_test.py`、`test_kb_build_worker.py`、`test_campus_chat_rbac.py`、`test_bs_m3_03_kb_build.py`、`test_bs_m3_07_retrieval_test.py`、`test_bs_m4_01_chat_fast_path.py`）。
+- 核心：`pytest -q` 跑 8 个文件（新增 6 + `test_rls_policy_coverage.py` + `test_platform_settings_api.py`）→ **65 passed**（含修复后补充：ConfigAware 流式在用端口延迟关闭/旧指纹回收/`persist` 透传、旧快照不覆盖新条目/缓存命中保留 DB effective settings/关闭取消可重试/淘汰跳过在用条目、KB 三入口按租户捕获 Settings、日志无明文密文 `caplog`、指纹含 `api_key_mask`、版本唯一约束迁移断言）。
+- 受影响扩展：13 个单元/集成/业务场景文件 → **158 passed**（含 `test_config.py`、`test_security_encryption.py`、`test_app_llm_assembly.py`、`test_chat_assembly.py`、`test_kb_embedding_unit.py`、`test_kb_rerank_unit.py`、`test_kb_retrieval_test_unit.py`、`test_kb_retrieval_test.py`、`test_kb_build_worker.py`、`test_campus_chat_rbac.py`、`test_bs_m3_03_kb_build.py`、`test_bs_m3_07_retrieval_test.py`、`test_bs_m4_01_chat_fast_path.py`）。
 - 静态：`ruff check app tests scripts alembic` 通过；`mypy --no-incremental app tests` 435 文件通过；`mypy --no-incremental --explicit-package-bases scripts` 6 文件通过；`bandit -q -r app -x tests` 通过（仅既有 nosec 警告）；`alembic -x db_url="$TEST_DATABASE_URL" check` 输出 `No new upgrade operations detected`（仅既有循环 FK SAWarning）。
 - 迁移往返：`test_migration_saas01a_roundtrip.py` 验证临时库 upgrade -> 表/列/约束/索引/RLS/权限（平台 DELETE 为 false）-> downgrade 到 `e7b2c4d6f8a0` -> 再 upgrade -> `alembic check`。
 
